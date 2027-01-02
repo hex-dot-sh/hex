@@ -12,6 +12,7 @@
 //! parameter the function only reads is borrowed instead (T82): it owns
 //! nothing, and the caller keeps the reference.
 
+use std::collections::HashSet;
 use std::fmt::{self, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -81,6 +82,10 @@ pub struct Program {
     /// The elements of long array literals of constants, as read-only
     /// data that a new array copies (T256, D241).
     pub tables: Vec<Table>,
+    /// The functions that count references themselves, which
+    /// [`crate::rc`] leaves as they are: the drop functions, and the
+    /// derived ones, which borrow every parameter.
+    pub uncounted: HashSet<FuncId>,
 }
 
 /// The elements of an array literal of constants (T256): each stored as
@@ -141,6 +146,11 @@ pub struct Function {
     /// reference, and the function neither releases them nor lists them
     /// to release on a panic. Set by [`crate::rc::insert_all`].
     pub borrowed: Vec<VarId>,
+    /// The variables that hold the box of a `let mut` a closure changes,
+    /// whose one field is changed in place whoever else holds the box
+    /// ([`Value::Unbox`]). Only [`crate::recount`] reads it: no code
+    /// depends on it.
+    pub boxes: Vec<VarId>,
     /// The types of the values the function returns after its first, of
     /// type `ret` (D309): empty but for the copies [`crate::parts`] makes,
     /// which return a constructor's tag and then its fields. A `return`
@@ -284,13 +294,16 @@ pub enum Stmt {
     /// was built by a constructor whose fields are stored as these types,
     /// `unit` left out (T83). [`crate::rc`] uses it to release the object
     /// without its drop function, and to build an object stored the same
-    /// way in its memory (T84), then drops it; it does nothing.
-    Shape(VarId, Vec<Ty>),
+    /// way in its memory (T84), then drops it; it does nothing. The number
+    /// is the tag of that constructor, `None` where it may be more than
+    /// one; only [`crate::recount`] reads it.
+    Shape(VarId, Option<u32>, Vec<Ty>),
     /// Frees the object in the variable without running its drop
     /// function: the variable held its only reference, and its fields
-    /// were released or taken over already (T83). Added by
+    /// were released or taken over already (T83). The types are how its
+    /// fields are stored, as [`Stmt::Shape`] told them. Added by
     /// [`crate::rc::insert`].
-    Free(VarId),
+    Free(VarId, Vec<Ty>),
     /// Sets a top-level value, which takes over the variable.
     SetGlobal(GlobalId, VarId),
     /// Marks coverage counter `index` ([`Program::cover`]): adds 1 to it
@@ -336,8 +349,9 @@ pub enum Value {
     Reset(VarId),
     /// The memory of the unique object in the variable, whose fields were
     /// released or taken over: its drop function is cleared, so that
-    /// releasing it only frees it. Takes over the variable.
-    Emptied(VarId),
+    /// releasing it only frees it. Takes over the variable. The types are
+    /// how the fields were stored.
+    Emptied(VarId, Vec<Ty>),
     /// A token with no memory: a static object, which counting ignores and
     /// a constructor does not build in.
     NoReuse,
@@ -372,6 +386,12 @@ pub enum Value {
     /// The same field without a new reference, for a function that counts
     /// none, as the derived ones do: valid while the object is.
     Peek(VarId, u32),
+    /// What the box of a `let mut` that a closure changes holds now, its
+    /// only field, with a new reference if it is an object. Not a
+    /// [`Value::Field`]: any other object stays as it is while someone else
+    /// holds it, but a closure called meanwhile may put another value in
+    /// the box and release this one (D421).
+    Unbox(VarId),
     /// The length of an array, borrowing it.
     Length(VarId),
     /// Element `index` (an `i64` in bounds) of an array, borrowing it; an
@@ -447,8 +467,9 @@ impl ArithOp {
 ///
 /// A `for` loop runs in chunks (T197): the loop over the chunks counts a
 /// whole chunk at once, and the loop over the rounds of one chunk counts
-/// nothing, so it holds no budget point: nothing in it writes the budget
-/// or calls the runtime, and LLVM may turn it into vector code.
+/// nothing. Unless its rounds call the runtime it holds no budget point
+/// either: nothing in it writes the budget, and LLVM may turn it into
+/// vector code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Charge {
     /// One, at the budget point each round starts with.
@@ -458,6 +479,10 @@ pub enum Charge {
     Rounds(VarId),
     /// Nothing: the loop has no budget point.
     Free,
+    /// Nothing, but the budget point each round starts with sees whether
+    /// the monitor of the scheduler took the budget (D480): for the rounds
+    /// of a chunk that call the runtime, as such a call may take long.
+    Look,
     /// A `for` loop as lowering writes it, one loop still. For the LLVM
     /// backend [`crate::chunks::split`] makes the loop over the chunks
     /// and the loop over a chunk's rounds of it. Left as it is, as in a
@@ -510,18 +535,25 @@ pub fn tail_return(stmts: &[Stmt], i: usize) -> Option<usize> {
     let Stmt::Let(r, _) = stmts.get(i)? else {
         return None;
     };
+    // A shape is told to the compiler alone.
+    let next = |mut j: usize| {
+        while matches!(stmts.get(j), Some(Stmt::Shape(..))) {
+            j += 1;
+        }
+        j
+    };
     let mut parts = Vec::new();
-    let mut j = i + 1;
+    let mut j = next(i + 1);
     while let Some(Stmt::Let(p, Value::Part(of, index))) = stmts.get(j) {
         if of != r || *index as usize != parts.len() + 1 {
             return None;
         }
         parts.push(*p);
-        j += 1;
+        j = next(j + 1);
     }
     if !parts.is_empty() {
         match stmts.get(j) {
-            Some(Stmt::Results(given)) if *given == parts => j += 1,
+            Some(Stmt::Results(given)) if *given == parts => j = next(j + 1),
             _ => return None,
         }
     }
@@ -553,8 +585,10 @@ pub fn object_slots(fields: &[Ty]) -> Vec<u32> {
 pub const TAKES_OVER: &[&str] = &[
     "hex_task_scope",
     "hex_task_spawn",
+    "hex_task_start",
     "hex_task_timeout",
     "hex_task_isolate",
+    "hex_task_steady",
     "hex_http_serve",
     "hex_net_serve",
     "hex_tls_serve",
@@ -576,6 +610,9 @@ pub const TAKES_OVER: &[&str] = &[
 pub const TAKES_OVER_LAST: &[&str] = &[
     "hex_channel_send_object",
     "hex_channel_try_send_object",
+    // As a channel lends a value and takes it back.
+    "hex_channel_lend_object",
+    "hex_channel_give_object",
     // A value computed once, kept in its slot (T261).
     "hex_once_put",
 ];
@@ -658,7 +695,7 @@ impl Value {
                 };
                 fields.iter().chain(token).map(|v| (*v, true)).collect()
             }
-            Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
+            Value::Reset(v) | Value::Emptied(v, _) => vec![(*v, true)],
             Value::Tag(var) | Value::Bare(var, _) | Value::Part(var, _) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
             Value::Neg(v, _)
@@ -667,6 +704,7 @@ impl Value {
             | Value::IntToInt(v)
             | Value::Field(v, _)
             | Value::Peek(v, _)
+            | Value::Unbox(v)
             | Value::Length(v) => {
                 vec![(*v, false)]
             }
@@ -774,7 +812,7 @@ fn block(
                         }
                     }
                     Value::Reset(v) => write!(line, "reset {}", var(v)),
-                    Value::Emptied(v) => write!(line, "emptied {}", var(v)),
+                    Value::Emptied(v, _) => write!(line, "emptied {}", var(v)),
                     Value::NoReuse => write!(line, "no memory"),
                     Value::Tag(v) => write!(line, "tag {}", var(v)),
                     Value::Bare(v, none) => write!(line, "bare tag {}, none {none:#x}", var(v)),
@@ -802,6 +840,7 @@ fn block(
                     Value::IntToInt(v) => write!(line, "int_to_int {}", var(v)),
                     Value::Field(v, slot) => write!(line, "field {}.{slot}", var(v)),
                     Value::Peek(v, slot) => write!(line, "peek {}.{slot}", var(v)),
+                    Value::Unbox(v) => write!(line, "unbox {}", var(v)),
                     Value::Length(v) => write!(line, "length {}", var(v)),
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
                     Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),
@@ -822,11 +861,12 @@ fn block(
             Stmt::Return(v) => line = format!("return {}", var(v)),
             Stmt::Results(vars) => line = format!("results {}", list(vars)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
-            Stmt::Shape(v, fields) => {
+            Stmt::Shape(v, tag, fields) => {
                 let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
-                line = format!("shape {}: {}", var(v), fields.join(", "))
+                let tag = tag.map_or(String::new(), |tag| format!(" #{tag}"));
+                line = format!("shape {}{tag}: {}", var(v), fields.join(", "))
             }
-            Stmt::Free(v) => line = format!("free {}", var(v)),
+            Stmt::Free(v, _) => line = format!("free {}", var(v)),
             Stmt::Cover(index) => line = format!("cover {index}"),
             Stmt::OnPanic(vars) => line = format!("on panic dec {}", list(vars)),
             Stmt::Break => line = "break".to_string(),
@@ -866,6 +906,7 @@ fn block(
                     Charge::One => String::new(),
                     Charge::Rounds(n) => format!(" counting {}", var(n)),
                     Charge::Free => " uncounted".to_string(),
+                    Charge::Look => " looking".to_string(),
                     Charge::Chunks(_) => " in chunks".to_string(),
                 };
                 if held.is_empty() || free {
@@ -897,6 +938,25 @@ fn location(program: &Program, at: LocId, op: ArithOp) -> String {
             format!(" at {}:{}", at.line, at.col)
         }
     }
+}
+
+/// A function of `program` as text.
+pub fn show_function(program: &Program, function: &Function) -> String {
+    Show(program, function).to_string()
+}
+
+/// A statement of `function` as text: its first line, for one that holds
+/// others.
+pub fn show_stmt(program: &Program, function: &Function, stmt: &Stmt) -> String {
+    struct One<'a>(&'a Program, &'a Function, &'a Stmt);
+    impl fmt::Display for One<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            block(f, self.0, self.1, std::slice::from_ref(self.2), 0)
+        }
+    }
+    let text = One(program, function, stmt).to_string();
+    let line = text.lines().next().unwrap_or_default();
+    line.trim_end_matches(" {").to_string()
 }
 
 /// A function, with the names of the functions it calls.

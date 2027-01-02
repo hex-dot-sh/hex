@@ -13,7 +13,7 @@ create table "orders" (
   "id" uuid not null primary key default gen_random_uuid(),
   "user_id" uuid not null references "users" ("id"),
   "total" bigint not null,
-  "created_at" timestamptz not null
+  "created_at" timestamptz(3) not null
 );
 create table "order_line" (
   "id" bigint not null primary key,
@@ -25,12 +25,12 @@ create table "order_line" (
   "state" text collate "C" not null default 'Active' check ("state" in ('Active', 'Deleted')),
   "parent" bigint references "order_line" ("id"),
   "receipt" bytea,
-  "shipped_at" timestamptz
+  "shipped_at" timestamptz(3)
 );
 create table "events" (
   "id" bigint not null primary key generated always as identity,
   "user_id" uuid not null references "users" ("id") on delete cascade,
   "order_id" uuid references "orders" ("id") on delete set null,
   "line_id" bigint not null references "order_line" ("id") on delete restrict,
-  "at" timestamptz not null default now()
+  "at" timestamptz(3) not null default now()
 );

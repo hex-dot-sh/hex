@@ -90,7 +90,7 @@ cp "$from/hex" "$from/libhex_runtime.a" "$work/bin/"
 chmod 755 "$work/bin/hex"
 chmod 644 "$work/bin/libhex_runtime.a"
 if [[ $target == *-macos ]]; then
-    # The assembly of `ring` has debug information, with the paths it came from.
+    # The assembly of `aws-lc` may have debug information, with the paths it came from.
     strip -S "$work/bin/libhex_runtime.a"
     scripts/release-check.sh "$work/bin/hex"
     # Apple silicon does not start a binary without a good signature. The

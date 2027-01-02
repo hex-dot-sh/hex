@@ -4,31 +4,35 @@
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 
+mod abi;
+mod read;
 mod types;
 
 /// A struct Hex sees as a record. Fields are stored in the runtime's slots.
 #[proc_macro_attribute]
 pub fn record(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_record)
+    finish(attr, item, "record", types::expand_record)
 }
 
 /// An enum Hex sees as a variant. Cases are numbered in declaration order.
 #[proc_macro_attribute]
 pub fn variant(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_variant)
+    finish(attr, item, "variant", types::expand_variant)
 }
 
 /// A struct Hex cannot inspect. Its `Drop` runs when the last Hex holder
 /// is released.
 #[proc_macro_attribute]
 pub fn opaque(attr: TokenStream, item: TokenStream) -> TokenStream {
-    finish(attr, item, types::expand_opaque)
+    finish(attr, item, "opaque", types::expand_opaque)
 }
 
 fn finish(
     attr: TokenStream,
     item: TokenStream,
+    kind: &str,
     expand: fn(proc_macro2::TokenStream) -> syn::Result<proc_macro2::TokenStream>,
 ) -> TokenStream {
     if !attr.is_empty() {
@@ -36,30 +40,93 @@ fn finish(
             .to_compile_error()
             .into();
     }
-    match expand(item.into()) {
-        Ok(tokens) => tokens.into(),
+    let item = proc_macro2::TokenStream::from(item);
+    let once = declared_once(&item);
+    match read::check(&item, kind).and_then(|read| Ok((read, expand(item)?))) {
+        Ok((read, tokens)) => quote!(#read #once #tokens).into(),
         Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// A symbol of the library with the name of the type `item`, so that a crate
+/// has one type of each name: Rust refuses the second, as it does a second
+/// function of one name. A macro, or one file that is two modules, writes two
+/// types of one text, of which `hex build` sees one, and Rust would read one
+/// as the other.
+fn declared_once(item: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    let name = match syn::parse2::<syn::Item>(item.clone()) {
+        Ok(syn::Item::Struct(item)) => item.ident,
+        Ok(syn::Item::Enum(item)) => item.ident,
+        // What is wrong with it is said where it is expanded.
+        _ => return quote!(),
+    };
+    let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    // `hex build` reads no other crate's types: for the runtime's own the
+    // library in Hex says what each function gives.
+    if !read::builds() {
+        return quote!();
+    }
+    let symbol = format_ident!(
+        "hex_type_{}_{}",
+        package_ident(&package),
+        name.unraw(),
+        span = ours(name.span())
+    );
+    quote! {
+        #[doc(hidden)]
+        #[no_mangle]
+        pub static #symbol: ::hex_ffi::rt::u8 = 0;
     }
 }
 
 /// Builds the C entry Hex calls for this function.
 ///
+/// The code it writes takes nothing by a bare name, nor do the others: it is
+/// in the user's crate, where `usize` and `panic!` may be that crate's own,
+/// and so may a method of the name of one called here (D489). What it needs
+/// is in `hex_ffi` and its `rt`, and what is not a path to there is a name
+/// that starts with `__hex_`.
+///
 /// The Hex name is lower camel case: `resize_image` becomes `resizeImage`.
 /// The symbol is `hex_export_<crate>_resizeImage`, where `<crate>` is the
 /// Cargo package name with every character that is not a letter or digit
-/// replaced by `_`. A `String` and arrays are copied, and a `&str` is
+/// replaced by `_`; only the crate that `hex build` builds has it, and not
+/// one that it depends on. A `String` and arrays are copied, and a `&str` is
 /// lent. The caller keeps the argument objects and owns the returned
 /// object.
 #[proc_macro_attribute]
 pub fn export(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "crate".to_string());
+    let mut symbols = read::builds();
     // The runtime's code is the package `hex-runtime-core`, wrapped by
     // `hex-runtime` into the archive (T459); the compiler calls its exports
     // by the name of the archive's package.
     if package == "hex-runtime-core" {
         package = "hex-runtime".to_string();
+        symbols = !read::is_native();
     }
-    match expand_in(&package, attr.into(), item.into()) {
+    let item = proc_macro2::TokenStream::from(item);
+    let read = read::check(&item, "export");
+    match read.and_then(|read| Ok((read, expand_in(&package, symbols, attr.into(), item)?))) {
+        Ok((read, tokens)) => quote!(#read #tokens).into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// The C entry of a function of the runtime, under the function's own
+/// name. Not for a `[native]` crate, which `hex-ffi` gives [`macro@export`].
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn abi(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if read::is_native() {
+        return syn::Error::new(
+            Span::call_site(),
+            "only Hex's runtime has this; write `#[export]`",
+        )
+        .to_compile_error()
+        .into();
+    }
+    match abi::expand(attr.into(), item.into()) {
         Ok(tokens) => tokens.into(),
         Err(error) => error.to_compile_error().into(),
     }
@@ -90,20 +157,24 @@ fn package_ident(package: &str) -> String {
         .collect()
 }
 
+/// The function `item` with its C entry, which is a symbol of the library
+/// with `symbols`: the linker takes the first one of a name, also that of
+/// another version of the crate, for which Hex would have another type.
 fn expand_in(
     package: &str,
+    symbols: bool,
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let blocking = check_attr(attr)?;
     let func: syn::ItemFn = syn::parse2(item)?;
     check_fn(&func)?;
-    let camel = camel(&func.sig.ident.to_string());
+    let camel = camel(&func.sig.ident.unraw().to_string());
     let export_name = format_ident!(
         "hex_export_{}_{}",
         package_ident(package),
         camel,
-        span = func.sig.ident.span()
+        span = ours(func.sig.ident.span())
     );
     let fn_name = &func.sig.ident;
     let mut c_args = Vec::new();
@@ -119,9 +190,19 @@ fn expand_in(
                 "export a free function. A method has no C entry of its own",
             ));
         };
-        let name = param_name(&typed.pat)?;
+        param_name(&typed.pat)?;
+        // Not its own name, which may be that of the function called below.
+        let name = format_ident!("__hex_in{index}");
         let abi = classify(&typed.ty, Place::Param)?;
         let c_ty = c_type(&typed.ty, abi);
+        match (abi, strip(&typed.ty)) {
+            // Rust checks these itself: they are passed as they are.
+            (Abi::Str | Abi::Bytes, _) => {}
+            (Abi::Borrow, syn::Type::Reference(refer)) => {
+                checks.push(types::shape_check(&refer.elem));
+            }
+            _ => checks.push(types::shape_check(&typed.ty)),
+        }
         let binding = format_ident!("__hex_arg{index}");
         let raw = format_ident!("__hex_raw{index}");
         c_args.push(quote!(#name: #c_ty));
@@ -130,23 +211,23 @@ fn expand_in(
                 // Borrowed, not copied: the caller keeps the string, and
                 // a short one lives in `#name` itself (D131).
                 binds.push(quote! {
-                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
+                    let #binding: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &str = unsafe { ::hex_ffi::str_of(&#name) };
+                    let #binding: &::hex_ffi::rt::str = unsafe { ::hex_ffi::str_of(&#name) };
                 });
                 call.push(quote!(#binding));
             }
             Abi::Bytes => {
                 binds.push(quote! {
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                    let #binding: &[::hex_ffi::rt::u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &[u8] = unsafe { ::hex_ffi::bytes_of(#name) };
+                    let #binding: &[::hex_ffi::rt::u8] = unsafe { ::hex_ffi::bytes_of(&#name) };
                 });
                 call.push(quote!(#binding));
             }
@@ -156,12 +237,12 @@ fn expand_in(
                 };
                 let ty = &*refer.elem;
                 binds.push(quote! {
-                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
-                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(#name) };
+                    let #binding: &#ty = unsafe { <#ty as ::hex_ffi::HexOpaque>::borrow(&#name) };
                 });
                 call.push(quote!(#binding));
             }
@@ -170,13 +251,13 @@ fn expand_in(
                 // Hex keeps an opaque value; Rust only borrows it (D79).
                 checks.push(quote::quote_spanned! {ty_span(ty)=>
                     const _: () = if <#ty as ::hex_ffi::HexValue>::HOLDS_OPAQUE {
-                        panic!("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
+                        ::hex_ffi::rt::panic!("this holds an `#[opaque]` value, which Hex keeps: take the opaque value itself as `&T`");
                     };
                 });
                 binds.push(quote! {
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
                 });
-                raw_lets.push(quote! { let #raw = #name as usize; });
+                raw_lets.push(quote! { let #raw = #name as ::hex_ffi::rt::usize; });
                 blocking_binds.push(quote! {
                     let #name = #raw as #c_ty;
                     let #binding = unsafe { <#ty as ::hex_ffi::HexValue>::from_abi(#name) };
@@ -205,6 +286,7 @@ fn expand_in(
         }
         syn::ReturnType::Type(_, ty) => {
             let abi = classify(ty, Place::Return)?;
+            checks.push(types::shape_check(ty));
             (c_type(ty, abi), ty, abi)
         }
     };
@@ -218,23 +300,26 @@ fn expand_in(
         Abi::Object | Abi::Str | Abi::Bytes | Abi::Borrow => {
             quote!(unsafe { ::hex_ffi::placeholder() })
         }
-        Abi::Scalar => quote!(unsafe { std::mem::zeroed() }),
+        Abi::Scalar => quote!(unsafe { ::hex_ffi::rt::zeroed() }),
     };
     let body = if blocking {
         quote! {
             #(#raw_lets)*
-            let mut __hex_slot = std::mem::MaybeUninit::<#c_ret>::uninit();
-            let __hex_slot_ptr = __hex_slot.as_mut_ptr() as usize;
-            let __hex_panicked = ::hex_ffi::guard_blocking(move || {
+            let mut __hex_slot = ::hex_ffi::rt::MaybeUninit::<#c_ret>::uninit();
+            let __hex_slot_ptr =
+                ::hex_ffi::rt::MaybeUninit::as_mut_ptr(&mut __hex_slot) as ::hex_ffi::rt::usize;
+            let __hex_work = move || {
                 #(#blocking_binds)*
                 let __hex_result = #fn_name(#(#call),*);
+                ::hex_ffi::came_back(false);
                 let __hex_abi = <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result);
-                unsafe { (__hex_slot_ptr as *mut #c_ret).write(__hex_abi) };
-            });
+                unsafe { ::hex_ffi::rt::write(__hex_slot_ptr as *mut #c_ret, __hex_abi) };
+            };
+            let __hex_panicked = unsafe { ::hex_ffi::guard_blocking(__hex_work) };
             if __hex_panicked {
                 #fallback
             } else {
-                unsafe { __hex_slot.assume_init() }
+                unsafe { ::hex_ffi::rt::MaybeUninit::assume_init(__hex_slot) }
             }
         }
     } else {
@@ -242,22 +327,35 @@ fn expand_in(
             match ::hex_ffi::guard(|| {
                 #(#binds)*
                 let __hex_result = #fn_name(#(#call),*);
+                ::hex_ffi::came_back(false);
                 <#ret_ty as ::hex_ffi::HexValue>::into_abi(__hex_result)
             }) {
-                Some(value) => value,
-                None => #fallback,
+                ::hex_ffi::rt::Option::Some(__hex_abi) => __hex_abi,
+                ::hex_ffi::rt::Option::None => #fallback,
             }
         }
     };
+    let symbol = if symbols {
+        quote!(#[no_mangle])
+    } else {
+        quote!(#[allow(dead_code)])
+    };
+    // The entry calls a deprecated function in the user's stead, who asked
+    // for it with `#[export]`.
+    let is_deprecated = func.attrs.iter().any(|a| a.path().is_ident("deprecated"));
+    let deprecated = is_deprecated.then(|| quote!(#[allow(deprecated)]));
+    // The runtime sets up SQLite and writes its standard output itself.
+    let ready = (symbols && package != "hex-runtime").then(|| quote!(::hex_ffi::ready();));
     let entry = quote! {
         /// # Safety
         ///
         /// Object arguments are live Hex values and stay owned by the caller.
         /// The caller owns the returned object.
-        #[allow(non_snake_case)]
-        #[no_mangle]
+        #deprecated
+        #symbol
         pub unsafe extern "C" fn #export_name(#(#c_args),*) -> #c_ret {
             #(#checks)*
+            #ready
             #body
         }
     };
@@ -267,11 +365,43 @@ fn expand_in(
     } else {
         entry
     };
+    let says = symbols.then(|| says_what_was_read(&camel)).flatten();
     Ok(quote! {
         #func
 
         #entry
+
+        #says
     })
+}
+
+/// A name in the library that says what `hex build` read before this was
+/// built ([`read::mark`]), for `hex build` to know that the library it links
+/// is the one it asked for. Of each export there is one, as no macro knows
+/// which is the first. And a crate that Rust builds to end the program at a
+/// panic is refused.
+fn says_what_was_read(export: &str) -> Option<proc_macro2::TokenStream> {
+    let mark = format_ident!("{}_{export}", read::mark()?);
+    Some(quote! {
+        #[doc(hidden)]
+        #[no_mangle]
+        pub static #mark: ::hex_ffi::rt::u8 = 0;
+
+        #[cfg(panic = "abort")]
+        ::hex_ffi::rt::compile_error!(
+            "this crate is built with `panic = \"abort\"`, by a flag such as `-C panic=abort` in \
+             `RUSTFLAGS`, so a panic in it would end the whole program: Hex makes it a panic of the \
+             task that called; build it without"
+        );
+    })
+}
+
+/// The place of `span` in the source, for what goes wrong with a name made
+/// here, but not as something the user wrote: a lint of theirs about names,
+/// such as `non_snake_case`, has nothing to say about it. An `allow` would be
+/// refused in a crate that forbids the lint (D490).
+fn ours(span: Span) -> Span {
+    span.resolved_at(Span::call_site())
 }
 
 /// Whether `ty` is a 128-bit number, passed as it is.
@@ -597,7 +727,7 @@ mod tests {
             syn::parse_str(attr).unwrap()
         };
         let item = syn::parse_str(item).unwrap();
-        match expand_in("native", attr, item) {
+        match expand_in("native", true, attr, item) {
             Ok(tokens) => Ok(pretty(tokens)),
             Err(error) => Err(error.to_string()),
         }

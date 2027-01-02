@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Holder<'a> = {\n  let held: self => 'a\n}\ntype box = {n: int}\ntype label = {s: string}\nimpl Holder<int> for box = {\n  let held = b => b.n\n}\nimpl Holder<string> for label = {\n  let held = l => l.s\n}\nlet wrong = x => {\n  let g = () => Holder.held(x)\n  let a: int = g()\n  let b: string = g()\n  (a, b)\n}\nlet wrongLater = x => {\n  let y = x\n  let g = () => Holder.held(y)\n  let a: int = g()\n  let b: string = g()\n  (a, b)\n}\nlet right = x => {\n  let g = () => Holder.held(x)\n  (g(), g())\n}\nlet generic = () => {\n  let g = x => Holder.held(x)\n  (g({n: 1}), g({s: \"a\"}))\n}\nlet used = right({n: 1})\n\"#)"
+---
+wrong: 'a => (int, string) where 'a: Holder
+wrongLater: 'a => (int, string) where 'a: Holder
+right: 'a => ('b, 'b) where 'a: Holder
+generic: () => (int, string)
+used: (int, int)
+
+error: mismatched types
+  --> test.hex:15:19
+   |
+15 |   let b: string = g()
+   |          ------ expected because of this annotation
+   |                   ^^^ expected `string`, found `int`
+
+error: mismatched types
+  --> test.hex:22:19
+   |
+22 |   let b: string = g()
+   |          ------ expected because of this annotation
+   |                   ^^^ expected `string`, found `int`

@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Redact = {let redact: self => array<string>}\nderive Redact for record where 'field: Show = {\n  @attribute(Field)\n  let hide = ()\n  let redact = value => Fields.map(value, f => if Option.isSome(f.attrs.hide) { \"***\" } else { `${f.value}` })\n}\nderive Redact for variant where 'field: Show = {\n  @attribute(Constructor)\n  let hide = ()\n  let redact = value => Constructors.match(value, c => if Option.isSome(c.attrs.hide) { [\"***\"] } else { Fields.map(c, f => `${f.value}`) })\n}\n@deriving(Redact)\ntype login = {user: string, @hide password: string}\n@deriving(Redact)\ntype event = @hide Reset(string) | Login({user: string, @hide password: string})\n@deriving(Redact)\ntype copy = Login({...login})\ntrait Twice = {let twice: self => int}\nderive Twice for record = {\n  @attribute(Field)\n  let mark = ()\n  @attribute(Type)\n  let mark = ()\n  let twice = _ => 1\n}\n\"#)"
+---
+
+error: `mark` is defined twice in this derive
+  --> test.hex:23:7
+   |
+23 |   let mark = ()
+   |       ^^^^ defined again here
+   |
+   = help: an attribute that goes in several places is defined once, as in `@attribute(Constructor, Field)`
+
+error: `@hide` does not go on a field in `derive Redact for variant`
+  --> test.hex:15:57
+   |
+15 | type event = @hide Reset(string) | Login({user: string, @hide password: string})
+   |                                                         ^^^^^ on a field of `event`, a variant
+   |
+   = help: only the derive of `Redact` for the other shape has it there; remove it here
+
+error: `@hide` does not go on a field in `derive Redact for variant`
+  --> test.hex:13:29
+   |
+13 | type login = {user: string, @hide password: string}
+   |                             ^^^^^ on a field of `copy`, a variant
+...
+16 | @deriving(Redact)
+   |           ------ `copy` copies a field that has it
+   |
+   = help: only the derive of `Redact` for the other shape has it there; remove it here

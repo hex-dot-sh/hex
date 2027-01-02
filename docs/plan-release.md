@@ -333,6 +333,25 @@ dirinya; tidak ada jalur pencarian baru.
     kehabisan mesin: jalankan ulang job itu (`gh run rerun --failed`).
   - **Tidak ikut:** `scripts/cross.sh` dan macOS Intel (REL9). `bench/`
     punya workflow sendiri, `.github/workflows/bench.yml` (D397).
+  - **Program acak (2026-12-28):** `.github/workflows/fuzz.yml` menjalankan
+    `scripts/fuzz/fuzz.py` di Linux arm64 dan x86-64. Setiap program acak
+    dibuat bersama keluarannya yang benar, dihitung di Python, lalu dibuild
+    dengan kedua backend. Yang ditangkap: keluaran salah, crash, nilai yang
+    tidak dibebaskan, dan build yang gagal atau tidak selesai. Di pull
+    request dan `main` seed-nya tetap, supaya kegagalan berasal dari
+    perubahannya; tiap malam seed baru, 30 menit.
+  - **Pemeriksa tipe kedua (2026-12-29):** `crates/hex-types/src/recheck.rs`
+    membaca tipe yang dicatat checker dan memeriksa lagi bahwa semuanya
+    cocok, tanpa unifikasi; codegen memeriksa hal yang sama di setiap
+    pemakaian fungsi generik. Aktif di build debug compiler, jadi di semua
+    test dan program acak CI, dan mati di rilis (`HEX_RECHECK=1`
+    menyalakannya). Laporannya "internal error: the types of this program
+    do not agree": itu bug checker, atau aturan yang belum ditulis di
+    pemeriksa kedua untuk sintaks baru.
+    Sejak D424 juga: closure yang mengubah `let mut` (di IR,
+    `hex-codegen/src/spot.rs`), trait bawaan, `switch` yang lengkap, tipe
+    yang ditulis, dan ikatan yang tidak disebut tipe (`Query`,
+    `Http.contract`, derive).
 
 ### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 

@@ -16,6 +16,11 @@ pub type person = {
 
 pub type older = {key: int, older: int, level: level}
 
+// Fields called as columns of the table that they do not hold, a tuple called
+// `order`, and two names that differ in their case.
+type renamed = {id: int, age: int, order: (int, int), aB: int, ab: int}
+type marked = {kind: int, id: int, name: string, mine: bool}
+
 let letters = ["a", "B", "%", "_", "\\", "é"]
 
 /** A short name made of letters that `like` and `lower` treat apart. */
@@ -55,8 +60,12 @@ let levelName = (l: level): string =>
 
 /** Makes the table on `db` and fills it with `rows`. */
 pub let fill = (db: Sql.t<'d>, rows: array<person>): result<unit, Sql.sqlError> => {
-  let (int, bool) = if db.dialect == "postgres" { ("bigint", "boolean") } else { ("integer", "integer") }
-  try db->Sql.executeMultiple("drop table if exists people")
+  let (int, bool, others) = if db.dialect == "postgres" {
+    ("bigint", "boolean", "cascade")
+  } else {
+    ("integer", "integer", "")
+  }
+  try db->Sql.executeMultiple(`drop table if exists people ${others}`)
   try db->Sql.executeMultiple(
     `create table people (id ${int} primary key, name text not null, age ${int} not null, active ${bool} not null, nick text, bonus ${int}, level text not null)`,
   )
@@ -165,6 +174,46 @@ pub let compareAll = (
 
   let got = try db->Query.first(people->Query.filter(p => p.name == part)->Query.exists)->run
   try differ("exists", got, Some(rows->Array.some(p => p.name == part)))
+
+  let swapped = (p: person): renamed =>
+    {id: p.age, age: p.id, order: (p.age, p.id), aB: p.age, ab: -p.id}
+  let got = try db->Query.all(
+    people
+    ->Query.sortBy(p => p.id, Query.Desc)
+    ->Query.sortBy(p => p.age, Query.Asc)
+    ->Query.take(k)
+    ->Query.map((p): renamed => {id: p.age, age: p.id, order: (p.age, p.id), aB: p.age, ab: -p.id})
+    ->Query.filter(r => r.ab > -n && r.aB >= 0),
+  )->run
+  let want = rows
+    ->Array.toSorted((a, b) => compare((a.age, b.id), (b.age, a.id)))
+    ->first(k)
+    ->Array.map(swapped)
+    ->Array.filter(r => r.ab > -n && r.aB >= 0)
+  try differ("names of columns", got, want)
+
+  let marked = people->Query.map((p): marked => {kind: 2, id: p.id, name: p.name, mine: p.age == n})
+  let got = try db->Query.all(marked->Query.sortBy(m => (m.kind, 1, High, m.name, m.id), Query.Desc))->run
+  let want = rows
+    ->Array.map((p): marked => {kind: 2, id: p.id, name: p.name, mine: p.age == n})
+    ->Array.toSorted((a, b) => compare((b.name, b.id), (a.name, a.id)))
+  try differ("sort literals", got, want)
+
+  // The value of `mine` is in none of these statements.
+  let got = try db->Query.first(
+    people->Query.map((p): marked => {kind: 2, id: p.id, name: p.name, mine: p.age == n})->Query.filter(m => m.id < k)->Query.count,
+  )->run
+  try differ("count of fewer values", got, Some(want->Array.filter(m => m.id < k)->Array.length))
+  let got = try db->Query.first(
+    people->Query.map((p): marked => {kind: 2, id: p.id, name: p.name, mine: p.age == n})->Query.exists,
+  )->run
+  try differ("exists of fewer values", got, Some(Array.length(want) > 0))
+  let got = try db->Query.all(
+    people
+    ->Query.map((p): marked => {kind: 2, id: p.id, name: p.name, mine: p.age == n})
+    ->Query.map(m => m.id + k),
+  )->run
+  try differ("map to fewer values", got->Array.toSorted(compare), rows->Array.map(p => p.id + k))
 
   let got = try db->Query.first(people->Query.sortBy(p => (p.age, p.id), Query.Desc))->run
   let want = rows->Array.toSorted((a, b) => compare((b.age, b.id), (a.age, a.id)))->Array.at(0)

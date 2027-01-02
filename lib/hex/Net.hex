@@ -269,6 +269,8 @@ pub module Server = {
   /**
   `accept(s)` returns the next connection, waiting for one.
 
+  Several tasks may wait at once: each connection goes to one of them.
+
   ## Examples
 
   ```hex ignore
@@ -279,7 +281,8 @@ pub module Server = {
   pub let accept = (s: server): result<socket, netError> => {
     let c = acceptRaw(s)
     let code = status()
-    if cancelled() { stop() }
+    // Not with a connection, which nothing would give again.
+    if code != 0 && cancelled() { stop() }
     if code == 0 { Ok(c) } else { Error(failure(code, problem())) }
   }
 }
@@ -301,7 +304,8 @@ pub module Socket = {
   pub let read = (s: socket): result<option<bytes>, netError> => {
     let b = readRaw(s)
     let code = status()
-    if cancelled() { stop() }
+    // Not with bytes, which nothing would give again.
+    if code != 0 && cancelled() { stop() }
     switch code {
     | 0 => Ok(Some(b))
     | 10 => Ok(None)
@@ -310,7 +314,7 @@ pub module Socket = {
   }
 
   /**
-  `write(s, data)` sends all of `data`, waiting while the connection is full.
+  `write(s, data)` sends all of `data`, waiting while the connection is full. One task at a time may write: another that does meanwhile gets an error (`EBUSY`) and nothing of its data is sent. Many tasks send on one connection through a `Channel` that one task reads.
 
   ## Examples
 

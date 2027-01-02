@@ -25,7 +25,7 @@
 //! Each IR variable is a stack slot, which LLVM's `mem2reg` turns into
 //! registers; a `bool` is an `i8`, as in the Cranelift backend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
@@ -51,8 +51,8 @@ use inkwell::targets::{
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
-    InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
+    AsValueRef, BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionOpcode, InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -65,9 +65,9 @@ use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
     TableId, Ty, Value, VarId,
 };
-use crate::room::{places, Room};
 use crate::target::{Arch, Os, Target as HexTarget};
 use crate::units::{plain_name, Limits, Units};
+use crate::wide::Param;
 
 /// Where the tag and the fields of a variant object are.
 const TAG_OFFSET: u64 = HEADER_SIZE as u64;
@@ -106,6 +106,9 @@ const U64: Ty = Ty::Int {
 /// LLVM's `tailcc` calling convention.
 const TAILCC: u32 = 18;
 
+/// The convention of C, LLVM's own default.
+const CCC: u32 = 0;
+
 /// LLVM's `x86_64_sysvcc` calling convention.
 const X86_64_SYSV: u32 = 78;
 
@@ -136,8 +139,10 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
     let context = Context::create();
     let cpu = Cpu::of(goal);
-    let units = Units::whole(program).with_room(program, goal.os);
-    let (gen, machine) = module(&context, program, name, &cpu, &units, 0)?;
+    let units = Units::whole(program);
+    let make = || module(&context, program, name, &cpu, &units, 0);
+    let (gen, machine) = make()?;
+    let gen = optimized(gen, &machine, make)?;
     compile(&gen, &machine)
 }
 
@@ -154,7 +159,7 @@ pub fn objects_for(
     threads: usize,
     limits: Limits,
 ) -> Result<Vec<Vec<u8>>> {
-    let units = Units::of(program, limits).with_room(program, goal.os);
+    let units = Units::of(program, limits);
     // Here, before the threads: LLVM's list of targets has no lock.
     let cpu = Cpu::of(goal);
     let count = units.units.len();
@@ -226,7 +231,15 @@ const WORKER_STACK: usize = crate::threads::DEEP_STACK;
 
 /// What the key of a unit in the cache starts with. A change to how a
 /// module is compiled, which its text does not show, needs a new number.
-const COMPILED_AS: &str = "release 1 default<O2>";
+const COMPILED_AS: &str = "release 4 default<O2>";
+
+/// Whether compiled code asks AddressSanitizer about each address it reads
+/// and writes (D421): with `HEX_ASAN_CODE` set, for `scripts/asan.sh`. Such
+/// a program links only with a runtime built for it.
+fn sanitized() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("HEX_ASAN_CODE").is_ok_and(|v| v == "1"))
+}
 
 /// The object of one unit, from the cache when it has it. The key is the
 /// hash of all that the object is made from: the module as this backend
@@ -240,12 +253,16 @@ fn unit_object(
     old: &HashMap<[u8; 32], Vec<u8>>,
 ) -> Result<(Vec<u8>, Taken)> {
     let context = Context::create();
-    let (gen, machine) = module(&context, program, name, cpu, units, unit)?;
+    let make = || module(&context, program, name, cpu, units, unit);
+    let (gen, machine) = make()?;
     let mut hash = Sha256::new();
     let llvm = format!("{:?}", inkwell::support::get_llvm_version());
     for part in [COMPILED_AS, &llvm, &cpu.name, &cpu.features] {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
+    }
+    if sanitized() {
+        hash.update("asan");
     }
     // The target's triple is in the module.
     hash.update(gen.module.write_bitcode_to_memory().as_slice());
@@ -257,7 +274,7 @@ fn unit_object(
         };
         return Ok((object.clone(), taken));
     }
-    let object = compile(&gen, &machine)?;
+    let object = compile(&optimized(gen, &machine, make)?, &machine)?;
     let taken = Taken {
         hit: None,
         new: Some((key, object.clone())),
@@ -265,12 +282,8 @@ fn unit_object(
     Ok((object, taken))
 }
 
-/// Optimizes the module and compiles it to an object file.
+/// Compiles the optimized module to an object file.
 fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
-    optimize(gen, machine)?;
-    if gen.os == Os::Windows {
-        gen.undo_large_tails();
-    }
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
         .map_err(|e| e.to_string())?;
@@ -280,12 +293,17 @@ fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
 /// The LLVM IR of `program` for the host, as the backend writes it and
 /// before LLVM optimizes it: for tests of what is written.
 pub fn ir(program: &Program, name: &str) -> Result<String> {
+    ir_for(program, name, HexTarget::host())
+}
+
+/// As [`ir`], for the machine `goal`.
+pub fn ir_for(program: &Program, name: &str, goal: HexTarget) -> Result<String> {
     let context = Context::create();
     let (gen, _) = module(
         &context,
         program,
         name,
-        &Cpu::of(HexTarget::host()),
+        &Cpu::of(goal),
         &Units::whole(program),
         0,
     )?;
@@ -296,23 +314,133 @@ pub fn ir(program: &Program, name: &str) -> Result<String> {
 /// `--release` does: for tests of what LLVM makes of what is written.
 pub fn optimized_ir(program: &Program, name: &str) -> Result<String> {
     let context = Context::create();
-    let (gen, machine) = module(
-        &context,
-        program,
-        name,
-        &Cpu::of(HexTarget::host()),
-        &Units::whole(program),
-        0,
-    )?;
-    optimize(&gen, &machine)?;
+    let (cpu, units) = (Cpu::of(HexTarget::host()), Units::whole(program));
+    let make = || module(&context, program, name, &cpu, &units, 0);
+    let (gen, machine) = make()?;
+    let gen = optimized(gen, &machine, make)?;
     Ok(gen.module.print_to_string().to_string())
 }
 
-/// Runs the passes of `--release` over the module.
-fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
-    gen.module
-        .run_passes("default<O2>", machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())
+/// `gen` after the passes of `--release`, or, when they broke a tail call
+/// in it ([`broken_tail_calls`]), what they make of a new one from `make`
+/// in which the functions with such a call keep the calls of themselves.
+/// Should that not be enough, which no program is known for, all do.
+fn optimized<'ctx>(
+    mut gen: Gen<'ctx>,
+    machine: &TargetMachine,
+    make: impl Fn() -> Result<(Gen<'ctx>, TargetMachine)>,
+) -> Result<Gen<'ctx>> {
+    let passes = if sanitized() {
+        "default<O2>,asan"
+    } else {
+        "default<O2>"
+    };
+    let mut keep = HashSet::new();
+    let mut all = false;
+    loop {
+        (gen.module)
+            .run_passes(passes, machine, PassBuilderOptions::create())
+            .map_err(|e| e.to_string())?;
+        let broken = broken_tail_calls(&gen);
+        if broken.is_empty() {
+            keep_off_the_stack(&gen)?;
+            return Ok(gen);
+        }
+        if all {
+            return Err(format!("LLVM broke a tail call in {broken:?}"));
+        }
+        let before = keep.len();
+        keep.extend(broken);
+        all = keep.len() == before;
+        gen = make()?.0;
+        let keeps = gen
+            .context
+            .create_string_attribute("disable-tail-calls", "true");
+        for f in gen.module.get_functions() {
+            if f.count_basic_blocks() > 0 && (all || keep.contains(&name_of(f))) {
+                f.add_attribute(AttributeLoc::Function, keeps);
+            }
+        }
+    }
+}
+
+fn name_of(f: FunctionValue) -> String {
+    f.get_name().to_string_lossy().into_owned()
+}
+
+/// The functions with a `musttail` call whose result is not what the
+/// function returns straight after it, which LLVM cannot compile: it ends
+/// the whole compiler. The pass of LLVM 19 that makes a loop of a function
+/// that calls itself leaves such a call where the function also ends in a
+/// call to another one, and returns something else after a call to itself:
+/// that was no tail call, but its result was not needed.
+fn broken_tail_calls(gen: &Gen) -> Vec<String> {
+    let broken = |call: InstructionValue| {
+        let Ok(site) = CallSiteValue::try_from(call) else {
+            return false;
+        };
+        if site.get_tail_call_kind() != LLVMTailCallKind::LLVMTailCallKindMustTail {
+            return false;
+        }
+        let ret = call.get_next_instruction();
+        let Some(ret) = ret.filter(|r| r.get_opcode() == InstructionOpcode::Return) else {
+            return true;
+        };
+        match ret.get_operand(0).and_then(|o| o.value()) {
+            Some(value) => value.as_value_ref() != call.as_value_ref(),
+            None => false,
+        }
+    };
+    (gen.module.get_functions())
+        .filter(|f| {
+            let instructions = (f.get_basic_block_iter()).flat_map(|b| b.get_instructions());
+            instructions
+                .filter(|i| i.get_opcode() == InstructionOpcode::Call)
+                .any(broken)
+        })
+        .map(name_of)
+        .collect()
+}
+
+/// Sees to it that no `tailcc` function has arguments on the stack
+/// ([`Gen::in_registers`]). LLVM gives a function of this module other
+/// parameters when all its calls are here and none is a tail call, such as
+/// the fields of an object for its address, and those may be more than
+/// there are registers. Such a function can have the convention of C.
+fn keep_off_the_stack(gen: &Gen) -> Result<()> {
+    let functions = || gen.module.get_functions();
+    let mut changed = Vec::new();
+    for f in functions().filter(|f| f.get_call_conventions() == TAILCC) {
+        let params = f.get_type().get_param_types();
+        let params = params.into_iter().map(|t| {
+            BasicTypeEnum::try_from(t).map_err(|()| format!("a parameter of {:?}", f.get_name()))
+        });
+        let params: Vec<_> = params.collect::<Result<_>>()?;
+        if !gen.in_registers(&params).contains(&false) {
+            continue;
+        }
+        if f.get_linkage() != Linkage::Internal {
+            return Err(format!("LLVM changed the parameters of {:?}", f.get_name()));
+        }
+        f.set_call_conventions(CCC);
+        changed.push(f);
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let blocks = functions().flat_map(|f| f.get_basic_block_iter());
+    for instruction in blocks.flat_map(|b| b.get_instructions()) {
+        let Ok(call) = CallSiteValue::try_from(instruction) else {
+            continue;
+        };
+        if (call.get_called_fn_value()).is_some_and(|f| changed.contains(&f)) {
+            if call.get_tail_call_kind() == LLVMTailCallKind::LLVMTailCallKindMustTail {
+                return Err("LLVM changed the arguments of a tail call".to_string());
+            }
+            call.set_call_convention(CCC);
+        }
+    }
+    Ok(())
 }
 
 /// The processor a program is compiled for, as LLVM names it.
@@ -460,21 +588,13 @@ impl<'ctx> Gen<'ctx> {
     /// tail call is listed in `llvm.compiler.used`, a use that is not a
     /// call, so the pass leaves it as it is; it stays internal.
     /// One that other units call keeps its type anyway.
-    ///
-    /// The same pass takes the parameters away that a function does not
-    /// read, and with them the room for its tail calls ([`crate::room`]).
     fn keep_tail_returns(&mut self, program: &Program, units: &Units, unit: usize) {
         let ptr = self.context.ptr_type(AddressSpace::default());
         let kept: Vec<_> = (units.units[unit].owned.iter())
             .filter(|&&i| {
                 let f = &program.functions[i];
-                if f.conv != Conv::Hex || units.shared[i] {
-                    return false;
-                }
-                let split = !f.parts.is_empty() && tail_calls(&f.body, false);
-                let has_room = (units.room.as_ref())
-                    .is_some_and(|room| Room::is_on_stack(room.for_function(i)));
-                split || has_room && tail_calls(&f.body, true)
+                let split = f.conv == Conv::Hex && !f.parts.is_empty();
+                split && !units.shared[i] && tail_calls(&f.body)
             })
             .filter_map(|&i| self.functions[i])
             .map(|f| f.as_global_value().as_pointer_value())
@@ -490,37 +610,6 @@ impl<'ctx> Gen<'ctx> {
         used.set_linkage(Linkage::Appending);
         used.set_section(Some("llvm.metadata"));
         used.set_initializer(&ptr.const_array(&kept));
-    }
-
-    /// Of the calls that LLVM itself found at the end of a function on
-    /// Windows, those of one that takes more on the stack than the function
-    /// does are calls like any other again: there is no room for them
-    /// ([`crate::room`]). Those that must be tail calls have it.
-    fn undo_large_tails(&self) {
-        let places_of = |types: &mut dyn Iterator<Item = BasicTypeEnum>| -> usize {
-            types.map(|t| if is_128_bits(t) { 2 } else { 1 }).sum()
-        };
-        let functions = self.module.get_functions();
-        for function in functions.filter(|f| f.get_call_conventions() == TAILCC) {
-            let room = places_of(&mut function.get_param_iter().map(|p| p.get_type()));
-            for block in function.get_basic_blocks() {
-                for instruction in block.get_instructions() {
-                    let Ok(call) = CallSiteValue::try_from(instruction) else {
-                        continue;
-                    };
-                    if call.get_tail_call_kind() != LLVMTailCallKind::LLVMTailCallKindTail {
-                        continue;
-                    }
-                    let mut types = (0..call.count_arguments())
-                        .filter_map(|i| instruction.get_operand(i)?.value())
-                        .map(|value| value.get_type());
-                    let need = places_of(&mut types);
-                    if Room::is_on_stack(need) && need > room {
-                        call.set_tail_call_kind(LLVMTailCallKind::LLVMTailCallKindNone);
-                    }
-                }
-            }
-        }
     }
 
     fn ptr(&self) -> inkwell::types::PointerType<'ctx> {
@@ -577,18 +666,78 @@ impl<'ctx> Gen<'ctx> {
         types.iter().map(&mut carry).collect()
     }
 
-    fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
-        self.fn_type_parts(params, ret, &[])
+    /// The types of the parameters that carry a value of type `ty` to a
+    /// function of convention `conv`: none for a `unit`, and two halves for
+    /// a 128-bit integer to Hex code, each with a place of its own
+    /// ([`Gen::in_registers`]).
+    fn param_types(&self, ty: Ty, conv: Conv) -> Vec<BasicTypeEnum<'ctx>> {
+        match self.ty(ty) {
+            Some(t) if self.halves(t, conv) => vec![self.i64().into(); 2],
+            Some(t) => vec![t],
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether a value of type `ty` goes to a function of convention `conv`
+    /// in two halves ([`Gen::param_types`]).
+    fn halves(&self, ty: BasicTypeEnum<'ctx>, conv: Conv) -> bool {
+        conv == Conv::Hex && is_128_bits(ty)
+    }
+
+    /// Which of the arguments of `types` to a Hex function have a register.
+    /// The caller puts the others in the memory that the task's header names
+    /// ([`task::TaskHeader::args`]), and the callee takes them out before it
+    /// does anything else.
+    ///
+    /// None goes on the stack, where a tail call to a function with more of
+    /// them than its caller has makes room by moving the stack pointer. A
+    /// panic below it unwound to a stack pointer that is off by as much, and
+    /// what the caller then released was not what it held. And LLVM 19 has
+    /// errors of its own there: caller and callee do not always count the
+    /// same bytes.
+    fn in_registers(&self, types: &[BasicTypeEnum<'ctx>]) -> Vec<bool> {
+        let (mut ints, mut floats) = match self.arch {
+            Arch::Aarch64 => (8, 8),
+            Arch::X86_64 => (6, 8),
+        };
+        if self.os == Os::Windows {
+            // Four, for both kinds together.
+            return (0..types.len()).map(|i| i < 4).collect();
+        }
+        let mut has = |t: &BasicTypeEnum| {
+            let left = match t.is_float_type() {
+                true => &mut floats,
+                false => &mut ints,
+            };
+            let has = *left > 0;
+            *left -= usize::from(has);
+            has
+        };
+        types.iter().map(&mut has).collect()
+    }
+
+    fn fn_type(&self, params: &[Ty], ret: Ty, conv: Conv) -> FunctionType<'ctx> {
+        self.fn_type_parts(params, ret, &[], conv)
     }
 
     /// The type of a function that returns `ret` and then `parts`, as one
     /// struct when there are parts (D309).
-    fn fn_type_parts(&self, params: &[Ty], ret: Ty, parts: &[Ty]) -> FunctionType<'ctx> {
-        let params: Vec<BasicMetadataTypeEnum> = params
+    fn fn_type_parts(
+        &self,
+        params: &[Ty],
+        ret: Ty,
+        parts: &[Ty],
+        conv: Conv,
+    ) -> FunctionType<'ctx> {
+        let mut params: Vec<BasicTypeEnum> = params
             .iter()
-            .filter_map(|t| self.ty(*t))
-            .map(Into::into)
+            .flat_map(|t| self.param_types(*t, conv))
             .collect();
+        if conv == Conv::Hex {
+            let mut has = self.in_registers(&params).into_iter();
+            params.retain(|_| has.next() == Some(true));
+        }
+        let params: Vec<BasicMetadataTypeEnum> = params.into_iter().map(Into::into).collect();
         if !parts.is_empty() {
             let fields: Vec<BasicTypeEnum> = (std::iter::once(&ret).chain(parts))
                 .filter_map(|t| self.ty(*t))
@@ -669,11 +818,7 @@ impl<'ctx> Gen<'ctx> {
             .iter()
             .map(|p| function.vars[p.0 as usize])
             .collect();
-        let mut taken = params.clone();
-        if let Some(room) = units.room.as_ref().filter(|_| function.conv == Conv::Hex) {
-            fill(&mut taken, room.for_function(index));
-        }
-        let fn_type = self.fn_type_parts(&taken, function.ret, &function.parts);
+        let fn_type = self.fn_type_parts(&params, function.ret, &function.parts, function.conv);
         let name = &units.symbols[index];
         let value = self.module.add_function(name, fn_type, Some(linkage));
         value.as_global_value().set_alignment(FUNCTION_ALIGN);
@@ -687,12 +832,10 @@ impl<'ctx> Gen<'ctx> {
             value.set_call_conventions(TAILCC);
             // Only these: what the runtime calls takes what the
             // runtime gives it.
-            let objects = (params.iter())
-                .filter(|ty| self.ty(**ty).is_some())
-                .enumerate()
-                .filter(|(_, ty)| **ty == Ty::Obj);
-            for (index, _) in objects {
-                self.object_attributes(value, AttributeLoc::Param(index as u32));
+            for (index, param) in value.get_param_iter().enumerate() {
+                if param.is_pointer_value() {
+                    self.object_attributes(value, AttributeLoc::Param(index as u32));
+                }
             }
             if function.ret == Ty::Obj {
                 self.object_attributes(value, AttributeLoc::Return);
@@ -702,6 +845,22 @@ impl<'ctx> Gen<'ctx> {
             AttributeLoc::Function,
             self.string_attribute("frame-pointer", "all"),
         );
+        // A large frame touches the stack at each step, as in debug builds
+        // (D428). On Windows LLVM has it touch each page by itself.
+        if self.os != Os::Windows {
+            let step = task::PROBE_STEP.to_string();
+            for (name, set) in [("probe-stack", "inline-asm"), ("stack-probe-size", &step)] {
+                let attribute = self.string_attribute(name, set);
+                value.add_attribute(AttributeLoc::Function, attribute);
+            }
+        }
+        if sanitized() {
+            let kind = Attribute::get_named_enum_kind_id("sanitize_address");
+            value.add_attribute(
+                AttributeLoc::Function,
+                self.context.create_enum_attribute(kind, 0),
+            );
+        }
         // Unwind tables, which the system's unwinder reads (D68).
         let uwtable = Attribute::get_named_enum_kind_id("uwtable");
         value.add_attribute(
@@ -878,7 +1037,7 @@ impl<'ctx> Gen<'ctx> {
         if let Some(f) = self.runtime.get(symbol) {
             return *f;
         }
-        let fn_type = self.fn_type(params, ret);
+        let fn_type = self.fn_type(params, ret, Conv::C);
         let f = self
             .module
             .add_function(symbol, fn_type, Some(Linkage::External));
@@ -1053,15 +1212,6 @@ impl<'ctx> Gen<'ctx> {
                 None => None,
             });
         }
-        let mut params = value.get_param_iter();
-        for p in &function.params {
-            if let Some((slot, _)) = vars[p.0 as usize] {
-                let param = params.next().expect("a parameter per value");
-                builder
-                    .build_store(slot, param)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
         let mut emit = Emit {
             gen: self,
             builder,
@@ -1079,6 +1229,18 @@ impl<'ctx> Gen<'ctx> {
             last_parts: Vec::new(),
             results: Vec::new(),
         };
+        let mut params = emit.params()?.into_iter();
+        for p in &function.params {
+            if let Some((slot, ty)) = emit.vars[p.0 as usize] {
+                let mut param = params.next().expect("a parameter per value");
+                if emit.gen.halves(ty, function.conv) {
+                    let high = params.next().expect("the other half");
+                    let (low, high) = (param.into_int_value(), high.into_int_value());
+                    param = joined(&emit.builder, low, high)?.into();
+                }
+                emit.builder.build_store(slot, param).map_err(err)?;
+            }
+        }
         // Drop functions run inside `hex_dec`, which never nests them
         // deeply, and must not panic while a panic unwinds; the functions
         // through which the runtime calls closures start a task's stack.
@@ -1091,7 +1253,7 @@ impl<'ctx> Gen<'ctx> {
         if function.conv == Conv::Hex && function.checks_stack() {
             // The function owns the objects passed to it.
             let held = function.entry_cleanup.clone();
-            emit.budget_check(&held, None)?;
+            emit.budget_check(&held, Charge::One)?;
         }
         emit.block(&function.body)?;
         if !emit.done {
@@ -1382,6 +1544,20 @@ impl<'ctx> Emit<'_, 'ctx> {
         args: &[(BasicValueEnum<'ctx>, Ty)],
         ret: Ty,
     ) -> Result<Option<BasicValueEnum<'ctx>>> {
+        // On arm64 LLVM does what the platform says ([`crate::wide`]).
+        let ordered: Vec<_>;
+        let mut args = args;
+        if self.gen.arch == Arch::X86_64 {
+            let kinds = args.iter().map(|(v, _)| match v.get_type() {
+                t if is_128_bits(t) => Param::Wide,
+                t if t.is_float_type() => Param::Float,
+                _ => Param::Int,
+            });
+            if let Some(order) = crate::wide::order(&kinds.collect::<Vec<_>>(), false, false) {
+                ordered = order.into_iter().flatten().map(|at| args[at]).collect();
+                args = &ordered;
+            }
+        }
         let tys: Vec<Ty> = args.iter().map(|(_, t)| *t).collect();
         let f = self.gen.runtime(symbol, &tys, ret);
         let values: Vec<BasicMetadataValueEnum> = args.iter().map(|(v, _)| (*v).into()).collect();
@@ -1583,14 +1759,16 @@ impl<'ctx> Emit<'_, 'ctx> {
         callee: Callee<'ctx>,
         args: &[BasicValueEnum<'ctx>],
     ) -> Result<CallSiteValue<'ctx>> {
-        // What only makes room is not set ([`crate::room`]).
-        let takes = match &callee {
-            Callee::Direct(f) => f.get_type().count_param_types(),
-            Callee::Indirect(t, _) => t.count_param_types(),
-        };
-        let mut args = args.to_vec();
-        args.resize(takes as usize, self.gen.i64().get_undef().into());
-        let args = &args[..];
+        let mut given = Vec::new();
+        for arg in args {
+            if self.gen.halves(arg.get_type(), Conv::Hex) {
+                given.extend(self.halved(arg.into_int_value())?);
+            } else {
+                given.push(*arg);
+            }
+        }
+        self.store_args(&mut given)?;
+        let args = &given;
         if self.held.is_empty() {
             let args: Vec<BasicMetadataValueEnum> = args.iter().map(|v| (*v).into()).collect();
             let call = match callee {
@@ -1624,6 +1802,91 @@ impl<'ctx> Emit<'_, 'ctx> {
         self.builder.build_resume(caught).map_err(err)?;
         self.builder.position_at_end(normal);
         Ok(call)
+    }
+
+    /// The parameters of the function, those without a register out of
+    /// memory ([`Gen::in_registers`]).
+    fn params(&self) -> Result<Vec<BasicValueEnum<'ctx>>> {
+        let given = self.value.get_param_iter();
+        let function = self.function;
+        if function.conv != Conv::Hex {
+            return Ok(given.collect());
+        }
+        let types = (function.params.iter())
+            .flat_map(|p| (self.gen).param_types(function.vars[p.0 as usize], Conv::Hex));
+        let types: Vec<_> = types.collect();
+        let has = self.gen.in_registers(&types);
+        let (mut given, mut memory) = (given, None);
+        let mut at = 0;
+        let mut params = Vec::with_capacity(types.len());
+        for (ty, has) in types.into_iter().zip(has) {
+            if has {
+                params.push(given.next().expect("a parameter per register"));
+                continue;
+            }
+            let base = match memory {
+                Some(base) => base,
+                None => *memory.insert(self.args()?),
+            };
+            let param = self.load(ty, base, at)?;
+            self.tag(param.as_instruction_value(), "argument")?;
+            params.push(param);
+            at += 8;
+        }
+        Ok(params)
+    }
+
+    /// Puts those of the arguments `given` that have no register in memory,
+    /// and leaves the others.
+    fn store_args(&self, given: &mut Vec<BasicValueEnum<'ctx>>) -> Result<()> {
+        let types: Vec<_> = given.iter().map(|v| v.get_type()).collect();
+        let has = self.gen.in_registers(&types);
+        let stored = has.iter().filter(|has| !**has).count();
+        if stored == 0 {
+            return Ok(());
+        }
+        if stored > task::ARGS {
+            let most = task::ARGS;
+            return Err(format!("a function takes more than {most} parameters"));
+        }
+        let base = self.args()?;
+        let mut left = Vec::with_capacity(given.len() - stored);
+        let mut offset = 0;
+        for (value, has) in given.drain(..).zip(has) {
+            if has {
+                left.push(value);
+                continue;
+            }
+            let at = self.at(base, offset)?;
+            let store = self.builder.build_store(at, value).map_err(err)?;
+            self.tag(Some(store), "argument")?;
+            offset += 8;
+        }
+        *given = left;
+        Ok(())
+    }
+
+    /// Where the running task's calls put arguments, of the thread it runs
+    /// on: read again for each call, as a task may go on on another.
+    fn args(&self) -> Result<PointerValue<'ctx>> {
+        let args = self.load(self.gen.ptr().into(), self.header()?, task::ARGS_AT as u64)?;
+        self.tag(args.as_instruction_value(), "arguments")?;
+        Ok(args.into_pointer_value())
+    }
+
+    /// Says that a load or a store is of a `kind` of memory that none of
+    /// another kind is in (`!tbaa`). So LLVM sees that storing an argument
+    /// leaves the address of the next where it was, and in a call it has
+    /// inlined it finds what is loaded.
+    fn tag(&self, access: Option<InstructionValue<'ctx>>, kind: &str) -> Result<()> {
+        let c = self.gen.context;
+        let root = c.metadata_node(&[c.metadata_string("Hex").into()]);
+        let zero = self.i64(0).into();
+        let kind = c.metadata_node(&[c.metadata_string(kind).into(), root.into(), zero]);
+        let tag = c.metadata_node(&[kind.into(), kind.into(), zero]);
+        (access.expect("a load or a store"))
+            .set_metadata(tag, c.get_kind_id("tbaa"))
+            .map_err(|e| e.to_string())
     }
 
     /// Goes on in `then` when `cond` (an `i1`) holds, else in a new block.
@@ -1667,10 +1930,9 @@ impl<'ctx> Emit<'_, 'ctx> {
 
     /// At the start of a function and of every loop round: counts down the
     /// task's budget, and lets other tasks run when it is spent (D30). A
-    /// task cancelled meanwhile releases `held` and unwinds (T69). It
-    /// counts one, or the `rounds` of the chunk a `for` loop is about to
-    /// run (T197).
-    fn budget_check(&mut self, held: &[VarId], rounds: Option<IntValue<'ctx>>) -> Result<()> {
+    /// task cancelled meanwhile releases `held` and unwinds (T69). What it
+    /// counts is `charge`.
+    fn budget_check(&mut self, held: &[VarId], charge: Charge) -> Result<()> {
         let header = self.header()?;
         let i64 = self.gen.i64();
         let budget = self
@@ -1678,11 +1940,19 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_load(i64, header, "budget")
             .map_err(err)?
             .into_int_value();
-        let left = self
-            .builder
-            .build_int_sub(budget, rounds.unwrap_or(self.i64(1)), "")
-            .map_err(err)?;
-        self.builder.build_store(header, left).map_err(err)?;
+        let cost = match charge {
+            Charge::One | Charge::Chunks(_) => Some(self.i64(1)),
+            Charge::Rounds(n) => Some(self.get_int(n)?),
+            Charge::Free | Charge::Look => None,
+        };
+        let left = match cost {
+            Some(cost) => {
+                let left = self.builder.build_int_sub(budget, cost, "").map_err(err)?;
+                self.builder.build_store(header, left).map_err(err)?;
+                left
+            }
+            None => budget,
+        };
         let spent = self
             .builder
             .build_int_compare(IntPredicate::SLT, left, i64.const_zero(), "")
@@ -1721,8 +1991,9 @@ impl<'ctx> Emit<'_, 'ctx> {
             .into())
     }
 
-    /// The bits of `value` as a `to`, into or out of the register that
-    /// carries it ([`Gen::carried`]).
+    /// The bits of `value` as a `to`, into or out of the register or the
+    /// place on the stack that carries it ([`Gen::carried`],
+    /// [`Gen::layout`]).
     fn carry(
         &self,
         value: BasicValueEnum<'ctx>,
@@ -1731,11 +2002,16 @@ impl<'ctx> Emit<'_, 'ctx> {
         if value.get_type() == to {
             return Ok(value);
         }
-        let (b, i64) = (&self.builder, self.gen.i64());
+        let (b, c, i64) = (&self.builder, self.gen.context, self.gen.i64());
+        let (i32, f32) = (c.i32_type(), c.f32_type());
         let bits = match value {
             BasicValueEnum::PointerValue(p) => b.build_ptr_to_int(p, i64, "").map_err(err)?.into(),
             BasicValueEnum::IntValue(n) if n.get_type().get_bit_width() < 64 => {
                 b.build_int_z_extend(n, i64, "").map_err(err)?.into()
+            }
+            BasicValueEnum::FloatValue(f) if f.get_type() == f32 => {
+                let bits = b.build_bit_cast(f, i32, "").map_err(err)?.into_int_value();
+                b.build_int_z_extend(bits, i64, "").map_err(err)?.into()
             }
             other => other,
         };
@@ -1749,6 +2025,11 @@ impl<'ctx> Emit<'_, 'ctx> {
                 .build_int_truncate(cast(i64.into())?.into_int_value(), t, "")
                 .map_err(err)?
                 .into(),
+            BasicTypeEnum::FloatType(t) if t == f32 => {
+                let bits = cast(i64.into())?.into_int_value();
+                let bits = b.build_int_truncate(bits, i32, "").map_err(err)?;
+                b.build_bit_cast(bits, t, "").map_err(err)?
+            }
             _ => cast(to)?,
         })
     }
@@ -1794,6 +2075,18 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
+    /// The low and the high 64 bits of a 128-bit integer
+    /// ([`Gen::param_types`]).
+    fn halved(&self, value: IntValue<'ctx>) -> Result<[BasicValueEnum<'ctx>; 2]> {
+        let (b, i64) = (&self.builder, self.gen.i64());
+        let by = value.get_type().const_int(64, false);
+        let high = b.build_right_shift(value, by, false, "").map_err(err)?;
+        Ok([
+            b.build_int_truncate(value, i64, "").map_err(err)?.into(),
+            b.build_int_truncate(high, i64, "").map_err(err)?.into(),
+        ])
+    }
+
     /// A call to the IR function `callee` with `args`, in its convention.
     fn direct_call(
         &mut self,
@@ -1825,11 +2118,7 @@ impl<'ctx> Emit<'_, 'ctx> {
     ) -> Result<CallSiteValue<'ctx>> {
         let mut params = vec![Ty::Obj];
         params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
-        if let Some(room) = &self.units.room {
-            let taken = places(params.iter().copied());
-            fill(&mut params, room.for_value(taken));
-        }
-        let fn_type = self.gen.fn_type(&params, ret);
+        let fn_type = self.gen.fn_type(&params, ret, Conv::Hex);
         let closure = self.get_ptr(closure)?;
         let code = self
             .load(self.gen.ptr().into(), closure, FIELDS_OFFSET)?
@@ -1993,7 +2282,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             }
             Stmt::Shape(..) => {}
             Stmt::Cover(index) => self.cover(*index)?,
-            Stmt::Free(var) => {
+            Stmt::Free(var, _) => {
                 let object = self.get_ptr(*var)?;
                 self.call_runtime("hex_free", &[(object.into(), Ty::Obj)], Ty::Unit)?;
             }
@@ -2138,11 +2427,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 self.builder.build_unconditional_branch(head).map_err(err)?;
                 self.builder.position_at_end(head);
                 if self.function.conv == Conv::Hex && *charge != Charge::Free {
-                    let rounds = match charge {
-                        Charge::Rounds(n) => Some(self.get_int(*n)?),
-                        _ => None,
-                    };
-                    self.budget_check(held, rounds)?;
+                    self.budget_check(held, *charge)?;
                 }
                 self.loops.push((exit, next));
                 self.done = false;
@@ -2530,7 +2815,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 alloc,
             } => Some(self.construct(*tag, fields, *drop, *alloc)?.into()),
             Value::Reset(_) => unreachable!("expanded by rc"),
-            Value::Emptied(object) => {
+            Value::Emptied(object, _) => {
                 let object = self.get_ptr(*object)?;
                 self.store(ptr.const_null().into(), object, DROP_OFFSET)?;
                 Some(object.into())
@@ -2614,13 +2899,17 @@ impl<'ctx> Emit<'_, 'ctx> {
                 }
                 Some(element)
             }
-            Value::Field(object, slot) | Value::Peek(object, slot) => {
+            Value::Field(object, _) | Value::Peek(object, _) | Value::Unbox(object) => {
+                let slot = match value {
+                    Value::Field(_, slot) | Value::Peek(_, slot) => *slot,
+                    _ => 0,
+                };
                 let Some(t) = self.gen.ty(ty) else {
                     return Ok(None);
                 };
                 let object = self.get_ptr(*object)?;
-                let field = self.load(t, object, FIELDS_OFFSET + 8 * u64::from(*slot))?;
-                if ty == Ty::Obj && matches!(value, Value::Field(..)) {
+                let field = self.load(t, object, FIELDS_OFFSET + 8 * u64::from(slot))?;
+                if ty == Ty::Obj && !matches!(value, Value::Peek(..)) {
                     // The variable owns a new reference.
                     self.inc(field.into_pointer_value())?;
                 }
@@ -3078,35 +3367,35 @@ fn min_words(bits: u32) -> [u64; 2] {
     [min as u64, (min >> 64) as u64]
 }
 
+/// The 128-bit integer of these two halves ([`Gen::param_types`]).
+fn joined<'ctx>(
+    b: &Builder<'ctx>,
+    low: IntValue<'ctx>,
+    high: IntValue<'ctx>,
+) -> Result<IntValue<'ctx>> {
+    let i128 = low.get_type().get_context().i128_type();
+    let low = b.build_int_z_extend(low, i128, "").map_err(err)?;
+    let high = b.build_int_z_extend(high, i128, "").map_err(err)?;
+    let high = b
+        .build_left_shift(high, i128.const_int(64, false), "")
+        .map_err(err)?;
+    b.build_or(low, high, "").map_err(err)
+}
+
 /// Whether `ty` is a 128-bit integer.
 fn is_128_bits(ty: BasicTypeEnum) -> bool {
     matches!(ty, BasicTypeEnum::IntType(int) if int.get_bit_width() == 128)
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a
-/// tail call: of a function, or with `of_values` of a closure too.
-fn tail_calls(stmts: &[Stmt], of_values: bool) -> bool {
+/// tail call.
+fn tail_calls(stmts: &[Stmt]) -> bool {
     let mut found = false;
     crate::rc::each_block(stmts, &mut |block| {
         found |= (0..block.len()).any(|i| {
-            let is_call = match block[i] {
-                Stmt::Let(_, Value::Call(..) | Value::Borrow(..)) => true,
-                Stmt::Let(_, Value::CallClosure(..)) => of_values,
-                _ => false,
-            };
-            is_call && crate::ir::tail_return(block, i).is_some()
+            matches!(block[i], Stmt::Let(_, Value::Call(..) | Value::Borrow(..)))
+                && crate::ir::tail_return(block, i).is_some()
         });
     });
     found
-}
-
-/// Adds parameters to `params` that only make room, up to `room` places
-/// ([`crate::room`]).
-fn fill(params: &mut Vec<Ty>, room: usize) {
-    let taken = places(params.iter().copied());
-    let word = Ty::Int {
-        bits: 64,
-        signed: false,
-    };
-    params.extend((taken..room).map(|_| word));
 }

@@ -25,6 +25,7 @@
 use crate::object::{
     count_word, hex_alloc_fields, hex_dec, size_of_object, Header, BARE_NONE, HEADER_SIZE, SHARED,
 };
+use crate::value::{Own, Text};
 use std::sync::atomic::Ordering;
 
 /// Where the bytes of a string start.
@@ -275,40 +276,49 @@ pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
 
 /// Writes at the end of a string, in place where [`with_room`] allows:
 /// for what is written in many small pieces, such as JSON.
+///
+/// `object` is a string that only the writer holds, with room for `room`
+/// bytes of text, of which the first `len` are written and UTF-8.
 pub(crate) struct Writer {
     object: *mut Header,
     len: usize,
-    /// The bytes of text its memory has room for.
     room: usize,
 }
 
 impl Writer {
-    /// Goes on after the text of `a`.
-    ///
-    /// # Safety
-    ///
-    /// `a` must be a live string, handed over.
+    /// Goes on after `text`.
     #[inline]
-    pub(crate) unsafe fn of(a: *mut Header) -> Writer {
-        if !is_inline(a) && count_word(a).load(Ordering::Acquire) == 1 {
-            return Writer {
-                object: a,
-                len: ((a as *const u8).add(HEADER_SIZE) as *const u64).read() as usize,
-                room: (size_of_object(a) as usize).max(STRING_DATA) - STRING_DATA,
-            };
+    pub(crate) fn of(text: Own<Text>) -> Writer {
+        let a = text.into_raw();
+        // SAFETY: a live string, handed over: one with the count 1 is this
+        // one's alone, and so is what `with_room` gives.
+        unsafe {
+            if !is_inline(a) && count_word(a).load(Ordering::Acquire) == 1 {
+                return Writer {
+                    object: a,
+                    len: ((a as *const u8).add(HEADER_SIZE) as *const u64).read() as usize,
+                    room: (size_of_object(a) as usize).max(STRING_DATA) - STRING_DATA,
+                };
+            }
+            let object = with_room(a, 32);
+            Writer {
+                object,
+                len: bytes(&object).len(),
+                room: size_of_object(object) as usize - STRING_DATA,
+            }
         }
-        let object = with_room(a, 32);
-        Writer {
-            object,
-            len: bytes(&object).len(),
-            room: size_of_object(object) as usize - STRING_DATA,
-        }
+    }
+
+    /// Starts a string with room for so many bytes.
+    pub(crate) fn with_room(room: u64) -> Writer {
+        // SAFETY: a new string, handed over.
+        Writer::of(unsafe { Own::from_raw(hex_string_with(room)) })
     }
 
     /// The last byte of the text.
     #[inline]
     pub(crate) fn last(&self) -> Option<u8> {
-        // SAFETY: the writer owns the string, which has `len` bytes.
+        // SAFETY: the writer's string has `len` bytes written.
         (self.len > 0).then(|| unsafe {
             (self.object as *const u8)
                 .add(STRING_DATA + self.len - 1)
@@ -317,14 +327,15 @@ impl Writer {
     }
 
     #[inline]
-    pub(crate) fn write(&mut self, text: &[u8]) {
-        // SAFETY: the writer owns the string, and there is room.
+    pub(crate) fn write(&mut self, text: &str) {
+        if text.len() > self.room - self.len {
+            self.grow(text.len());
+        }
+        // SAFETY: the writer's string has room for them, and no one reads
+        // it while it is written.
         unsafe {
-            if text.len() > self.room - self.len {
-                self.grow(text.len());
-            }
             let at = (self.object as *mut u8).add(STRING_DATA + self.len);
-            copy_short(text, at);
+            copy_short(text.as_bytes(), at);
         }
         self.len += text.len();
     }
@@ -332,38 +343,48 @@ impl Writer {
     /// Writes `text` between quotes, with a `:` after it when it is a key.
     /// Nothing in it may need escaping.
     #[inline]
-    pub(crate) fn write_quoted(&mut self, text: &[u8], key: bool) {
-        // SAFETY: as in `write`.
+    pub(crate) fn write_quoted(&mut self, text: &str, key: bool) {
+        if text.len() + 3 > self.room - self.len {
+            self.grow(text.len() + 3);
+        }
+        // SAFETY: as in `write`, with room for three more.
         unsafe {
-            if text.len() + 3 > self.room - self.len {
-                self.grow(text.len() + 3);
-            }
             let at = (self.object as *mut u8).add(STRING_DATA + self.len);
             at.write(b'"');
-            copy_short(text, at.add(1));
+            copy_short(text.as_bytes(), at.add(1));
             at.add(text.len() + 1).write(b'"');
             at.add(text.len() + 2).write(b':');
         }
         self.len += text.len() + 2 + usize::from(key);
     }
 
+    /// Makes room for `extra` more bytes.
     #[cold]
     #[inline(never)]
-    unsafe fn grow(&mut self, extra: usize) {
+    fn grow(&mut self, extra: usize) {
         self.end();
-        self.object = with_room(self.object, extra);
-        self.room = size_of_object(self.object) as usize - STRING_DATA;
+        // SAFETY: the writer's string, whose length is set; the one that
+        // takes its place is the writer's too.
+        unsafe {
+            self.object = with_room(self.object, extra);
+            self.room = size_of_object(self.object) as usize - STRING_DATA;
+        }
+        assert!(extra <= self.room - self.len, "no room");
     }
 
-    unsafe fn end(&mut self) {
-        ((self.object as *mut u8).add(HEADER_SIZE) as *mut u64).write(self.len as u64);
+    /// Gives the string the length of what is written.
+    fn end(&mut self) {
+        // SAFETY: the length of the writer's string.
+        unsafe {
+            ((self.object as *mut u8).add(HEADER_SIZE) as *mut u64).write(self.len as u64);
+        }
     }
 
-    /// The string, which the caller owns.
-    pub(crate) fn done(mut self) -> *mut Header {
-        // SAFETY: as above.
-        unsafe { self.end() };
-        self.object
+    /// The string.
+    pub(crate) fn done(mut self) -> Own<Text> {
+        self.end();
+        // SAFETY: the writer's string, given away.
+        unsafe { Own::from_raw(self.object) }
     }
 }
 
@@ -524,7 +545,7 @@ const PAIRS: [[u8; 2]; 100] = {
 };
 
 /// The decimal digits of `n`, with a `-` before them if `negative`.
-pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8] {
+pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &str {
     let mut at = buffer.len();
     while n >= 100 {
         let pair = (n % 100) as usize;
@@ -543,12 +564,13 @@ pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8]
         at -= 1;
         buffer[at] = b'-';
     }
-    &buffer[at..]
+    // SAFETY: digits and a `-`.
+    unsafe { std::str::from_utf8_unchecked(&buffer[at..]) }
 }
 
 /// The text of a float as `Show` writes it (D6), without a string on the
 /// way for the usual lengths.
-pub(crate) fn with_float_text<F, R>(x: F, then: impl FnOnce(&[u8]) -> R) -> R
+pub(crate) fn with_float_text<F, R>(x: F, then: impl FnOnce(&str) -> R) -> R
 where
     F: zmij::Float + std::fmt::Debug + Into<f64> + Copy,
 {
@@ -559,14 +581,14 @@ where
     let value: f64 = x.into();
     if (1e-4..end).contains(&value.abs()) {
         let mut buffer = zmij::Buffer::new();
-        let text = buffer.format_finite(x).as_bytes();
+        let text = buffer.format_finite(x);
         // A number just between two such texts, as 1138699350921950.25 is:
         // `zmij` takes the even one, `Debug` the larger. Its last bit
         // stands for one decimal more than the text has.
         let bits = value.to_bits();
         let mantissa = bits & ((1 << 52) - 1) | 1 << 52;
         let last_bit = (bits >> 52 & 0x7FF) as i32 - 1075 + mantissa.trailing_zeros() as i32;
-        let point = text.iter().rposition(|&b| b == b'.').unwrap_or(text.len());
+        let point = text.rfind('.').unwrap_or(text.len());
         if -last_bit != (text.len() - point) as i32 {
             return then(text);
         }
@@ -575,7 +597,7 @@ where
 }
 
 #[cold]
-fn long_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
+fn long_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&str) -> R) -> R {
     use std::fmt::Write;
     struct Short([u8; 40], usize);
     impl Write for Short {
@@ -589,14 +611,75 @@ fn long_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) ->
     }
     let mut short = Short([0; 40], 0);
     let text = match write!(short, "{x:?}") {
-        Ok(()) => &short.0[..short.1],
-        Err(_) => return then(crate::show::float_text(format!("{x:?}")).as_bytes()),
+        Ok(()) => std::str::from_utf8(&short.0[..short.1]).expect("ASCII"),
+        Err(_) => return then(&crate::show::float_text(format!("{x:?}"))),
     };
     match text {
-        b"inf" => then(b"Infinity"),
-        b"-inf" => then(b"-Infinity"),
+        "inf" => then("Infinity"),
+        "-inf" => then("-Infinity"),
         _ => then(text),
     }
+}
+
+/// A number as `Show` writes it (D6).
+#[no_mangle]
+pub extern "C" fn hex_show_i64(n: i64) -> *mut Header {
+    string_of(digits(n.unsigned_abs(), n < 0, &mut [0; 20]).as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_u64(n: u64) -> *mut Header {
+    string_of(digits(n, false, &mut [0; 20]).as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_f64(x: f64) -> *mut Header {
+    with_float_text(x, |text| string_of(text.as_bytes()))
+}
+
+#[no_mangle]
+pub extern "C" fn hex_show_f32(x: f32) -> *mut Header {
+    with_float_text(x, |text| string_of(text.as_bytes()))
+}
+
+/// `a` followed by `b`, borrowing both.
+///
+/// # Safety
+///
+/// `a` and `b` must be live strings.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat(a: *const Header, b: *const Header) -> *mut Header {
+    joined(&[a, b])
+}
+
+/// `a`, `b` and `c` one after the other, for a template of three parts
+/// (T91), borrowing them.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat3(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+) -> *mut Header {
+    joined(&[a, b, c])
+}
+
+/// The same for four parts.
+///
+/// # Safety
+///
+/// Each must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_string_concat4(
+    a: *const Header,
+    b: *const Header,
+    c: *const Header,
+    d: *const Header,
+) -> *mut Header {
+    joined(&[a, b, c, d])
 }
 
 /// `a`, handed over, followed by the number as `Show` writes it, written
@@ -607,7 +690,7 @@ fn long_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) ->
 /// `a` must be a live string of which the caller owns a reference.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_append_i64(a: *mut Header, n: i64) -> *mut Header {
-    append_bytes(a, digits(n.unsigned_abs(), n < 0, &mut [0; 20]))
+    append_bytes(a, digits(n.unsigned_abs(), n < 0, &mut [0; 20]).as_bytes())
 }
 
 /// # Safety
@@ -615,7 +698,7 @@ pub unsafe extern "C" fn hex_string_append_i64(a: *mut Header, n: i64) -> *mut H
 /// As [`hex_string_append_i64`].
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_append_u64(a: *mut Header, n: u64) -> *mut Header {
-    append_bytes(a, digits(n, false, &mut [0; 20]))
+    append_bytes(a, digits(n, false, &mut [0; 20]).as_bytes())
 }
 
 /// # Safety
@@ -623,7 +706,7 @@ pub unsafe extern "C" fn hex_string_append_u64(a: *mut Header, n: u64) -> *mut H
 /// As [`hex_string_append_i64`].
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_append_f64(a: *mut Header, x: f64) -> *mut Header {
-    with_float_text(x, |text| append_bytes(a, text))
+    with_float_text(x, |text| append_bytes(a, text.as_bytes()))
 }
 
 /// # Safety
@@ -631,7 +714,7 @@ pub unsafe extern "C" fn hex_string_append_f64(a: *mut Header, x: f64) -> *mut H
 /// As [`hex_string_append_i64`].
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_append_f32(a: *mut Header, x: f32) -> *mut Header {
-    with_float_text(x, |text| append_bytes(a, text))
+    with_float_text(x, |text| append_bytes(a, text.as_bytes()))
 }
 
 /// # Safety
@@ -691,17 +774,24 @@ unsafe fn text<V: Value>(object: &V) -> &str {
 }
 
 fn string(text: &str) -> *mut Header {
+    // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
 }
 
-/// `object` without the whitespace at either end (`String.trim`).
+/// White space as JS's `trim` takes it: Unicode's, but with U+FEFF (a byte
+/// order mark) and without U+0085 (next line).
+fn is_space(c: char) -> bool {
+    c.is_whitespace() && c != '\u{85}' || c == '\u{FEFF}'
+}
+
+/// `object` without the white space at either end (`String.trim`).
 ///
 /// # Safety
 ///
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim(object: *const Header) -> *mut Header {
-    string(text(&object).trim())
+    string(text(&object).trim_matches(is_space))
 }
 
 /// The parts of `object` between the places `sep` occurs, empty ones
@@ -779,19 +869,12 @@ fn index_in(index: i64, len: i64) -> i64 {
     }
 }
 
-/// The byte range `String.slice(object, start, end)` takes; empty when the
-/// start is not before the end.
-unsafe fn slice_range(object: *const Header, start: i64, end: i64) -> (usize, usize) {
-    let len = text(&object).len() as i64;
-    let (from, to) = (index_in(start, len), index_in(end, len));
-    (from as usize, to.max(from) as usize)
-}
-
 /// Why `String.slice(object, start, end)` cannot be taken, if it cannot:
-/// a bound cuts a character.
+/// a bound cuts a character, also one of an empty range (D486).
 unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<String> {
     let whole = text(&object);
-    let (from, to) = slice_range(object, start, end);
+    let len = whole.len() as i64;
+    let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
     for at in [from, to] {
         if !whole.is_char_boundary(at) {
             return Some(format!(
@@ -835,14 +918,13 @@ pub unsafe extern "C" fn hex_string_slice(
     let whole = bytes(&object);
     let len = whole.len() as i64;
     let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
-    let to = to.max(from);
     // The bytes after a character's first are 0b10xxxxxx: a boundary is
     // the end or a byte that is not one of them (`is_char_boundary`).
     let boundary = |at: usize| at == whole.len() || (whole[at] as i8) >= -0x40;
     if !(boundary(from) && boundary(to)) {
         return BARE_NONE as *mut Header;
     }
-    let part = &whole[from..to];
+    let part = &whole[from..to.max(from)];
     hex_string_new(part.as_ptr(), part.len() as u64)
 }
 
@@ -853,7 +935,7 @@ pub unsafe extern "C" fn hex_string_slice(
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut Header {
-    string(text(&object).trim_start())
+    string(text(&object).trim_start_matches(is_space))
 }
 
 /// `String.trimEnd`.
@@ -863,7 +945,7 @@ pub unsafe extern "C" fn hex_string_trim_start(object: *const Header) -> *mut He
 /// `object` must be a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Header {
-    string(text(&object).trim_end())
+    string(text(&object).trim_end_matches(is_space))
 }
 
 /// The byte offset of the first `part` in `object`, or -1.
@@ -993,7 +1075,11 @@ pub unsafe extern "C" fn hex_string_repeat(object: *const Header, count: i64) ->
     // when the size overflows, and aborts (R7): `String.repeat` checks
     // that first, and a size too big to allocate is out of memory.
     let part = bytes(&object);
-    let count = usize::try_from(count).unwrap_or(0);
+    // Nothing, however often: no round for each time.
+    let count = match part {
+        [] => 0,
+        _ => usize::try_from(count).unwrap_or(0),
+    };
     let Some(total) = part.len().checked_mul(count) else {
         crate::panic::panic_message("out of memory", None)
     };
@@ -1087,14 +1173,46 @@ mod tests {
     fn slice_reference(text: &str, start: i64, end: i64) -> Option<String> {
         let len = text.len() as i64;
         let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
-        let to = to.max(from);
         (text.is_char_boundary(from) && text.is_char_boundary(to))
-            .then(|| text[from..to].to_string())
+            .then(|| text[from..to.max(from)].to_string())
+    }
+
+    #[test]
+    fn numbers_and_joined_strings_as_d6_writes_them() {
+        let _lock = test_lock();
+        let live = live_objects();
+        let text = |object: *mut Header| {
+            // SAFETY: a live string, released once it is read.
+            unsafe {
+                let text = String::from_utf8(bytes(&object).to_vec()).unwrap();
+                hex_dec(object);
+                text
+            }
+        };
+        assert_eq!(text(hex_show_i64(-42)), "-42");
+        assert_eq!(text(hex_show_u64(u64::MAX)), "18446744073709551615");
+        assert_eq!(text(hex_show_f64(1.0)), "1.0");
+        assert_eq!(text(hex_show_f64(25.141592653589793)), "25.141592653589793");
+        assert_eq!(text(hex_show_f64(1e21)), "1e21");
+        assert_eq!(text(hex_show_f64(-0.0)), "-0.0");
+        assert_eq!(text(hex_show_f64(f64::NAN)), "NaN");
+        assert_eq!(text(hex_show_f64(f64::NEG_INFINITY)), "-Infinity");
+        assert_eq!(text(hex_show_f32(1.5)), "1.5");
+        let (a, b) = (hex_show_i64(1), string_of(b"a longer string"));
+        // SAFETY: live strings.
+        unsafe {
+            assert_eq!(text(hex_string_concat(a, b)), "1a longer string");
+            assert_eq!(text(hex_string_concat3(a, b, a)), "1a longer string1");
+            assert_eq!(text(hex_string_concat4(a, a, b, a)), "11a longer string1");
+            hex_dec(a);
+            hex_dec(b);
+        }
+        assert_eq!(live_objects(), live);
     }
 
     #[test]
     fn short_floats_are_written_as_debug_does() {
-        let text = |x: f64| with_float_text(x, |t| String::from_utf8(t.to_vec()).unwrap());
+        let text = |x: f64| with_float_text(x, str::to_string);
         let mut seed = 0x2545_F491_4F6C_DD1D_u64;
         for i in 0..1_000_000 {
             seed ^= seed << 13;
@@ -1116,7 +1234,7 @@ mod tests {
             }
             let x = f32::from_bits(seed as u32);
             if x.is_finite() {
-                let short = with_float_text(x, |t| String::from_utf8(t.to_vec()).unwrap());
+                let short = with_float_text(x, str::to_string);
                 assert_eq!(short, format!("{x:?}"));
             }
         }
@@ -1242,8 +1360,8 @@ mod tests {
                 assert!(hex_string_eq(s, object) && hex_string_eq(object, s));
                 assert_eq!(hex_string_compare(s, object), 0);
                 assert_eq!(
-                    crate::hash::hex_hash_string(s),
-                    crate::hash::hex_hash_string(object)
+                    crate::hash::hex_hash_string(super::text(&s)),
+                    crate::hash::hex_hash_string(super::text(&object))
                 );
                 hex_dec(object);
             }
@@ -1292,6 +1410,30 @@ mod tests {
     }
 
     #[test]
+    fn trimming_takes_the_white_space_of_js() {
+        let _lock = test_lock();
+        // What JS's `trim` removes: the control characters 9 to 13, U+FEFF
+        // and Unicode's space separators, and nothing else.
+        let spaces: String = (0..=char::MAX as u32)
+            .filter_map(char::from_u32)
+            .filter(|c| is_space(*c))
+            .collect();
+        assert_eq!(
+            spaces,
+            "\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\
+             \u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\
+             \u{205f}\u{3000}\u{feff}"
+        );
+        unsafe {
+            let s = string("\u{feff}\u{85} a \u{85}\u{feff}");
+            assert_eq!(owned(hex_string_trim(s)), "\u{85} a \u{85}");
+            assert_eq!(owned(hex_string_trim_start(s)), "\u{85} a \u{85}\u{feff}");
+            assert_eq!(owned(hex_string_trim_end(s)), "\u{feff}\u{85} a \u{85}");
+            hex_dec(s);
+        }
+    }
+
+    #[test]
     fn the_string_module() {
         let _lock = test_lock();
         let live = live_objects();
@@ -1332,7 +1474,10 @@ mod tests {
             assert_eq!(owned(hex_string_slice(he, 1, 9)), "é");
             assert_eq!(owned(hex_string_slice(he, -2, 3)), "é");
             assert_eq!(owned(hex_string_slice(he, -9, 1)), "h");
-            assert_eq!(owned(hex_string_slice(he, 2, 1)), "");
+            assert_eq!(owned(hex_string_slice(he, 3, 1)), "");
+            // Either bound of an empty range may cut a character (D486).
+            assert_eq!(hex_string_slice(he, 2, 1), BARE_NONE as *mut Header);
+            assert_eq!(hex_string_slice(he, 3, 2), BARE_NONE as *mut Header);
             assert_eq!(hex_string_slice(he, 0, -1), BARE_NONE as *mut Header);
             assert_eq!(
                 owned(hex_string_slice_message(he, 0, -1)),
@@ -1350,6 +1495,8 @@ mod tests {
                 (hex_string_upper(ab), "AÑB"),
                 (hex_string_replace(s, comma, x), "  héllox wörld \n"),
                 (hex_string_repeat(x, 3), "xxx"),
+                (hex_string_repeat(x, 0), ""),
+                (hex_string_repeat(empty, i64::MAX), ""),
                 (hex_string_pad(x, 3, he, true), "héx"),
                 (hex_string_pad(x, 4, he, false), "xhéh"),
                 (hex_string_pad(ab, 2, x, true), "añb"),

@@ -12,12 +12,15 @@
 //! M1 starts from what `hello.hex` needs; every other form is reported as
 //! not supported yet, with the task that adds it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, SourceFile, Span};
-use hex_types::types::substitute;
-use hex_types::{Checked, DeclBody, DefId, Printer, Resolution, TyCon, TyVar, Type, TypeDecl};
+use hex_types::check::{derives::AttrRecord, ImplRecord};
+use hex_types::types::{collect_vars, overlap, substitute};
+use hex_types::{
+    Checked, DeclBody, DefId, DefKind, Printer, Resolution, Scheme, TyCon, TyVar, Type, Undecided,
+};
 
 use crate::ir::{
     Alloc, ArithOp, Charge, Chunks, CmpOp, Const, Conv, FuncId, Function, GlobalId, LocId,
@@ -121,6 +124,9 @@ fn lower_as(
     let mut lowerer = Lowerer {
         res,
         checked,
+        attributes: Vec::new(),
+        recheck: hex_types::recheck::enabled(),
+        concrete: hex_types::recheck::Concrete::new(res, checked),
         files,
         program: Program::default(),
         bodies: HashMap::new(),
@@ -128,6 +134,7 @@ fn lower_as(
         instances: HashMap::new(),
         queue: VecDeque::new(),
         strings: HashMap::new(),
+        endless: None,
         drops: HashMap::new(),
         derived: HashMap::new(),
         json_codecs: HashMap::new(),
@@ -135,9 +142,17 @@ fn lower_as(
         query_sql: Vec::new(),
         wrappers: HashMap::new(),
         boxed: HashSet::new(),
+        box_names: Vec::new(),
+        iter_file: (res.files.iter())
+            .map(|f| f.id)
+            .find(|id| res.stdlib_files.contains(id) && res.file_modules[*id as usize] == "Iter"),
+        iterators: Default::default(),
         values: Vec::new(),
+        init: None,
+        init_bindings: Vec::new(),
         globals: HashMap::new(),
         top_lazy: HashMap::new(),
+        making: Vec::new(),
         uncounted: HashSet::new(),
         inline,
         cover,
@@ -174,8 +189,9 @@ fn lower_as(
         )]);
     };
     let main_id = main;
-    let main = lowerer.instance(main, HashMap::new(), Span::empty(0));
-    lowerer.entry(main, main_id);
+    let at = hex_types::main_at(&checked.def_types[&main]).unwrap_or_default();
+    let main = lowerer.instance(main, at.clone(), Span::empty(0));
+    lowerer.entry(main, main_id, &at);
     lowerer.drain();
     lowerer.finish()
 }
@@ -185,17 +201,7 @@ impl Lowerer<'_> {
     /// an ordinary function. The symbol string lives for the process.
     fn native_symbol(&mut self, id: DefId) -> Option<&'static str> {
         let def = self.res.def(id);
-        let path = self.res.file_names.get(def.file as usize)?;
-        if !hex_types::native::is_bindings(path) {
-            return None;
-        }
-        let text = self
-            .files
-            .iter()
-            .find(|file| file.name() == path)
-            .map(|file| file.text())
-            .unwrap_or("");
-        let package = hex_types::native::package_of(text)?;
+        let package = self.res.native_crate(def.file)?;
         let symbol = format!("hex_export_{package}_{}", def.name);
         Some(Box::leak(symbol.into_boxed_str()))
     }
@@ -206,7 +212,18 @@ impl Lowerer<'_> {
         if !self.diagnostics.is_empty() {
             return Err(self.diagnostics);
         }
+        let early = self.read_too_early();
+        if !early.is_empty() {
+            return Err(early);
+        }
+        if self.recheck {
+            let problems = crate::spot::check(&self.program, &self.iterators);
+            if !problems.is_empty() {
+                return Err(self.not_on_the_spot(problems));
+            }
+        }
         let mut program = self.program;
+        crate::spot::unmark(&mut program);
         program.cover = self.cover.as_ref().map(|plan| crate::ir::Cover {
             counters: plan.counters(),
             counting: plan.counting(),
@@ -217,12 +234,121 @@ impl Lowerer<'_> {
                 crate::once::hoist(&mut program, &self.uncounted);
             }
             crate::inline::inline(&mut program, &self.uncounted);
-            crate::checks::remove(&mut program, &self.uncounted);
+            crate::checks::remove(&mut program, &self.uncounted, crate::checks::kept());
             crate::unique::hoist(&mut program, &self.uncounted);
         }
         crate::parts::split(&mut program, &self.uncounted);
-        rc::insert_all(&mut program, &self.uncounted);
+        rc::insert_all(&mut program, &self.uncounted, self.recheck);
+        program.uncounted = self.uncounted;
+        if self.recheck {
+            let problems = crate::recount::recount(&program);
+            if !problems.is_empty() {
+                let errors = problems.iter().take(COUNT_ERRORS);
+                return Err(errors.map(miscounted).collect());
+            }
+            let uncounted = std::mem::take(&mut program.uncounted);
+            rc::untell(&mut program, &uncounted);
+            program.uncounted = uncounted;
+        }
         Ok(program)
+    }
+}
+
+/// How many functions whose reference counts are wrong are reported: one
+/// mistake of the compiler shows in many.
+const COUNT_ERRORS: usize = 3;
+
+/// The error for a function whose reference counts the compiler itself got
+/// wrong ([`crate::recount`]).
+fn miscounted(problem: &crate::recount::Problem) -> Diagnostic {
+    Diagnostic::error(
+        format!(
+            "internal error: the reference counts of `{}` are wrong",
+            problem.function
+        ),
+        Span::empty(0),
+    )
+    .with_label(format!("at `{}`: {}", problem.at, problem.message))
+    .with_help(format!(
+        "this is a bug in Hex, not in your program: please report it with the code that shows \
+         it, and with what the compiler made of the function:\n{}",
+        problem.ir
+    ))
+}
+
+impl Lowerer<'_> {
+    /// The errors for top-level values that are read before they are
+    /// computed ([`crate::order`]).
+    fn read_too_early(&self) -> Vec<Diagnostic> {
+        let Some(init) = self.init else {
+            return Vec::new();
+        };
+        let early = crate::order::check(&self.program, init);
+        early.iter().map(|early| self.too_early(early)).collect()
+    }
+
+    fn too_early(&self, early: &crate::order::Early) -> Diagnostic {
+        let full = self.program.globals[early.global.0 as usize].0.as_str();
+        let reader = self.program.functions[early.reader.0 as usize]
+            .name
+            .as_str();
+        let later = (self.globals.iter())
+            .find(|(_, global)| **global == early.global)
+            .map(|(id, _)| self.res.def(*id));
+        let declared = later.and_then(|def| def.span);
+        // The value that needs it: one, unless some have no name.
+        let mut needing = (self.init_bindings.iter()).filter(|(kept, ..)| *kept == early.after);
+        let needing = (needing.next(), needing.next());
+        // Without the module where both are in one.
+        let module = full.rsplit_once('.').map_or("", |(module, _)| module);
+        let one_file = matches!(needing, (Some((_, _, file)), None)
+            if later.is_some_and(|def| Some(def.file) == *file));
+        let short = |name: &str| match name.strip_prefix(module) {
+            Some(rest) if one_file => rest.trim_start_matches('.').to_string(),
+            _ => name.to_string(),
+        };
+        let (name, reader) = (short(full), short(reader));
+        let error =
+            |span| Diagnostic::error(format!("`{name}` is read before it is computed"), span);
+        let error = match (needing, declared) {
+            ((Some((_, needing, _)), None), Some(declared)) => error(*needing)
+                .with_label(format!("this may run `{reader}`, which reads `{name}`"))
+                .with_secondary(declared, "this is computed later"),
+            _ => error(declared.unwrap_or(Span::empty(0))).with_label(format!(
+                "a value computed before this may run `{reader}`, which reads it"
+            )),
+        };
+        error.with_help(format!(
+            "top-level values are computed in the order they are written, and those of a module \
+             after those of the modules it names: put `{name}` first, or make it a function"
+        ))
+    }
+
+    /// The errors for closures that change a `let mut` and are kept, which
+    /// `hex_types::escape` did not refuse.
+    fn not_on_the_spot(&self, problems: Vec<crate::spot::Problem>) -> Vec<Diagnostic> {
+        // One for each variable, however many instances its function has.
+        let mut told = HashSet::new();
+        (problems.into_iter())
+            .filter(|problem| {
+                let variable = problem.variable.map(|n| self.box_names.get(n as usize));
+                variable.is_none() || told.insert(variable)
+            })
+            .map(|problem| {
+                let def = (problem.variable)
+                    .and_then(|n| self.box_names.get(n as usize))
+                    .map(|id| self.res.def(*id));
+                let message = match def {
+                    Some(def) => format!("a closure changes `{}`, but {}", def.name, problem.how),
+                    None => problem.how,
+                };
+                hex_types::recheck::compiler_bug(
+                    "a closure that changes a variable is kept",
+                    message,
+                    def.and_then(|def| def.span).unwrap_or(Span::empty(0)),
+                )
+            })
+            .collect()
     }
 }
 
@@ -235,6 +361,15 @@ struct Lowerer<'a> {
     cover: Option<crate::cover::Plan>,
     res: &'a Resolution,
     checked: &'a Checked,
+    /// The attributes whose arguments are being lowered, innermost last:
+    /// the code there has types of its own for each type the attribute is
+    /// on ([`AttrRecord::types`]).
+    attributes: Vec<&'a AttrRecord>,
+    /// Whether the types of each instance are checked again
+    /// ([`hex_types::recheck`]).
+    recheck: bool,
+    /// The traits of the types that code is made for, when they are.
+    concrete: hex_types::recheck::Concrete<'a>,
     /// The program's files, to find where a panic happens.
     files: Vec<&'a SourceFile>,
     program: Program,
@@ -248,6 +383,9 @@ struct Lowerer<'a> {
     /// defaulted parameters they take as their defaults (see `instance`).
     queue: VecDeque<Queued>,
     strings: HashMap<Vec<u8>, StrId>,
+    /// What stands for the functions at types that grow without end, once
+    /// that is reported.
+    endless: Option<FuncId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
@@ -265,13 +403,27 @@ struct Lowerer<'a> {
     wrappers: HashMap<String, FuncId>,
     /// The variables that live in a box, because a closure changes them.
     boxed: HashSet<DefId>,
+    /// The variable of each box made, by the number in its tag
+    /// ([`crate::spot::BOX`]).
+    box_names: Vec<DefId>,
+    /// The file of the stdlib's `Iter`, and the functions made of it, for
+    /// [`crate::spot`].
+    iter_file: Option<u32>,
+    iterators: crate::spot::Iterators,
     /// The top-level values that are not functions, in the order they are
     /// computed (D15), with their module.
     values: Vec<(&'a Let, String)>,
+    /// The function that computes them, and each of them with how many
+    /// globals were set before it and its file, for [`crate::order`].
+    init: Option<FuncId>,
+    init_bindings: Vec<(usize, Span, Option<u32>)>,
     /// The global of each top-level value.
     globals: HashMap<DefId, GlobalId>,
     /// The top-level values with a generic type, lowered where used.
     top_lazy: HashMap<DefId, closures::Lazy>,
+    /// The generic values being lowered, each inside the one before, with
+    /// their types.
+    making: Vec<(DefId, String)>,
     /// Functions that count references themselves: drop functions and
     /// derived functions, which only borrow.
     uncounted: HashSet<FuncId>,
@@ -396,8 +548,29 @@ impl<'a> Lowerer<'a> {
         if let Some(func) = self.instances.get(&key) {
             return *func;
         }
+        if let Some(func) = self.endless(&args, at) {
+            return func;
+        }
         let (_, name) = &self.bodies[&id];
         let mut name = name.clone();
+        // In every build, so that no mistake of the checker about a type
+        // that is still open becomes code that takes one type for another.
+        if let Some(unmet) = self.concrete.unmet(scheme, &subst) {
+            let message = format!("`{name}` is used where {unmet}");
+            self.diagnostics.push(match self.recheck {
+                true => hex_types::recheck::internal_error(message, at),
+                false => Diagnostic::error("a type here lacks a trait that it needs", at)
+                    .with_label(message)
+                    .with_help("write an `impl` for the type, or ask for the trait in the `where`"),
+            });
+        }
+        if name == "Flag.parse" && self.in_stdlib_module(id, "Flag") {
+            let record = args.first().unwrap_or(&Type::Error);
+            let derived = |id| self.checked.flags.contains(id);
+            if !matches!(record, Type::Con(TyCon::Named(id), _) if derived(id)) {
+                self.derived_record("Flag.parse", "Flag", record, at);
+            }
+        }
         if !args.is_empty() {
             let shown: Vec<String> = args.iter().map(|t| self.show(t)).collect();
             name = format!("{name}<{}>", shown.join(", "));
@@ -405,7 +578,7 @@ impl<'a> Lowerer<'a> {
         if !omitted.is_empty() {
             name = format!("{name}[{}]", omitted.join(", "));
         }
-        let ret = match substitute(&scheme.ty, &subst) {
+        let ret = match self.unfold(&substitute(&scheme.ty, &subst)) {
             Type::Fun(_, ret) => self.ty(&ret, at),
             other => self.ty(&other, at),
         };
@@ -420,10 +593,71 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
+        let mut subst = subst;
+        let body = self.bodies[&id].0.body.span;
         self.instances.insert(key, func);
+        if !self.group_vars(id, body, &mut subst, at) {
+            return func;
+        }
         self.queue.push_back((func, id, subst, omitted));
         func
+    }
+
+    /// Adds to `subst` what the variables of the other functions of the
+    /// `let rec ... and` of `id` are in it, where nothing decides them
+    /// ([`hex_types::Notes::group_vars`]); `body` is its code, and `at`
+    /// uses it. Gives `false`, with an error,
+    /// when one of them has to be known.
+    fn group_vars(
+        &mut self,
+        id: DefId,
+        body: Span,
+        subst: &mut HashMap<TyVar, Type>,
+        at: Span,
+    ) -> bool {
+        let notes = (self.attributes.iter().rev())
+            .find(|record| record.names.contains_key(&id))
+            .map_or(&self.checked.notes, |record| &record.notes);
+        for (var, is) in notes.group_vars.get(&id).into_iter().flatten() {
+            if subst.contains_key(var) {
+                continue;
+            }
+            match is {
+                Undecided::Unit => drop(subst.insert(*var, Type::unit())),
+                Undecided::Needs(needs) => {
+                    let Some(used) = self.first_of(*var, body) else {
+                        continue;
+                    };
+                    let name = self.res.def(id).name.clone();
+                    self.diagnostics.push(
+                        Diagnostic::error("cannot tell which type this is", used)
+                            .with_label(format!("this needs {needs}, but nothing says which"))
+                            .with_secondary(at, format!("`{name}` is used here"))
+                            .with_help(
+                                "add a type annotation, such as `(a: int)` or `let x: float = ...`",
+                            ),
+                    );
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The first code of `body` with `var` in its type.
+    fn first_of(&self, var: TyVar, body: Span) -> Option<Span> {
+        let within = |span: &Span| body.start <= span.start && span.end <= body.end;
+        let mentions = |ty: &Type| {
+            let mut vars = Vec::new();
+            collect_vars(ty, &mut vars);
+            vars.contains(&var)
+        };
+        (self.checked.expr_types.iter())
+            .filter(|(span, ty)| within(span) && mentions(ty))
+            .map(|(span, _)| *span)
+            .min_by_key(|span| (span.start, span.end))
     }
 
     fn add(&mut self, function: Function) -> FuncId {
@@ -431,25 +665,76 @@ impl<'a> Lowerer<'a> {
         FuncId(self.program.functions.len() as u32 - 1)
     }
 
+    /// A function that stands for one at the types `args`, if no code is
+    /// made at those ([`hex_types::types::code_fits`]): the code for a type
+    /// needs the code for a larger one, and so on without end. The build
+    /// stops with an error at the first.
+    fn endless(&mut self, args: &[Type], at: Span) -> Option<FuncId> {
+        if hex_types::types::code_fits(args) {
+            return None;
+        }
+        if let Some(func) = self.endless {
+            return Some(func);
+        }
+        // The error may be in the stdlib, as for `Json.toJson(x)`: the name
+        // says which type of the program it is about.
+        let mut message = "this needs code for types that grow without end".to_string();
+        let named = args.iter().find_map(|ty| match ty {
+            Type::Con(TyCon::Named(id), _) => Some(self.res.def(*id).name.as_str()),
+            _ => None,
+        });
+        if let Some(name) = named {
+            message += &format!(", from the type `{name}`");
+        }
+        self.diagnostics.push(
+            Diagnostic::error(message, at)
+                .with_label("each type here needs the code for a larger one")
+                .with_help(
+                    "a type or a function that uses itself must do so with the same type \
+                     arguments: `nest<'a>`, not `nest<('a, 'a)>` or `nest<array<'a>>`",
+                ),
+        );
+        let func = self.add(Function {
+            name: "endless".to_string(),
+            export: None,
+            conv: Conv::Hex,
+            params: Vec::new(),
+            ret: Ty::Unit,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+            boxes: Vec::new(),
+        });
+        self.endless = Some(func);
+        Some(func)
+    }
+
     fn drain(&mut self) {
         while let Some((func, id, subst, omitted)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
-            let (mut param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
+            let ty = substitute(&self.checked.def_types[&id].ty, &subst);
+            let (mut param_types, ret) = match self.unfold(&ty) {
                 Type::Fun(params, ret) => (params, *ret),
                 _ => (Vec::new(), Type::Error),
             };
             param_types.retain(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)));
             let name = self.program.functions[func.0 as usize].name.clone();
             let file = self.res.def(id).file;
+            if self.iter_file == Some(file) {
+                self.iterators.inside.insert(func);
+            }
             let mut builder = Builder::new(self, name, subst);
             builder.file = Some(file);
             builder.ret = ret;
             let params = builder.params(function, &param_types, &omitted);
             builder.cover_body(&function.body);
             builder.tail(&function.body);
-            let (vars, body) = builder.into_parts();
+            let (vars, body, boxes) = builder.into_parts_and_boxes();
             let target = &mut self.program.functions[func.0 as usize];
             target.params = params;
+            target.boxes = boxes;
             target.vars = vars;
             target.body = body;
         }
@@ -535,10 +820,122 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.drops.insert(fields.to_vec(), func);
         self.uncounted.insert(func);
         Some(func)
+    }
+
+    /// The type the checker found for the expression at `span`.
+    fn expr_type(&self, span: Span) -> Type {
+        (self.attributes.iter().rev())
+            .find_map(|record| record.types.get(&span))
+            .or_else(|| self.checked.expr_types.get(&span))
+            .cloned()
+            .unwrap_or(Type::Error)
+    }
+
+    /// What the checker noted of the expression at `span`.
+    fn notes(&self, span: Span) -> &'a hex_types::Notes {
+        (self.attributes.iter().rev())
+            .find(|record| record.types.contains_key(&span))
+            .map_or(&self.checked.notes, |record| &record.notes)
+    }
+
+    /// The type the checker found for the local name `id`.
+    fn local_type(&self, id: DefId) -> Option<&'a Scheme> {
+        (self.attributes.iter().rev())
+            .find_map(|record| record.names.get(&id))
+            .or_else(|| self.checked.def_types.get(&id))
+    }
+
+    /// Fills `subst` with the types that the variables of `general` stand
+    /// for in `used`, the type of a use of it at `at`. When types are
+    /// checked again ([`hex_types::recheck`]), `general` must then be
+    /// `used`: a variable that is two types at once would make code for one
+    /// of them read the other.
+    fn bind_at(&mut self, general: &Type, used: &Type, subst: &mut HashMap<TyVar, Type>, at: Span) {
+        let fits = self.bind(general, used, subst);
+        if self.recheck || !fits {
+            self.same_type(&substitute(general, subst), used, at);
+        }
+    }
+
+    /// Fills `subst` with the types that the variables of `general` stand for
+    /// in `concrete`, the same type with those variables replaced. Gives
+    /// whether it can be: an alias is the type it names, and its arguments
+    /// are not those of that type.
+    fn bind(&self, general: &Type, concrete: &Type, subst: &mut HashMap<TyVar, Type>) -> bool {
+        match (general, concrete) {
+            (Type::Var(var), _) => {
+                subst.entry(*var).or_insert_with(|| concrete.clone());
+                true
+            }
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => {
+                (xs.iter().zip(ys)).fold(true, |fits, (x, y)| self.bind(x, y, subst) && fits)
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) => (xs.iter().zip(ys))
+                .fold(xs.len() == ys.len(), |fits, (x, y)| {
+                    self.bind(x, y, subst) && fits
+                }),
+            // Labeled parameters are the same in any order.
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                let pairs = calls::canonical(ps).into_iter().zip(calls::canonical(qs));
+                let fits = pairs.fold(ps.len() == qs.len(), |fits, (p, q)| {
+                    self.bind(&ps[p].ty, &qs[q].ty, subst) && fits
+                });
+                self.bind(r, s, subst) && fits
+            }
+            _ => {
+                if let Some(named) = self.named_by(concrete) {
+                    return self.bind(general, &named, subst);
+                }
+                let named = self.named_by(general);
+                named.is_some_and(|named| self.bind(&named, concrete, subst))
+            }
+        }
+    }
+
+    /// Reports `a` and `b`, two types for the value at `at`, when they are
+    /// not one type.
+    fn same_type(&mut self, a: &Type, b: &Type, at: Span) {
+        if !self.agree(a, b) {
+            let message = format!("compiled as `{}`, used as `{}`", self.show(a), self.show(b));
+            (self.diagnostics).push(hex_types::recheck::internal_error(message, at));
+        }
+    }
+
+    /// Whether `a` and `b` are one type, with every alias expanded. A call
+    /// the compiler writes itself, as those of `Flag.parse`, leaves out the
+    /// parts of a type that choose nothing: they are [`Type::Error`], and
+    /// one left where it matters is reported by [`Lowerer::ty`].
+    fn agree(&self, a: &Type, b: &Type) -> bool {
+        match (a, b) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y && xs.len() == ys.len() => {
+                xs.iter().zip(ys).all(|(x, y)| self.agree(x, y))
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) => {
+                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.agree(x, y))
+            }
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                let pairs = calls::canonical(ps).into_iter().zip(calls::canonical(qs));
+                ps.len() == qs.len()
+                    && (pairs.into_iter()).all(|(p, q)| {
+                        ps[p].label == qs[q].label
+                            && ps[p].optional == qs[q].optional
+                            && self.agree(&ps[p].ty, &qs[q].ty)
+                    })
+                    && self.agree(r, s)
+            }
+            (Type::Var(x), Type::Var(y)) => x == y,
+            _ => {
+                let (x, y) = (self.unfold(a), self.unfold(b));
+                (x != *a || y != *b) && self.agree(&x, &y)
+            }
+        }
     }
 
     /// The file `span` is in.
@@ -660,16 +1057,22 @@ impl<'a> Lowerer<'a> {
     /// still one outside its file (D29), but stored as what it stands for.
     fn unfold(&self, ty: &Type) -> Type {
         let mut ty = ty.clone();
-        while let Type::Con(TyCon::Named(id), args) = &ty {
-            match self.checked.types.get(id) {
-                Some(TypeDecl {
-                    body: DeclBody::Alias(target),
-                    ..
-                }) => ty = substitute(target, &self.checked.types[id].args_map(args)),
-                _ => break,
-            }
+        while let Some(named) = self.named_by(&ty) {
+            ty = named;
         }
         ty
+    }
+
+    /// The type that `ty` names, if it is an alias: that may be one too.
+    fn named_by(&self, ty: &Type) -> Option<Type> {
+        let Type::Con(TyCon::Named(id), args) = ty else {
+            return None;
+        };
+        let decl = self.checked.types.get(id)?;
+        let DeclBody::Alias(target) = &decl.body else {
+            return None;
+        };
+        Some(substitute(target, &decl.args_map(args)))
     }
 
     /// Whether Show prints `ty` as `<hidden>` (T102). The attribute sticks
@@ -712,8 +1115,21 @@ impl<'a> Lowerer<'a> {
         ty: &Type,
         at: Span,
     ) -> Option<FuncId> {
-        self.builtin_operation(trait_name, member, ty, at)
-            .map(|(func, _)| func)
+        let found = (self.builtin_operation(trait_name, member, ty, at)).map(|(func, _)| func);
+        // §8, which the type checker sees to: a type with its own `Eq` is
+        // neither ordered nor a key by the structural trait.
+        if self.recheck
+            && found.is_none()
+            && matches!(trait_name, "Ord" | "Hash")
+            && self.builtin_operation("Eq", "equal", ty, at).is_some()
+        {
+            let shown = self.show(ty);
+            self.diagnostics.push(hex_types::recheck::internal_error(
+                format!("`{shown}` has its own `Eq` and no `{trait_name}` of its own"),
+                at,
+            ));
+        }
+        found
     }
 
     /// [`Lowerer::builtin_impl`], with the operation's concrete type.
@@ -737,20 +1153,21 @@ impl<'a> Lowerer<'a> {
             .find(|(id, _)| self.res.def(*id).name == member)?;
         let mut ty = ty.clone();
         loop {
-            let found = checked.impls.iter().find(|record| {
-                record.members.iter().any(|(m, _)| *m == member_id) && covers(&record.for_type, &ty)
-            });
-            if let Some(record) = found {
-                // The operations of an `impl` are generic in the variables
-                // of its type (T99).
+            let found = checked.impls.iter().find_map(|record| {
                 let (_, operation) = *record.members.iter().find(|(m, _)| *m == member_id)?;
-                let mut subst = HashMap::new();
-                bind(&record.for_type, &ty, &mut subst);
+                let subst = self.head_seen(record, &ty, &[], None)?;
+                Some((record, operation, subst))
+            });
+            // The operations of an `impl` are generic in the variables of
+            // its type (T99).
+            if let Some((record, operation, mut subst)) = found {
                 // A derive's operations are generic in its `self` (F1).
                 if let Some(var) = record.self_var {
                     subst.insert(var, ty.clone());
                 }
-                let concrete = substitute(&checked.def_types[&operation].ty, &subst);
+                let scheme = &checked.def_types[&operation];
+                self.bind_declared(scheme, &mut subst, None);
+                let concrete = substitute(&scheme.ty, &subst);
                 let func = self.operation_function(operation, subst, &concrete, at);
                 return Some((func, concrete));
             }
@@ -761,35 +1178,224 @@ impl<'a> Lowerer<'a> {
             let DeclBody::Alias(target) = &decl.body else {
                 return None;
             };
+            // What `@noShow` hides is not shown by the type behind it.
+            if decl.no_show && trait_name == "Show" {
+                return None;
+            }
             ty = substitute(target, &decl.args_map(args));
         }
     }
 
-    /// The `from` of the `impl From<from> for to` (T101): of all the
-    /// `impl`s of `From` for `to`, the one whose argument is `from`.
-    pub(super) fn conversion_impl(&mut self, from: &Type, to: &Type, at: Span) -> Option<FuncId> {
-        let checked = self.checked;
-        let (trait_id, _) = checked.traits.iter().find(|(id, _)| {
-            let def = self.res.def(**id);
-            def.name == "From"
-                && self.res.stdlib_files.contains(&def.file)
-                && self.res.file_modules[def.file as usize].is_empty()
-        })?;
-        let (from, to) = (self.unfold(from), self.unfold(to));
-        let record = checked.impls.iter().find(|record| {
-            let mut subst = HashMap::new();
-            bind(&record.for_type, &to, &mut subst);
-            record.trait_def == *trait_id
-                && covers(&record.for_type, &to)
-                && record.args.first().is_some_and(|arg| {
-                    format!("{:?}", self.unfold(&substitute(arg, &subst))) == format!("{from:?}")
-                })
-        })?;
-        let (_, operation) = *record.members.first()?;
+    /// The types that the variables of `record` stand for when it is the
+    /// `impl` for `ty` with the trait's arguments `args`, those known; or
+    /// `None` when it is not. `file` is that of the code, which sees what
+    /// its `opaque` aliases stand for; another file may have chosen the
+    /// types of generic code, so the others are tried after it.
+    fn head_at(
+        &self,
+        record: &ImplRecord,
+        ty: &Type,
+        args: &[Option<&Type>],
+        file: Option<u32>,
+    ) -> Option<HashMap<TyVar, Type>> {
+        (self.views(file)).find_map(|view| self.head_seen(record, ty, args, view))
+    }
+
+    /// The files whose `opaque` aliases to see through, one after the other:
+    /// none, that of the code, and the others with one.
+    fn views(&self, file: Option<u32>) -> impl Iterator<Item = Option<u32>> + '_ {
+        let others = move || {
+            let opaque = (self.checked.types.iter())
+                .filter(|(_, decl)| decl.opaque && matches!(decl.body, DeclBody::Alias(_)));
+            let files: BTreeSet<u32> = opaque.map(|(id, _)| self.res.def(*id).file).collect();
+            files.into_iter().filter(move |other| Some(*other) != file)
+        };
+        [None]
+            .into_iter()
+            .chain(file.map(Some))
+            .chain(std::iter::once_with(others).flatten().map(Some))
+    }
+
+    /// [`Lowerer::head_at`], seeing through the `opaque` aliases of `view`.
+    fn head_seen(
+        &self,
+        record: &ImplRecord,
+        ty: &Type,
+        args: &[Option<&Type>],
+        view: Option<u32>,
+    ) -> Option<HashMap<TyVar, Type>> {
         let mut subst = HashMap::new();
-        bind(&record.for_type, &to, &mut subst);
-        let concrete = substitute(&checked.def_types[&operation].ty, &subst);
-        Some(self.operation_function(operation, subst, &concrete, at))
+        let fits = self.fits(&record.for_type, ty, view, &mut subst)
+            && (record.args.iter().zip(args))
+                .all(|(arg, given)| given.is_none_or(|ty| self.fits(arg, ty, view, &mut subst)));
+        fits.then_some(subst)
+    }
+
+    /// The `impl` of the trait `trait_id` for `ty`, with the types its
+    /// variables stand for. A type has one, except of `From`, where the
+    /// trait's arguments `args` say which.
+    fn impl_for(
+        &self,
+        trait_id: DefId,
+        ty: &Type,
+        args: &[Option<&Type>],
+        file: Option<u32>,
+    ) -> Option<(&'a ImplRecord, HashMap<TyVar, Type>)> {
+        self.impls_for(trait_id, ty, args, file).next()
+    }
+
+    /// Each `impl` that could be the one of [`Lowerer::impl_for`], the likely
+    /// ones first, and more than once if several files see it so.
+    fn impls_for<'s>(
+        &'s self,
+        trait_id: DefId,
+        ty: &'s Type,
+        args: &'s [Option<&Type>],
+        file: Option<u32>,
+    ) -> impl Iterator<Item = (&'a ImplRecord, HashMap<TyVar, Type>)> + 's {
+        let checked = self.checked;
+        let of_trait: Vec<&'a ImplRecord> = (checked.impls.iter())
+            .filter(|record| record.trait_def == trait_id)
+            .collect();
+        let views = (!of_trait.is_empty()).then(|| self.views(file));
+        views.into_iter().flatten().flat_map(move |view| {
+            let fitting = (of_trait.iter()).filter_map(|record| {
+                (self.head_seen(record, ty, args, view)).map(|subst| (*record, subst))
+            });
+            fitting.collect::<Vec<_>>()
+        })
+    }
+
+    /// Whether `concrete` is `general` with its variables replaced, the same
+    /// one everywhere, by what `subst` has or gets for them. An `opaque`
+    /// alias of the file `view` is also what it stands for.
+    fn fits(
+        &self,
+        general: &Type,
+        concrete: &Type,
+        view: Option<u32>,
+        subst: &mut HashMap<TyVar, Type>,
+    ) -> bool {
+        let mut all = |xs: &[Type], ys: &[Type]| {
+            xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| self.fits(x, y, view, subst))
+        };
+        match (general, concrete) {
+            (Type::Var(var), _) => {
+                if let Some(known) = subst.get(var).cloned() {
+                    return self.fits(&known, concrete, view, &mut HashMap::new());
+                }
+                subst.insert(*var, concrete.clone());
+                return true;
+            }
+            (Type::Con(x, xs), Type::Con(y, ys)) if x == y => return all(xs, ys),
+            (Type::Tuple(xs), Type::Tuple(ys)) => return all(xs, ys),
+            (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+                return ps.len() == qs.len()
+                    && (calls::canonical(ps).into_iter().zip(calls::canonical(qs))).all(
+                        |(p, q)| {
+                            ps[p].label == qs[q].label
+                                && ps[p].optional == qs[q].optional
+                                && self.fits(&ps[p].ty, &qs[q].ty, view, subst)
+                        },
+                    )
+                    && self.fits(r, s, view, subst);
+            }
+            _ => {}
+        }
+        let seen = |ty: &Type| {
+            let Type::Con(TyCon::Named(id), args) = ty else {
+                return None;
+            };
+            let decl = self.checked.types.get(id)?;
+            let DeclBody::Alias(body) = &decl.body else {
+                return None;
+            };
+            (!decl.opaque || Some(self.res.def(*id).file) == view)
+                .then(|| substitute(body, &decl.args_map(args)))
+        };
+        match (seen(general), seen(concrete)) {
+            (Some(general), _) => self.fits(&general, concrete, view, subst),
+            (None, Some(concrete)) => self.fits(general, &concrete, view, subst),
+            (None, None) => false,
+        }
+    }
+
+    /// The types that the variables of `scheme` stand for where the value it
+    /// is of has the type `used`, added to `subst`. One that the type does
+    /// not name is an argument of a trait, as the `'b` of `'a: First<'b>`:
+    /// the `impl` for the type decides it.
+    fn bind_scheme(
+        &mut self,
+        scheme: &Scheme,
+        used: &Type,
+        subst: &mut HashMap<TyVar, Type>,
+        (at, file): (Span, Option<u32>),
+    ) {
+        self.bind_at(&scheme.ty, used, subst, at);
+        self.bind_declared(scheme, subst, file);
+    }
+
+    /// Adds to `subst` the types that only the arguments of a trait in the
+    /// `where` of `scheme` name.
+    fn bind_declared(&self, scheme: &Scheme, subst: &mut HashMap<TyVar, Type>, file: Option<u32>) {
+        // One may decide the next, and which of several `impl`s it is: those
+        // with one to choose from are first, as in whatever order the type
+        // checker met them.
+        loop {
+            let open = |ty: &Type, subst: &HashMap<TyVar, Type>| {
+                let mut vars = Vec::new();
+                collect_vars(ty, &mut vars);
+                (vars.iter()).any(|v| scheme.vars.contains(v) && !subst.contains_key(v))
+            };
+            let mut several = None;
+            let mut one = None;
+            for (var, trait_id, args) in &scheme.declared {
+                let Some(ty) = subst.get(var).cloned() else {
+                    continue;
+                };
+                if !args.iter().any(|arg| open(arg, subst)) {
+                    continue;
+                }
+                let known: Vec<Option<Type>> = (args.iter())
+                    .map(|arg| (!open(arg, subst)).then(|| substitute(arg, subst)))
+                    .collect();
+                let known: Vec<Option<&Type>> = known.iter().map(Option::as_ref).collect();
+                let mut fitting: Vec<(&ImplRecord, Vec<Type>)> = (self
+                    .impls_for(*trait_id, &ty, &known, file))
+                .map(|(record, of)| {
+                    let given = record.args.iter().map(|a| substitute(a, &of));
+                    (record, given.collect())
+                })
+                .collect();
+                // An argument known in part, as the `array<'b>` of
+                // `From.from([])`, leaves out the `impl`s for another type.
+                let asked: Vec<Type> = args.iter().map(|arg| substitute(arg, subst)).collect();
+                let meets =
+                    |(_, given): &(&ImplRecord, Vec<Type>)| overlap(asked.iter().zip(given));
+                if fitting.iter().any(meets) {
+                    fitting.retain(meets);
+                }
+                let mut fitting = fitting.into_iter();
+                let Some((record, given)) = fitting.next() else {
+                    continue;
+                };
+                if fitting.all(|(other, _)| std::ptr::eq(other, record)) {
+                    one = Some((args, given));
+                    break;
+                }
+                several.get_or_insert((args, given));
+            }
+            let Some((args, given)) = one.or(several) else {
+                return;
+            };
+            for (arg, given) in args.iter().zip(&given) {
+                self.bind(arg, given, subst);
+            }
+            // What a wrong type leaves open is asked no more.
+            if args.iter().any(|arg| open(arg, subst)) {
+                return;
+            }
+        }
     }
 
     /// The function for the operation `operation` of an `impl`, of the
@@ -826,21 +1432,28 @@ impl<'a> Lowerer<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let global = self.globals.get(&operation).copied();
         let lazy = self.top_lazy.get(&operation).cloned();
+        let tag = self.tags.get(&operation).copied();
         let file = self.res.def(operation).file;
         let mut b = Builder::new(self, String::new(), subst);
         b.file = Some(file);
         b.vars = param_tys.clone();
-        let closure = match (global, lazy) {
-            (Some(global), _) => b.let_(Ty::Obj, Value::Global(global)),
-            (None, Some(lazy)) => b.expr(&lazy.value),
-            (None, None) => unreachable!("an operation is a function or a value"),
+        let args: Vec<VarId> = (0..param_tys.len() as u32).map(VarId).collect();
+        let result = if let Some(tag) = tag {
+            // The `from` that `@deriving(From)` gives is a constructor.
+            b.construct_fields(tag, args)
+        } else {
+            let closure = match (global, lazy) {
+                (Some(global), _) => b.let_(Ty::Obj, Value::Global(global)),
+                (None, Some(lazy)) => b.expr(&lazy.value),
+                (None, None) => unreachable!("an operation is a function or a value"),
+            };
+            b.let_(ret_ty, Value::CallClosure(closure, args))
         };
-        let args = (0..param_tys.len() as u32).map(VarId).collect();
-        let result = b.let_(ret_ty, Value::CallClosure(closure, args));
         b.leave(Stmt::Return(result));
         let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
@@ -880,10 +1493,75 @@ impl<'a> Lowerer<'a> {
         Some((self.tags.get(&id).copied().unwrap_or(0), fields))
     }
 
+    /// The modules the type `id` is in, as its own package names it: its
+    /// file's module, then those it is nested in. With its package before
+    /// it, `Utils.Kinds`, when another file of the program is a module of
+    /// that name: two types may not have one name. When they still would, as
+    /// a type of the `Kinds` in `src/utils.hex` and one of the
+    /// `src/kinds.hex` beside it, a number tells them apart: `Utils.Kinds_2`.
+    fn module_of(&self, id: DefId) -> String {
+        let module = self.module_path(id);
+        if !module.contains('.') {
+            return module;
+        }
+        let name = &self.res.def(id).name;
+        let before = (0..id.0).map(DefId).filter(|&other| {
+            let def = self.res.def(other);
+            def.kind == DefKind::Type && def.name == *name && self.module_path(other) == module
+        });
+        match before.count() {
+            0 => module,
+            n => format!("{module}_{}", n + 1),
+        }
+    }
+
+    fn module_path(&self, id: DefId) -> String {
+        let file = self.res.def(id).file;
+        let own = match self.res.own_module(file) {
+            own if self.res.has_other_module(own, file) => {
+                self.res.file_modules[file as usize].as_str()
+            }
+            own => own,
+        };
+        let nested = self.res.type_path(id, file);
+        let nested = nested.rsplit_once('.').map(|(m, _)| m);
+        match (own, nested) {
+            ("", nested) => nested.unwrap_or_default().to_string(),
+            (own, Some(nested)) => format!("{own}.{nested}"),
+            (own, None) => own.to_string(),
+        }
+    }
+
     fn show(&self, ty: &Type) -> String {
         let res = self.res;
         let type_name = |id: DefId| res.def(id).name.clone();
         Printer::new(&type_name).print(ty)
+    }
+
+    /// Says that `what`, called in a generic function, got a type that is no
+    /// record with `@deriving(derive)`. The type checker says it of a call
+    /// where the type is written or follows from the code around it.
+    fn derived_record(&mut self, what: &str, derive: &str, ty: &Type, at: Span) {
+        let unit = Type::Con(TyCon::Unit, Vec::new());
+        let (label, help) = match ty {
+            // What nothing decides is `unit` here.
+            Type::Con(..) | Type::Tuple(_) | Type::Fun(..) if *ty != unit => (
+                format!("the function around it is called with `{}`", self.show(ty)),
+                format!("call it with a record that has `@deriving({derive})`"),
+            ),
+            _ => (
+                "a call of the function around it does not say which record".to_string(),
+                "write the type of the parameter that says which record it is".to_string(),
+            ),
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!("{what} needs a record with `@deriving({derive})`"),
+                at,
+            )
+            .with_label(label)
+            .with_help(help),
+        );
     }
 
     fn unsupported(&mut self, what: &str, task: &str, at: Span) {
@@ -969,6 +1647,8 @@ struct Builder<'a, 'b> {
     locals: HashMap<DefId, VarId>,
     /// The locals whose variable holds their box (see `closures`).
     boxes: HashSet<DefId>,
+    /// The variables that hold a box, for [`Function::boxes`].
+    box_vars: Vec<VarId>,
     /// The local generic functions, lowered where they are used.
     lazy: HashMap<DefId, closures::Lazy>,
     /// Set after a `return`, `break`, `continue` or `panic`: the code after
@@ -991,6 +1671,11 @@ struct Builder<'a, 'b> {
     /// The source file of the code being lowered, where its `opaque` types
     /// are their representation (D29); none for generated functions.
     file: Option<u32>,
+    /// Whether the value being worked on has a type variable as its type in
+    /// the code ([`Builder::as_written`]), and whether an alias around that
+    /// variable has `@noShow`.
+    variable: bool,
+    hidden: bool,
     /// Each copy a read of a `let mut` variable set, with the variable
     /// (see `copies`).
     copies: Vec<(VarId, VarId)>,
@@ -1006,7 +1691,7 @@ struct Builder<'a, 'b> {
 }
 
 /// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
-type Shape = (VarId, Vec<Ty>);
+type Shape = (VarId, Option<u32>, Vec<Ty>);
 
 /// A place to assign or change in place: the variable at its root, and the
 /// steps from it, as [`Builder::place`] finds them.
@@ -1026,6 +1711,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             body: Vec::new(),
             locals: HashMap::new(),
             boxes: HashSet::new(),
+            box_vars: Vec::new(),
             lazy,
             dead: false,
             labels: 0,
@@ -1034,6 +1720,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             counted: true,
             bare: false,
             file: None,
+            variable: false,
+            hidden: false,
             copies: Vec::new(),
             field_at: HashMap::new(),
             ctor_at: HashMap::new(),
@@ -1043,9 +1731,18 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The function's variables and statements, without the copies of
     /// `let mut` variables nothing needs (see `copies`).
-    fn into_parts(mut self) -> (Vec<Ty>, Vec<Stmt>) {
-        copies::settle(&mut self.vars, &mut self.body, &self.copies);
-        (self.vars, self.body)
+    fn into_parts(self) -> (Vec<Ty>, Vec<Stmt>) {
+        let (vars, body, boxes) = self.into_parts_and_boxes();
+        debug_assert!(boxes.is_empty(), "no one is told of the boxes");
+        (vars, body)
+    }
+
+    /// The same, and which variables hold a box
+    /// ([`crate::ir::Function::boxes`]).
+    fn into_parts_and_boxes(mut self) -> (Vec<Ty>, Vec<Stmt>, Vec<VarId>) {
+        let boxes = &mut self.box_vars;
+        copies::settle(&mut self.vars, &mut self.body, boxes, &self.copies);
+        (self.vars, self.body, self.box_vars)
     }
 
     /// The value of the `let mut` variable `var` here: a copy, which later
@@ -1057,10 +1754,42 @@ impl<'a, 'b> Builder<'a, 'b> {
         copy
     }
 
+    /// `ty` as an operator in this code takes it. In the file of an
+    /// `opaque` alias that is its representation (D29), as the type checker
+    /// has it: there `+` on the type is the representation's. A record or a
+    /// variant has no other type behind it, and code that says `'a` does
+    /// not see what the type is made of ([`Builder::written_at`]).
+    fn seen(&self, ty: &Type) -> Type {
+        let mut ty = ty.clone();
+        while let (Some(body), false) = (self.behind(&ty), self.variable) {
+            ty = body;
+        }
+        ty
+    }
+
+    /// Whether `ty` is an alias with `@noShow` that this code sees through:
+    /// it is hidden here too, whatever `impl` the type behind it has. Code
+    /// that says `'a` does not see through it, so its own `impl Show` counts.
+    fn hides(&self, ty: &Type) -> bool {
+        self.hidden || !self.variable && self.behind(ty).is_some() && self.cx.is_hidden(ty)
+    }
+
+    /// What the `opaque` alias `ty` stands for, if this code sees that.
+    fn behind(&self, ty: &Type) -> Option<Type> {
+        let (Type::Con(TyCon::Named(id), args), Some(file)) = (ty, self.file) else {
+            return None;
+        };
+        let decl = self.cx.checked.types.get(id)?;
+        let DeclBody::Alias(target) = &decl.body else {
+            return None;
+        };
+        (decl.opaque && self.cx.res.sees_inside(file, self.cx.res.def(*id).file))
+            .then(|| substitute(target, &decl.args_map(args)))
+    }
+
     /// The operation `member` of the `impl` of `trait_name` for `ty`, as
-    /// [`Lowerer::builtin_operation`] finds it, except in the file of an
-    /// `opaque` type, which sees its representation (D29) as the type
-    /// checker does: there `+` on the type is the representation's.
+    /// [`Lowerer::builtin_operation`] finds it for the type that this code
+    /// sees ([`Builder::seen`]).
     fn own_operation(
         &mut self,
         trait_name: &str,
@@ -1068,16 +1797,43 @@ impl<'a, 'b> Builder<'a, 'b> {
         ty: &Type,
         at: Span,
     ) -> Option<(FuncId, Type)> {
-        if let (Type::Con(TyCon::Named(id), _), Some(file)) = (ty, self.file) {
-            let opaque = self.cx.checked.types.get(id).is_some_and(|d| d.opaque);
-            if opaque && self.cx.res.def(*id).file == file {
-                return None;
-            }
-        }
-        self.cx.builtin_operation(trait_name, member, ty, at)
+        let ty = self.seen(ty);
+        self.cx.builtin_operation(trait_name, member, &ty, at)
     }
 
-    /// [`Builder::own_operation`], without the type.
+    /// What `f` gives, for a value the code wrote at `span`, with its type
+    /// as [`Builder::seen`] takes it there ([`Builder::as_written`]).
+    fn written_at<T>(&mut self, span: Span, f: impl FnOnce(&mut Self, &Type) -> T) -> T {
+        let written = self.cx.expr_type(span);
+        self.as_written(&written, f)
+    }
+
+    /// What `f` gives for the type `written` in the code. Where it is a type
+    /// variable, or stands for one in this file, as `box<'a>` of `opaque type
+    /// box<'a> = 'a` does, the type the variable has here is taken as every
+    /// other file sees it: what the code sees of it is `'a`.
+    fn as_written<T>(&mut self, written: &Type, f: impl FnOnce(&mut Self, &Type) -> T) -> T {
+        let mut ty = substitute(written, &self.subst);
+        let mut behind = written.clone();
+        while let Some(body) = self.behind(&behind) {
+            behind = body;
+        }
+        let variable = matches!(behind, Type::Var(_));
+        let mut hidden = false;
+        if variable && behind != *written {
+            hidden = self.cx.is_hidden(&ty);
+            ty = substitute(&behind, &self.subst);
+        }
+        let outer = std::mem::replace(&mut self.variable, variable);
+        let outer_hidden = std::mem::replace(&mut self.hidden, hidden);
+        let result = f(self, &ty);
+        self.variable = outer;
+        self.hidden = outer_hidden;
+        result
+    }
+
+    /// The function of the operation `member` of the `impl` of `trait_name`
+    /// for `ty`, as [`Builder::own_operation`] finds it.
     fn own_impl(&mut self, trait_name: &str, member: &str, ty: &Type, at: Span) -> Option<FuncId> {
         self.own_operation(trait_name, member, ty, at)
             .map(|(func, _)| func)
@@ -1125,11 +1881,21 @@ impl<'a, 'b> Builder<'a, 'b> {
         self.var(Ty::Unit)
     }
 
+    /// `value`, from [`Self::leave`], as the value of the expression at
+    /// `span`: stored as its type says, for the code around it, which is
+    /// lowered too and never runs.
+    fn never(&mut self, value: VarId, span: Span) -> VarId {
+        if let Some(ty) = self.stored_at(span) {
+            self.vars[value.0 as usize] = ty;
+        }
+        value
+    }
+
     /// The statements `f` emits, in a block of their own, and whether they
-    /// leave it.
+    /// leave it. A block in code that never runs has none.
     fn nested(&mut self, f: impl FnOnce(&mut Self)) -> (Vec<Stmt>, bool) {
         let outer = std::mem::take(&mut self.body);
-        let outer_dead = std::mem::replace(&mut self.dead, false);
+        let outer_dead = self.dead;
         let shapes = self.shapes.len();
         f(self);
         self.shapes.truncate(shapes);
@@ -1250,14 +2016,7 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// The concrete type of the expression at `span`.
     fn type_at(&self, span: Span) -> Type {
-        let ty = self
-            .cx
-            .checked
-            .expr_types
-            .get(&span)
-            .cloned()
-            .unwrap_or(Type::Error);
-        substitute(&ty, &self.subst)
+        substitute(&self.cx.expr_type(span), &self.subst)
     }
 
     fn ty_at(&mut self, span: Span) -> Ty {
@@ -1287,29 +2046,29 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
     }
 
-    /// The field at `slot` of an object, or `()` for a `unit` field, which
-    /// takes no room.
-    /// Tells [`crate::rc`] that the object in `var` holds fields stored as
-    /// `storage` from here on (T83), so it can be released without its
-    /// drop function.
-    pub(super) fn shape(&mut self, var: VarId, storage: &[Ty]) {
+    /// Tells [`crate::rc`] that the object in `var` was built with the tag
+    /// `tag` and holds fields stored as `storage` from here on (T83), so it
+    /// can be released without its drop function.
+    pub(super) fn shape(&mut self, var: VarId, tag: u32, storage: &[Ty]) {
         let fields = storage.iter().copied().filter(|t| *t != Ty::Unit);
-        self.tell_shape((var, fields.collect()));
+        self.tell_shape((var, Some(tag), fields.collect()));
     }
 
     /// Tells the shape of an object (see [`Stmt::Shape`]).
     fn tell_shape(&mut self, shape: Shape) {
         self.shapes.push(shape.clone());
-        let (var, fields) = shape;
-        self.push(Stmt::Shape(var, fields));
+        let (var, tag, fields) = shape;
+        self.push(Stmt::Shape(var, tag, fields));
     }
 
-    /// The storage of the fields of the record type `ty`.
-    fn record_storage(&mut self, ty: &Type, at: Span) -> Option<Vec<Ty>> {
-        let (_, fields) = self.cx.record(ty)?;
-        Some(fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect())
+    /// The tag of the record type `ty`, and the storage of its fields.
+    fn record_storage(&mut self, ty: &Type, at: Span) -> Option<(u32, Vec<Ty>)> {
+        let (tag, fields) = self.cx.record(ty)?;
+        Some((tag, fields.iter().map(|f| self.cx.ty(&f.ty, at)).collect()))
     }
 
+    /// The field at `slot` of an object, or `()` for a `unit` field, which
+    /// takes no room.
     fn field(&mut self, object: VarId, slot: Option<u32>, storage: Ty) -> VarId {
         match slot {
             Some(slot) => self.let_(storage, Value::Field(object, slot)),
@@ -1326,6 +2085,40 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn expr(&mut self, expr: &Expr) -> VarId {
+        let value = self.any_expr(expr);
+        if self.cx.recheck && !self.dead {
+            self.stored_as_typed(value, expr);
+        }
+        value
+    }
+
+    /// How the type of the expression at `span` is stored, if it is known:
+    /// it may not be in code the compiler writes, and in code with an error.
+    fn stored_at(&mut self, span: Span) -> Option<Ty> {
+        let ty = self.type_at(span);
+        let mut vars = Vec::new();
+        collect_vars(&ty, &mut vars);
+        (ty != Type::Error && vars.is_empty()).then(|| self.cx.ty(&ty, span))
+    }
+
+    /// When types are checked again ([`hex_types::recheck`]): `value`, the
+    /// code for `expr`, is stored as its type says.
+    fn stored_as_typed(&mut self, value: VarId, expr: &Expr) {
+        if !self.cx.diagnostics.is_empty() {
+            return;
+        }
+        let Some(typed) = self.stored_at(expr.span) else {
+            return;
+        };
+        let stored = self.vars[value.0 as usize];
+        if stored != typed {
+            let shown = self.cx.show(&self.type_at(expr.span));
+            let message = format!("compiled to `{stored:?}`, with the type `{shown}`");
+            (self.cx.diagnostics).push(hex_types::recheck::internal_error(message, expr.span));
+        }
+    }
+
+    fn any_expr(&mut self, expr: &Expr) -> VarId {
         match &expr.kind {
             ExprKind::String(text) => {
                 let id = self.cx.string(text);
@@ -1352,7 +2145,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             ExprKind::Unit => self.unit(),
             // `{}` where a record whose fields are all optional is expected
             // (D331 (1)).
-            ExprKind::Block(stmts) if self.cx.checked.empty_records.contains(&expr.span) => {
+            ExprKind::Block(stmts)
+                if self.cx.notes(expr.span).empty_records.contains(&expr.span)
+                    && self.cx.record(&self.type_at(expr.span)).is_some() =>
+            {
                 debug_assert!(stmts.is_empty());
                 self.record(expr, None, &[])
             }
@@ -1447,14 +2243,37 @@ impl<'a, 'b> Builder<'a, 'b> {
             } => self.each_loop(pattern, items, body),
             ExprKind::Array(elements) => self.array(expr, elements),
             ExprKind::Index { value, index } => self.index(expr, value, index),
-            ExprKind::Break => self.leave(Stmt::Break),
-            ExprKind::Continue => self.leave(Stmt::Continue),
+            ExprKind::Break => {
+                let left = self.leave(Stmt::Break);
+                self.never(left, expr.span)
+            }
+            ExprKind::Continue => {
+                let left = self.leave(Stmt::Continue);
+                self.never(left, expr.span)
+            }
             ExprKind::Return(value) => {
-                let value = match value {
-                    Some(v) => self.expr(v),
-                    None => self.unit(),
-                };
-                self.return_(value)
+                // The checker may not have meant another function than the
+                // one this is the code of.
+                if self.cx.recheck {
+                    let (given, at) = match value {
+                        Some(v) => (self.type_at(v.span), v.span),
+                        None => (Type::unit(), expr.span),
+                    };
+                    let ret = self.ret.clone();
+                    self.cx.same_type(&ret, &given, at);
+                }
+                match value {
+                    // A call in it is a tail call too, as in the last
+                    // expression of the function (§5).
+                    Some(v) => self.tail(v),
+                    None => {
+                        let unit = self.unit();
+                        self.return_(unit);
+                    }
+                }
+                self.dead = true;
+                let left = self.var(Ty::Unit);
+                self.never(left, expr.span)
             }
             ExprKind::Assign { target, value } => {
                 // The indexes of the place, then the value (D203).
@@ -1477,22 +2296,27 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return found;
                 }
                 if let Some(&var) = self.cx.checked.derive_names.get(&expr.span) {
-                    // `self.name` in a derive (T408): the type's name; and
-                    // `self.moduleName`, the modules it is in (D347).
+                    // `self.name` in a derive (T408): the type's name;
+                    // `self.moduleName`, the modules it is in (D347); and
+                    // `self.arguments`, its arguments with theirs.
                     let name = match self.subst.get(&var).map(|t| self.cx.unfold(t)) {
                         Some(Type::Con(TyCon::Named(id), _)) if name.text == "moduleName" => {
-                            // As its own package names it: its file's
-                            // module, then those it is nested in.
-                            let res = &self.cx.res;
-                            let file = res.def(id).file;
-                            let own = res.own_module(file);
-                            let nested = res.type_path(id, file);
-                            let nested = nested.rsplit_once('.').map(|(m, _)| m);
-                            match (own, nested) {
-                                ("", Some(nested)) => nested.to_string(),
-                                ("", None) => String::new(),
-                                (own, Some(nested)) => format!("{own}.{nested}"),
-                                (own, None) => own.to_string(),
+                            self.cx.module_of(id)
+                        }
+                        Some(Type::Con(TyCon::Named(_), args)) if name.text == "arguments" => {
+                            let full = |id: DefId| {
+                                let name = &self.cx.res.def(id).name;
+                                match self.cx.module_of(id) {
+                                    module if module.is_empty() => name.clone(),
+                                    module => format!("{module}.{name}"),
+                                }
+                            };
+                            let shown: Vec<String> = (args.iter())
+                                .map(|arg| Printer::new(&full).print(arg))
+                                .collect();
+                            match shown.is_empty() {
+                                true => String::new(),
+                                false => format!("<{}>", shown.join(", ")),
                             }
                         }
                         Some(Type::Con(TyCon::Named(id), _)) => self.cx.res.def(id).name.clone(),
@@ -1503,8 +2327,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 let object = self.expr(value);
                 let ty = self.type_at(value.span);
-                if let Some(storage) = self.record_storage(&ty, name.span) {
-                    self.shape(object, &storage);
+                if let Some((tag, storage)) = self.record_storage(&ty, name.span) {
+                    self.shape(object, tag, &storage);
                 }
                 match self.field_of(&ty, &name.text, name.span) {
                     Some((slot, storage, _)) => self.field(object, slot, storage),
@@ -1547,7 +2371,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             .collect();
         let slots = slots(&storage);
         if let Some(base) = base {
-            self.shape(base, &storage);
+            self.shape(base, tag, &storage);
         }
         let mut parts = Vec::new();
         for (i, decl) in declared.iter().enumerate() {
@@ -1853,10 +2677,13 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             (UnaryOp::Neg, _) => {
                 let value = self.expr(operand);
-                let operand_ty = self.type_at(expr.span);
-                if let Some(func) = self.own_impl("Num", "negate", &operand_ty, expr.span) {
+                let own = self.written_at(expr.span, |s, ty| {
+                    s.own_impl("Num", "negate", ty, expr.span)
+                });
+                if let Some(func) = own {
                     return self.let_(ty, Value::Call(func, vec![value]));
                 }
+                self.only_numbers(ty, &[value], &self.type_at(expr.span), expr.span);
                 let at = self.cx.loc(expr.span);
                 self.let_(ty, Value::Neg(value, at))
             }
@@ -1898,6 +2725,21 @@ impl<'a, 'b> Builder<'a, 'b> {
             then,
             else_,
         });
+    }
+
+    /// Whether arithmetic that gives a `ty` has numbers to work with. The
+    /// type checker saw to it; if it did not, as for a type that another
+    /// file found (D468), this stops with an error instead of adding two
+    /// addresses. It is asked in every build, as it costs nothing.
+    pub(super) fn only_numbers(&mut self, ty: Ty, values: &[VarId], typed: &Type, at: Span) {
+        let number = matches!(ty, Ty::Int { .. } | Ty::F32 | Ty::F64);
+        let alike = values.iter().all(|v| self.vars[v.0 as usize] == ty);
+        if (number && alike) || self.dead || !self.cx.diagnostics.is_empty() {
+            return;
+        }
+        let shown = self.cx.show(typed);
+        let message = format!("arithmetic on what is not a number: `{shown}`");
+        (self.cx.diagnostics).push(hex_types::recheck::internal_error(message, at));
     }
 
     /// Arithmetic and comparisons; `&&` and `||` come with control flow.
@@ -1977,27 +2819,26 @@ impl<'a, 'b> Builder<'a, 'b> {
         // Strings and compound values compare structurally (§8), and a
         // type with an `impl` of Eq or Ord through it (T101).
         let structural = cmp.and_then(|op| {
-            let ty = self.type_at(lhs.span);
             let kind = match op {
                 CmpOp::Eq | CmpOp::Ne => derive::Derive::Eq,
                 _ => derive::Derive::Compare,
             };
-            let own = self.operation(kind, &ty, op_span).is_some();
-            (own || self.vars[a.0 as usize] == Ty::Obj).then_some((op, ty))
+            let own = self.written_at(lhs.span, |s, ty| s.operation(kind, ty, op_span).is_some());
+            (own || self.vars[a.0 as usize] == Ty::Obj).then_some(op)
         });
-        if let Some((op, ty)) = structural {
-            return match op {
-                CmpOp::Eq => self.equal(a, b, &ty, op_span),
+        if let Some(op) = structural {
+            return self.written_at(lhs.span, |s, ty| match op {
+                CmpOp::Eq => s.equal(a, b, ty, op_span),
                 CmpOp::Ne => {
-                    let same = self.equal(a, b, &ty, op_span);
-                    self.let_(Ty::Bool, Value::Not(same))
+                    let same = s.equal(a, b, ty, op_span);
+                    s.let_(Ty::Bool, Value::Not(same))
                 }
                 _ => {
-                    let order = self.ordering(a, b, &ty, op_span);
-                    let zero = self.let_(order_ty(), Value::Const(Const::Int(0)));
-                    self.let_(Ty::Bool, Value::Compare(op, order, zero))
+                    let order = s.ordering(a, b, ty, op_span);
+                    let zero = s.let_(order_ty(), Value::Const(Const::Int(0)));
+                    s.let_(Ty::Bool, Value::Compare(op, order, zero))
                 }
-            };
+            });
         }
         // `+`, `-`, `*`, `/` and `%` through an `impl Num` (T101).
         let member = match op {
@@ -2009,8 +2850,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             _ => None,
         };
         if let Some(member) = member {
-            let operand_ty = self.type_at(expr.span);
-            if let Some(func) = self.own_impl("Num", member, &operand_ty, op_span) {
+            let own = self.written_at(expr.span, |s, ty| s.own_impl("Num", member, ty, op_span));
+            if let Some(func) = own {
                 let ty = self.ty_at(expr.span);
                 return self.let_(ty, Value::Call(func, vec![a, b]));
             }
@@ -2018,6 +2859,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         match (arith, cmp) {
             (Some(op), _) => {
                 let ty = self.ty_at(expr.span);
+                self.only_numbers(ty, &[a, b], &self.type_at(expr.span), op_span);
                 let at = self.cx.loc(op_span);
                 self.let_(ty, Value::Arith(op, a, b, at))
             }
@@ -2077,8 +2919,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 TemplatePart::Expr(e) => {
                     let value = self.expr(e);
-                    let ty = self.type_at(e.span);
-                    match self.part(value, &ty, e.span) {
+                    match self.written_at(e.span, |s, ty| s.part(value, ty, e.span)) {
                         Some(Part::Text(text)) => pieces.push((Part::Text(text), 16)),
                         Some(scalar @ Part::Scalar { room, .. }) => pieces.push((scalar, room)),
                         None => continue,
@@ -2170,17 +3011,18 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// `value` as [`Self::show`] writes it: the string, or for a number,
     /// a bool or a char, the runtime functions that write it.
     fn part(&mut self, value: VarId, ty: &Type, span: Span) -> Option<Part> {
-        if self.counted {
+        if self.counted && !self.hides(ty) {
             if let Some(func) = self.own_impl("Show", "show", ty, span) {
                 let text = self.let_(Ty::Obj, Value::Call(func, vec![value]));
                 return Some(Part::Text(text));
             }
         }
-        if self.cx.is_hidden(ty) {
+        if self.hidden || self.cx.is_hidden(ty) {
             let id = self.cx.string("<hidden>");
             let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
             return Some(Part::Text(text));
         }
+        let ty = &self.seen(ty);
         if let Some(text) = self.collection_text(value, ty, span, false) {
             return Some(Part::Text(text));
         }
@@ -2350,7 +3192,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                 }
                 StmtKind::Expr(e) => Some(self.expr(e)),
                 StmtKind::LetRec(bindings) => {
-                    self.local_rec(bindings, stmt.span);
+                    self.local_rec(bindings);
                     None
                 }
                 StmtKind::Open(_) => None,
@@ -2367,27 +3209,56 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     fn let_binding(&mut self, binding: &Let) {
-        if let PatternKind::Var(name) = &binding.pattern.kind {
-            if let Some(&id) = self.cx.res.bindings.get(&name.span) {
-                if self.generic(id) {
-                    let lazy = closures::Lazy {
-                        value: std::rc::Rc::new(binding.value.clone()),
-                        itself: None,
-                    };
-                    self.lazy.insert(id, lazy);
-                    return;
+        let generic = self.cx.generic_names(binding);
+        if let Some(others) =
+            (self.cx.notes(binding.value.span).taken_apart).get(&binding.value.span)
+        {
+            // `let (none, n) = (None, 1)`: `n` is made here, and `none` at
+            // each use, at the types of that use.
+            let mut subst = self.subst.clone();
+            subst.extend(others.iter().cloned());
+            let outer = std::mem::replace(&mut self.subst, subst);
+            for (pattern, value) in hex_types::pairs(&binding.pattern, &binding.value) {
+                let one_type = values::names(pattern).into_iter().any(|name| {
+                    let id = self.cx.res.bindings.get(&name.span);
+                    id.is_some_and(|id| !self.generic(*id))
+                });
+                if one_type {
+                    let made = self.expr(value);
+                    self.bind_value(pattern, value, made, false);
                 }
             }
+            self.subst = outer;
+            for (id, lazy) in generic {
+                self.locals.remove(&id);
+                self.lazy.insert(id, lazy);
+            }
+            return;
+        }
+        if let [(id, lazy)] = generic.as_slice() {
+            self.lazy.insert(*id, lazy.clone());
+            return;
         }
         let value = self.expr(&binding.value);
         if let Some(else_block) = &binding.else_block {
             return self.let_else(binding, value, else_block);
         }
-        match &binding.pattern.kind {
+        self.bind_value(&binding.pattern, &binding.value, value, binding.mutable);
+    }
+
+    /// Binds the names of `pattern` to `value`, made from `written`.
+    pub(super) fn bind_value(
+        &mut self,
+        pattern: &Pattern,
+        written: &Expr,
+        value: VarId,
+        mutable: bool,
+    ) {
+        match &pattern.kind {
             PatternKind::Var(name) => {
                 // A variable of its own when the value may be another
                 // variable that changes later: `let b = a` with `let mut a`.
-                let fresh = binding.mutable || matches!(binding.value.kind, ExprKind::Var(_));
+                let fresh = mutable || matches!(written.kind, ExprKind::Var(_));
                 let var = if fresh {
                     let ty = self.vars[value.0 as usize];
                     let var = self.var(ty);
@@ -2399,8 +3270,8 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.bind_name(name, var);
             }
             _ => {
-                let ty = self.type_at(binding.value.span);
-                self.bind_pattern(&binding.pattern, value, &ty);
+                let ty = self.type_at(written.span);
+                self.bind_pattern(pattern, value, &ty);
             }
         }
     }
@@ -2408,39 +3279,45 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// Whether the binding `id` has a generic type, with variables of its
     /// own.
     fn generic(&self, id: DefId) -> bool {
-        self.cx
-            .checked
-            .def_types
-            .get(&id)
-            .is_some_and(|scheme| !scheme.vars.is_empty())
+        (self.cx.local_type(id)).is_some_and(|scheme| !scheme.vars.is_empty())
     }
 
-    /// A local `let rec f = ...`, which calls itself through its closure.
-    fn local_rec(&mut self, bindings: &[RecBinding], span: Span) {
-        let [binding] = bindings else {
-            return self.cx.unsupported(
-                "mutually recursive local functions",
-                "a later milestone",
-                span,
-            );
-        };
-        let ExprKind::Function(function) = &binding.value.kind else {
+    /// A local `let rec f = ... and g = ...`: functions that call each
+    /// other, and themselves, through their closures.
+    fn local_rec(&mut self, bindings: &[RecBinding]) {
+        let group: Option<std::rc::Rc<[_]>> = bindings
+            .iter()
+            .map(|binding| {
+                let id = self.cx.res.bindings.get(&binding.name.span)?;
+                Some((*id, std::rc::Rc::new(binding.value.clone())))
+            })
+            .collect();
+        let Some(group) = group else { return };
+        let Some(members) = closures::members(&group) else {
             return;
         };
-        let Some(&id) = self.cx.res.bindings.get(&binding.name.span) else {
-            return;
-        };
-        if self.generic(id) {
-            let lazy = closures::Lazy {
-                value: std::rc::Rc::new(binding.value.clone()),
-                itself: Some(id),
-            };
-            self.lazy.insert(id, lazy);
+        // The types of all of them are found together, so a use of one with
+        // a generic type makes the others at its types too.
+        if group.iter().any(|(id, _)| self.generic(*id)) {
+            for (id, value) in group.iter() {
+                let lazy = closures::Lazy {
+                    value: value.clone(),
+                    itself: Some(*id),
+                    group: match group.len() {
+                        1 => std::rc::Rc::new([]),
+                        _ => group.clone(),
+                    },
+                    part_of: None,
+                };
+                self.lazy.insert(*id, lazy);
+            }
             return;
         }
         let subst = self.subst.clone();
-        let closure = self.closure(binding.value.span, function, Some(id), subst);
-        self.locals.insert(id, closure);
+        let made = self.closures(&members, subst);
+        for ((id, _), closure) in group.iter().zip(made) {
+            self.locals.insert(*id, closure);
+        }
     }
 
     /// `let pattern = value else { ... }`: the names are bound after it.
@@ -2576,7 +3453,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             self.push(Stmt::Assign(value, option));
             return value;
         }
-        self.shape(option, &[stored]);
+        self.shape(option, 1, &[stored]);
         self.field(option, (stored != Ty::Unit).then_some(0), stored)
     }
 
@@ -2602,7 +3479,7 @@ impl<'a, 'b> Builder<'a, 'b> {
 
     /// `callee(args)`, or `piped->callee(args)`.
     fn call(&mut self, expr: &Expr, callee: &Expr, piped: Option<&Expr>, args: &[Arg]) -> VarId {
-        if let Some(used) = self.cx.checked.query_uses.get(&expr.span) {
+        if let Some(used) = self.cx.notes(expr.span).query_uses.get(&expr.span) {
             // A chain of `Query.*` calls, which the checker read (T180).
             return self.built_query(expr, used);
         }
@@ -2636,6 +3513,11 @@ impl<'a, 'b> Builder<'a, 'b> {
         if self.locals.contains_key(&id) || self.lazy.contains_key(&id) {
             return self.call_value(expr, callee, &values);
         }
+        if let Some(&tag) = self.cx.tags.get(&id) {
+            // `From.from` of `@deriving(From)`: the constructor.
+            let parts = values.iter().map(|v| self.expr(v)).collect();
+            return self.construct_fields(tag, parts);
+        }
         let def = self.cx.res.def(id);
         if self.cx.in_stdlib_module(id, "Array") && def.name == "length" {
             // `Array.length(Fields.list(c, f => f.index))`: the number of
@@ -2651,7 +3533,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             // `panic(message)` never returns (D21.6).
             let message = self.expr(values[0]);
             let at = self.cx.loc(expr.span);
-            return self.leave(Stmt::Panic(message, at));
+            let left = self.leave(Stmt::Panic(message, at));
+            return self.never(left, expr.span);
         }
         if self.cx.in_stdlib_module(id, "Query")
             && self.query_without_dialect(&def.name.clone(), &values, expr.span)
@@ -2669,19 +3552,7 @@ impl<'a, 'b> Builder<'a, 'b> {
         }
         if let Some(symbol) = self.cx.native_symbol(id) {
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-            let value = self.let_(ret, Value::Runtime(symbol, args));
-            // A Rust panic was caught at the boundary and recorded. Unwind
-            // this task; `Task.isolate` then sees it (T110).
-            let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
-            let (then, _) = self.nested(|s| {
-                s.leave(Stmt::Unwind);
-            });
-            self.push(Stmt::If {
-                cond: failed,
-                then,
-                else_: Vec::new(),
-            });
-            return value;
+            return self.native_call(symbol, args, ret);
         }
         if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
             // `toSql` or `fromSql` of a record with `@deriving(Sql)`.
@@ -2730,9 +3601,15 @@ impl<'a, 'b> Builder<'a, 'b> {
                 return value;
             }
             let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-            let types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
+            let mut types: Vec<Type> = values.iter().map(|v| self.type_at(v.span)).collect();
             let ret = self.type_at(expr.span);
-            let lowered = self.intrinsic((&module, &name), &args, &types, &ret, expr.span);
+            let first = values.first().map_or(expr.span, |v| v.span);
+            let lowered = self.written_at(first, |s, ty| {
+                if let Some(first) = types.first_mut() {
+                    *first = ty.clone();
+                }
+                s.intrinsic((&module, &name), &args, &types, &ret, expr.span)
+            });
             return lowered.unwrap_or_else(|| {
                 self.cx
                     .unsupported(&format!("`{module}.{name}`"), "T47–T50", callee.span);
@@ -2768,25 +3645,84 @@ impl Builder<'_, '_> {
         }
         let used = self.type_at(span);
         let mut subst = HashMap::new();
-        bind(&checked.def_types[&id].ty, &used, &mut subst);
+        self.cx
+            .bind_at(&checked.def_types[&id].ty, &used, &mut subst, span);
         let Some(self_ty) = subst.get(&sig.self_var) else {
             return id;
         };
-        checked
-            .impls
-            .iter()
-            .filter(|record| record.trait_def == *trait_id && covers(&record.for_type, self_ty))
-            .find_map(|record| record.members.iter().find(|(m, _)| *m == id))
+        let args: Vec<Option<&Type>> = sig.params.iter().map(|p| subst.get(p)).collect();
+        (self.cx.impl_for(*trait_id, self_ty, &args, self.file))
+            .and_then(|(record, _)| record.members.iter().find(|(m, _)| *m == id))
             .map_or(id, |(_, operation)| *operation)
+    }
+
+    /// Whether `id`, used at `span`, is an operation of a trait: no `impl`
+    /// covers the type it is used at, which is told. The type checker finds
+    /// that wherever the type is written. What it does not see is what a
+    /// field of a type `'a` holds where that is an `option`, which a derive
+    /// reads as an optional field (D335).
+    pub(super) fn lacks_impl(&mut self, id: DefId, span: Span) -> bool {
+        let checked = self.cx.checked;
+        let Some((trait_id, sig)) =
+            (checked.traits.iter()).find(|(_, sig)| sig.members.iter().any(|(m, _)| *m == id))
+        else {
+            return false;
+        };
+        if !self.cx.diagnostics.is_empty() {
+            // The type may be unknown for what that says.
+            return true;
+        }
+        let used = self.type_at(span);
+        let mut subst = HashMap::new();
+        (self.cx).bind_at(&checked.def_types[&id].ty, &used, &mut subst, span);
+        let shown = match subst.get(&sig.self_var) {
+            Some(ty) => self.cx.show(ty),
+            None => return false,
+        };
+        let name = &self.cx.res.def(*trait_id).name;
+        self.cx.diagnostics.push(
+            Diagnostic::error("a type here lacks a trait that it needs", span)
+                .with_label(format!("`{shown}` does not implement `{name}`"))
+                .with_help(format!(
+                    "write an `impl {name} for {shown}`. In a derive, the type may be what an \
+                     `option` in a field holds, for a type with a field of its parameter"
+                )),
+        );
+        true
+    }
+
+    /// A call of `symbol`, a function of a native crate.
+    pub(super) fn native_call(&mut self, symbol: &'static str, args: Vec<VarId>, ret: Ty) -> VarId {
+        let value = self.let_(ret, Value::Runtime(symbol, args));
+        // A Rust panic was caught at the boundary and recorded. Unwind
+        // this task; `Task.isolate` then sees it (T110).
+        let failed = self.let_(Ty::Bool, Value::Runtime("hex_native_failed", vec![]));
+        let (then, _) = self.nested(|s| {
+            s.leave(Stmt::Unwind);
+        });
+        self.push(Stmt::If {
+            cond: failed,
+            then,
+            else_: Vec::new(),
+        });
+        value
+    }
+
+    /// The types of the variables of `id`, of the program's top level, where
+    /// it is used at the type `used`.
+    pub(super) fn types_of(&mut self, id: DefId, used: &Type, at: Span) -> HashMap<TyVar, Type> {
+        let mut subst = HashMap::new();
+        let scheme = &self.cx.checked.def_types[&id];
+        self.cx
+            .bind_scheme(scheme, used, &mut subst, (at, self.file));
+        subst
     }
 
     /// The instance of the function `id` that `callee` calls: the callee's
     /// type at the call gives its type arguments.
     fn instance_at(&mut self, callee: &Expr, id: DefId) -> FuncId {
-        let scheme = self.cx.checked.def_types[&id].clone();
         let used = self.type_at(callee.span);
-        let mut subst = HashMap::new();
-        bind(&scheme.ty, &used, &mut subst);
+        let subst = self.types_of(id, &used, callee.span);
         self.cx.instance(id, subst, callee.span)
     }
 
@@ -2972,8 +3908,14 @@ impl Builder<'_, '_> {
         let ExprKind::Var(path) = &func.kind else {
             return false;
         };
-        let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
-        matches!(names.as_slice(), ["Array", "unsafeGet"])
+        // Not by the name alone: a program may have an `Array` of its own.
+        let res = self.cx.res;
+        (res.uses.get(&path.last().span)).is_some_and(|id| {
+            let def = res.def(*id);
+            def.name == "unsafeGet"
+                && res.stdlib_files.contains(&def.file)
+                && res.file_modules[def.file as usize] == "Array"
+        })
     }
 
     fn args_call_free(&self, args: &[Arg], param: &str) -> bool {
@@ -2992,48 +3934,6 @@ fn order_ty() -> Ty {
     }
 }
 
-/// Whether `concrete` is `general` with its variables replaced.
-fn covers(general: &Type, concrete: &Type) -> bool {
-    match (general, concrete) {
-        (Type::Var(_), _) => true,
-        (Type::Con(x, xs), Type::Con(y, ys)) => {
-            x == y && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
-        }
-        (Type::Tuple(xs), Type::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| covers(a, b))
-        }
-        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
-            ps.len() == qs.len()
-                && ps.iter().zip(qs).all(|(p, q)| covers(&p.ty, &q.ty))
-                && covers(r, s)
-        }
-        _ => false,
-    }
-}
-
-/// Fills `subst` with the types that the variables of `general` stand for
-/// in `concrete`, the same type with those variables replaced.
-fn bind(general: &Type, concrete: &Type, subst: &mut HashMap<TyVar, Type>) {
-    match (general, concrete) {
-        (Type::Var(var), _) => {
-            subst.entry(*var).or_insert_with(|| concrete.clone());
-        }
-        (Type::Con(_, xs), Type::Con(_, ys)) | (Type::Tuple(xs), Type::Tuple(ys)) => {
-            for (x, y) in xs.iter().zip(ys) {
-                bind(x, y, subst);
-            }
-        }
-        // Labeled parameters are the same in any order.
-        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
-            for (p, q) in calls::canonical(ps).into_iter().zip(calls::canonical(qs)) {
-                bind(&ps[p].ty, &qs[q].ty, subst);
-            }
-            bind(r, s, subst);
-        }
-        _ => {}
-    }
-}
-
 /// The value of an integer literal's digits: `1_000`, `0xff`, `0b1010`.
 fn int_value(digits: &str) -> i128 {
     let digits = digits.replace('_', "");
@@ -3046,4 +3946,34 @@ fn int_value(digits: &str) -> i128 {
     // A literal too large for `i128` is a `u128` above `i128::MAX`; its
     // bits are kept.
     u128::from_str_radix(rest, radix).map_or(0, |n| n as i128)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrong_counts_are_an_error_of_the_compiler() {
+        let problem = crate::recount::Problem {
+            function: "Main.sum".to_string(),
+            message: "v0 is never released".to_string(),
+            at: "return v1".to_string(),
+            ir: "fn Main.sum(v0: obj) -> i64 {\n  v1: i64 = length v0\n  return v1\n}\n"
+                .to_string(),
+        };
+        let file = SourceFile::new("main.hex", "pub let main = args => Ok()\n");
+        insta::assert_snapshot!(miscounted(&problem).render(&file), @r"
+        error: internal error: the reference counts of `Main.sum` are wrong
+         --> main.hex:1:1
+          |
+        1 | pub let main = args => Ok()
+          | ^ at `return v1`: v0 is never released
+          |
+          = help: this is a bug in Hex, not in your program: please report it with the code that shows it, and with what the compiler made of the function:
+        fn Main.sum(v0: obj) -> i64 {
+          v1: i64 = length v0
+          return v1
+        }
+        ");
+    }
 }

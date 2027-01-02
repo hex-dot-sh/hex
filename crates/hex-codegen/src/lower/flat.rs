@@ -34,6 +34,7 @@ use super::intrinsics::empty_of;
 use super::{Builder, Lowerer};
 use crate::backend::element_size;
 use crate::ir::{ArithOp, Const, Stmt, Ty, Value, VarId};
+use crate::rc::may_panic;
 
 /// The most fields a record stored flat has: a larger one costs more to
 /// copy each time it is read whole than a pointer to it.
@@ -84,10 +85,7 @@ impl Lowerer<'_> {
             return None;
         };
         let file = self.res.def(*id).file;
-        let bindings = |path: &String| hex_types::native::is_bindings(path);
-        if self.res.stdlib_files.contains(&file)
-            || self.res.file_names.get(file as usize).is_some_and(bindings)
-        {
+        if self.res.stdlib_files.contains(&file) || self.res.native_crate(file).is_some() {
             return None;
         }
         let (tag, fields) = self.record(&ty)?;
@@ -135,7 +133,7 @@ impl Builder<'_, '_> {
 
     /// The element at `index` for the derived functions, which are written
     /// with their counts: borrowed from the array, or for a record stored
-    /// flat an object of its own, which [`Builder::peeked`] releases.
+    /// flat an object of its own, which [`Builder::with_peeked`] releases.
     pub(super) fn peek_element(&mut self, array: VarId, index: VarId, element: &Element) -> VarId {
         match &element.flat {
             Some(flat) => self.flat_element(array, index, flat),
@@ -143,11 +141,29 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `value`, from [`Builder::peek_element`], is not used again.
-    pub(super) fn peeked(&mut self, value: VarId, element: &Element) {
-        if element.flat.is_some() {
-            self.push(Stmt::Dec(value));
+    /// Does `f` with `values`, from [`Builder::peek_element`], which nothing
+    /// uses after it, nor when it panics.
+    pub(super) fn with_peeked<R>(
+        &mut self,
+        values: &[VarId],
+        element: &Element,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if element.flat.is_none() {
+            return f(self);
         }
+        let before = std::mem::take(&mut self.body);
+        let result = f(self);
+        for stmt in std::mem::replace(&mut self.body, before) {
+            if may_panic(&stmt, &self.vars) {
+                self.push(Stmt::OnPanic(values.to_vec()));
+            }
+            self.push(stmt);
+        }
+        for value in values {
+            self.push(Stmt::Dec(*value));
+        }
+        result
     }
 
     /// Each field of the flat records at `index` of `a` and of `b`.
@@ -191,7 +207,7 @@ impl Builder<'_, '_> {
     ) {
         match &element.flat {
             Some(flat) => {
-                self.shape(value, &flat.fields);
+                self.shape(value, flat.tag, &flat.fields);
                 let start = self.part_start(index, flat);
                 for (slot, ty) in flat.fields.iter().enumerate() {
                     let part = self.let_(*ty, Value::Field(value, slot as u32));

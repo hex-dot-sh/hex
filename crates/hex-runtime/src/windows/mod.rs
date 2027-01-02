@@ -67,6 +67,8 @@ pub fn error(code: i32) -> io::Error {
         libc::ENOTDIR => (NotADirectory, "Not a directory"),
         libc::EEXIST => (AlreadyExists, "File exists"),
         libc::EINVAL => (InvalidInput, "Invalid argument"),
+        libc::ENOENT => (NotFound, "No such file or directory"),
+        libc::EFBIG => (FileTooLarge, "File too large"),
         libc::EBADF => (Other, "Bad file descriptor"),
         _ => (Other, "Input/output error"),
     };
@@ -125,6 +127,7 @@ pub mod socket {
     const IPV6_V6ONLY: i32 = 27;
     const SOL_SOCKET: i32 = 0xffff;
     const SO_KEEPALIVE: i32 = 8;
+    const SO_LINGER: i32 = 0x80;
     const SO_CONNECT_TIME: i32 = 0x700c;
     const TCP_KEEPIDLE: i32 = 3;
 
@@ -194,22 +197,18 @@ pub mod socket {
         !failed && seconds != u32::MAX
     }
 
+    /// Closing `s` breaks its connection.
+    pub fn reset_when_closed(s: RawSocket) {
+        // A `linger`: two numbers of 16 bits, on, and the seconds.
+        let _ = set(s, SOL_SOCKET, SO_LINGER, 1);
+    }
+
     /// Keep-alive probes on `s`, the first after `seconds` idle if given.
     pub fn keep_alive(s: RawSocket, on: bool, seconds: Option<i32>) {
         let _ = set(s, SOL_SOCKET, SO_KEEPALIVE, on as i32);
         if let Some(seconds) = seconds {
             let _ = set(s, IPPROTO_TCP, TCP_KEEPIDLE, seconds);
         }
-    }
-
-    /// The stream of `s` once more, for whoever takes the socket over.
-    ///
-    /// # Safety
-    ///
-    /// Only one of the two may be dropped.
-    pub unsafe fn again(s: RawSocket) -> mio::net::TcpStream {
-        // SAFETY: as the caller promises.
-        unsafe { mio::net::TcpStream::from_raw_socket(s) }
     }
 }
 

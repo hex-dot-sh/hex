@@ -7,10 +7,12 @@ use std::hint::black_box;
 use std::process::Command;
 use std::ptr;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use hex_runtime::task::{
     header_field, header_of, hex_preempt, kept_stacks, spawn, yield_now, Local, Stack, TaskHeader,
-    BUDGET, BUDGET_AT, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR, STACK_SIZE,
+    BUDGET, BUDGET_AT, FIRST_BUDGET, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR,
+    STACK_SIZE,
 };
 
 #[test]
@@ -35,7 +37,10 @@ fn the_region_is_aligned_so_code_finds_its_header() {
     assert_eq!(header_of(stack.top() as usize - 1), stack.header());
     assert_eq!(header_of(stack.limit() as usize), stack.header());
     // SAFETY: the header of a live stack.
-    assert_eq!(unsafe { (*stack.header()).budget }, BUDGET);
+    assert_eq!(
+        unsafe { (*stack.header()).budget.load(Ordering::Relaxed) },
+        FIRST_BUDGET
+    );
     // What compiled code reads: the region's last byte, then back.
     let last = (stack.limit() as usize) | (STACK_ALIGN - 1);
     let budget = (last as isize + header_field(BUDGET_AT) as isize) as usize;
@@ -65,17 +70,15 @@ fn preempt_refills_the_budget_and_lets_others_run() {
             let marker = 0u8;
             let header = header_of(&marker as *const u8 as usize);
             for round in 0..3 {
-                // The first time starts its slice, and it goes on.
-                hex_preempt();
-                std::thread::sleep(hex_runtime::task::SLICE);
                 // What compiled code does when the budget runs out.
+                // Not only this piece of its turn is spent, but all of it.
                 // SAFETY: the header of this task's own region.
-                unsafe { (*header).budget = -1 };
+                unsafe { (*header).budget.store(-BUDGET, Ordering::Relaxed) };
                 hex_preempt();
                 // SAFETY: as above.
-                let budget = unsafe { (*header).budget };
+                let budget = unsafe { (*header).budget.load(Ordering::Relaxed) };
                 busy.borrow_mut()
-                    .push(format!("busy{round}:{}", budget == BUDGET));
+                    .push(format!("busy{round}:{}", budget >= FIRST_BUDGET));
             }
         })
         .unwrap();
@@ -277,10 +280,17 @@ fn overflow_child() {
 #[test]
 fn overflow_hits_the_guard_page() {
     use std::os::unix::process::ExitStatusExt;
+    let asan_options = &format!(
+        "{}:handle_segv=0:handle_sigbus=0",
+        std::env::var("ASAN_OPTIONS").unwrap_or_default()
+    );
     for stack in ["fresh", "here", "shared"] {
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "overflow_child", "--ignored", "--nocapture"])
             .env("HEX_OVERFLOW_CHILD", stack)
+            // For scripts/asan.sh: AddressSanitizer would catch the signal
+            // and report an error.
+            .env("ASAN_OPTIONS", asan_options)
             .output()
             .unwrap();
         let signal = output.status.signal();
@@ -308,7 +318,7 @@ fn a_finished_tasks_stack_is_used_again_with_a_fresh_header() {
             // SAFETY: this task's own header; nothing reads these fields
             // before the task ends.
             unsafe {
-                (*header).budget = 3;
+                (*header).budget.store(3, Ordering::Relaxed);
                 (*header).entry = 1;
                 (*header).failure = ptr::dangling_mut();
                 (*header).scope = ptr::dangling();
@@ -330,7 +340,7 @@ fn a_finished_tasks_stack_is_used_again_with_a_fresh_header() {
                     && (*header).scope.is_null()
                     && (*header).arena.is_null()
                     && (*header).arena_tag == 0
-                    && (*header).budget > BUDGET - 100
+                    && (*header).budget.load(Ordering::Relaxed) > FIRST_BUDGET - 10
             };
             out.set(Some((header as usize, fresh)));
         })

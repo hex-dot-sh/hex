@@ -16,15 +16,16 @@
 //! of it first, as the arena goes with the request.
 
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::object::{hex_dec, hex_immortal, Header};
+use crate::sync::atomic::{AtomicPtr, Ordering};
+use crate::sync::{no_pointers, statics};
 
 /// Slots in each chunk, which is made when a slot in it is first filled.
-const CHUNK: usize = 256;
+const CHUNK: usize = if cfg!(feature = "loom") { 2 } else { 256 };
 /// Chunks: 1,048,576 slots in all. A value whose slot is past them is
 /// computed each time it is reached.
-const CHUNKS: usize = 4096;
+const CHUNKS: usize = if cfg!(feature = "loom") { 2 } else { 4096 };
 
 /// The most objects a value kept may reach.
 pub const LIMIT: usize = 1024;
@@ -36,7 +37,9 @@ fn never() -> *mut Header {
 
 type Slots = [AtomicPtr<Header>; CHUNK];
 
-static TABLE: [AtomicPtr<Slots>; CHUNKS] = [const { AtomicPtr::new(null_mut()) }; CHUNKS];
+statics! {
+    static TABLE: [AtomicPtr<Slots>; CHUNKS] = no_pointers!(CHUNKS);
+}
 
 /// Slot `id`, made with its chunk when `make` says so; `None` past the
 /// table, or when its chunk is not made yet and `make` does not say so.
@@ -48,7 +51,7 @@ fn slot(id: i64, make: bool) -> Option<&'static AtomicPtr<Header>> {
         if !make {
             return None;
         }
-        let new = Box::into_raw(Box::new([const { AtomicPtr::new(null_mut()) }; CHUNK]));
+        let new = Box::into_raw(Box::new(no_pointers!(CHUNK)));
         slots = match chunk.compare_exchange(null_mut(), new, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => new,
             Err(other) => {
@@ -117,7 +120,11 @@ pub unsafe extern "C" fn hex_once_put(id: i64, value: *mut Header) -> *mut Heade
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/once.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 

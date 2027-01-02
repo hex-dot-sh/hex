@@ -11,6 +11,8 @@ fn compile(text: &str, opt: Opt) -> Vec<u8> {
     let parsed = parse(&file);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
     let checked = check(&parsed.module, &mut res);
+    let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
+    assert!(errors.is_empty(), "{errors:?}");
     let program = lower(&file, &parsed.module, &res, &checked).expect("lowers");
     object(&program, "main", opt).expect("compiles")
 }
@@ -81,6 +83,8 @@ fn lowered(text: &str) -> hex_codegen::ir::Program {
     let parsed = parse(&file);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
     let checked = check(&parsed.module, &mut res);
+    let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
+    assert!(errors.is_empty(), "{errors:?}");
     lower(&file, &parsed.module, &res, &checked).expect("lowers")
 }
 
@@ -216,7 +220,7 @@ fn a_function_moved_in_the_program_comes_from_the_cache() {
             "{first}let greeting = `a top-level string, ${{1 + 1}} long`\n\
              let primes = () => [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]\n\
              let rec sum = (a: array<int>, n: int): int => \
-             if n == 0 {{ 0 }} else {{ a[n - 1] + sum(a, n - 1) }}\n\
+             if n == 0 {{ 0 }} else {{ a->Array.unsafeGet(n - 1) + sum(a, n - 1) }}\n\
              let say = (s: string) => {{\n  Console.log(greeting)\n  Console.log(s)\n  \
              Console.log(\"a string too long to be a word\")\n}}\n\
              pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
@@ -228,7 +232,10 @@ fn a_function_moved_in_the_program_comes_from_the_cache() {
     object_cached(&before, "main", &mut first).unwrap();
     first.save(&path).unwrap();
 
-    let after = lowered(&source(more, "say(`${added(numbers[3])}`)"));
+    let after = lowered(&source(
+        more,
+        "say(`${added(numbers->Array.unsafeGet(3))}`)",
+    ));
     let moved = |name: &str| {
         let at = |p: &hex_codegen::ir::Program| p.functions.iter().position(|f| f.name == name);
         (

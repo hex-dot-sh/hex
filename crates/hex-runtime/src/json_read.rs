@@ -119,14 +119,7 @@ impl<'a> Tape<'a> {
         if self.words.capacity() - self.words.len() < 2 {
             self.grow();
         }
-        // SAFETY: there is room for two more.
-        unsafe {
-            let len = self.words.len();
-            let end = self.words.as_mut_ptr().add(len);
-            end.write(kind);
-            end.add(1).write(value);
-            self.words.set_len(len + 2);
-        }
+        self.words.extend_from_slice(&[kind, value]);
     }
 
     #[cold]
@@ -516,7 +509,7 @@ mod tests {
     /// read it.
     fn read(text: &str) -> Option<String> {
         let mut tape = Tape::new(text.as_bytes(), Vec::new());
-        tape.read().then(|| printed(&tape.words, text.as_bytes()))
+        tape.read().then(|| printed(&tape.words, text))
     }
 
     fn same(text: &str) {

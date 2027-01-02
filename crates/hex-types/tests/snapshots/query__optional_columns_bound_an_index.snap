@@ -1,0 +1,46 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(program)
+---
+bills->Query.filter(b => b.paid >= Some(from) && b.paid < Some(until))
+  params:   from, until
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where ("paid" >= $1::bigint) and ("paid" < $2::bigint)
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where ("paid" >= ?1) and ("paid" < ?2)
+
+bills->Query.filter(b => b.paid != None)->Query.filter(b => b.paid <= Some(until))
+  params:   until
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where ("paid" is not null) and ("paid" <= $1::bigint)
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where ("paid" is not null) and ("paid" <= ?1)
+
+bills->Query.filter(b => b.paid < Some(until))
+  params:   until
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where ("paid" is null) or ("paid" < $1::bigint)
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where ("paid" is null) or ("paid" < ?1)
+
+bills->Query.filter(b => b.paid > from && until >= b.paid && b.owner == owner)
+  params:   from, until, owner
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where (([1|("paid" is not null) and ($1::bigint is null)|"paid" > $1::bigint]) and ([2|($2::bigint is null) and ("paid" is null)|("paid" is null) or ($2::bigint >= "paid")])) and ([3|("owner" is null) and ($3::text is null)|"owner" = $3::text])
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where (([1|("paid" is not null) and (?1 is null)|"paid" > ?1]) and ([2|(?2 is null) and ("paid" is null)|("paid" is null) or (?2 >= "paid")])) and ("owner" is ?3)
+
+bills->Query.filter(_ => a < b)
+  params:   a < b
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where $1::boolean
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where ?1
+
+bills->Query.filter(b => b.paid < Some(b.id) || Some(b.id) <= b.paid)
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where (("paid" is null) or ("paid" < "id")) or ("id" <= "paid")
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where (("paid" is null) or ("paid" < "id")) or ("id" <= "paid")
+
+bills->Query.filter(b => !(b.paid < Some(until)))
+  params:   until
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where not (("paid" is null) or (("paid" is not null) and ("paid" < $1::bigint)))
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where not (("paid" is null) or (("paid" is not null) and ("paid" < ?1)))
+
+bills->Query.map(b => (b.id, b.paid < Some(until)))
+  params:   until
+  Postgres: select "id", ("paid" is null) or (("paid" is not null) and ("paid" < $1::bigint)) from "bills"
+  SQLite:   select "id", ("paid" is null) or (("paid" is not null) and ("paid" < ?1)) from "bills"
+
+bills->Query.filter(b => !b.sent && (b.sent || b.id > 3))
+  Postgres: select "id", "paid", "owner", "sent" from "bills" where (not "sent") and ("sent" or ("id" > 3))
+  SQLite:   select "id", "paid", "owner", "sent" from "bills" where ("sent" = 0) and (("sent" = 1) or ("id" > 3))

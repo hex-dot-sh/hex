@@ -127,6 +127,7 @@ pub const LANGUAGE_DECORATORS: &[&str] = &[
     "noWildcard",
     "inout",
     "givesBack",
+    "runsHere",
     "stores",
     "onTask",
     // What marks the attributes of a derive written in Hex (D329).
@@ -248,6 +249,8 @@ pub enum TypeShape {
         bits: u8,
         signed: bool,
     },
+    /// `i64`, which is not `int` though it holds the same numbers.
+    I64,
     Float {
         bits: u8,
     },
@@ -283,6 +286,7 @@ impl TypeShape {
         matches!(
             self,
             TypeShape::Int { .. }
+                | TypeShape::I64
                 | TypeShape::Float { .. }
                 | TypeShape::String
                 | TypeShape::Enum { .. }
@@ -297,6 +301,7 @@ impl TypeShape {
                 signed: true,
             } => "int".to_string(),
             TypeShape::Int { bits, signed } => format!("{}{bits}", if *signed { "i" } else { "u" }),
+            TypeShape::I64 => "i64".to_string(),
             TypeShape::Float { bits: 64 } => "float".to_string(),
             TypeShape::Float { bits } => format!("f{bits}"),
             TypeShape::String => "string".to_string(),
@@ -353,11 +358,12 @@ pub struct TypeRef {
 /// What a [`TypeRef`] names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// The type the derive runs on.
+    /// The type the derive runs on, also where the key of another refers
+    /// back to it.
     Itself,
-    /// Another type with the same derive, with its shape. The types its
-    /// own attributes name are only named ([`Target::Unread`]), so shapes
-    /// never nest further.
+    /// Another type with the same derive, with its shape. Of the types its
+    /// own attributes name only that of its key is read, and that of the
+    /// key's in turn; the others are only named ([`Target::Unread`]).
     Derives(Box<Shape>),
     /// A type without the derive.
     Other,

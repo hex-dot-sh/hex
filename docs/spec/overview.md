@@ -86,7 +86,7 @@ Memory is reclaimed by compile-time reference counting with in-place reuse, foll
 4. **Mutable value semantics.** `let mut` variables can be reassigned and changed in place. If the data is also held elsewhere, the first write copies it, so a change is never visible through another name; later writes are free.
 5. **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and `hex prof` reports unexpected heap allocations; there are no ownership annotations.
 
-Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
+Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these and through a `Channel` that is sent one of its own ends; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
 
 ## Errors
 
@@ -183,7 +183,7 @@ Hex's main runtime costs are reference counting and allocation, so the plan atta
 
 ### Request arenas
 
-Each HTTP handler runs with its own arena: everything the request allocates goes there and is freed in one step when the response is sent, with no per-object freeing. Escape analysis, which the compiler already runs to choose stack or heap, finds values that outlive the request (sent on a channel, stored in a `Shared` value, put in a cache) and allocates those on the normal heap instead. Handlers need no annotations, and `Arena.scope(f)` gives the same behaviour to other request-shaped work such as queue consumers.
+Each HTTP handler runs with its own arena: everything the request allocates goes there and is freed in one step when the response is sent. What the handler lets go of before that makes room for what it allocates next, so a long request takes about as much memory as it uses at once (D489; values of another size get room of their own, so at most that much for each size, D490). Escape analysis, which the compiler already runs to choose stack or heap, finds values that outlive the request (sent on a channel, stored in a `Shared` value, put in a cache) and allocates those on the normal heap instead. Handlers need no annotations, and `Arena.scope(f)` gives the same behaviour to other request-shaped work such as queue consumers.
 
 ### Data layout
 

@@ -10,7 +10,7 @@ define internal tailcc noundef nonnull ptr @hx_Main_pick(ptr noundef nonnull %0,
 declare void @hex_raise() #3
 declare noalias nonnull ptr @hex_alloc_heap_fields(i64, ptr) #2
 declare void @hex_console_log_string(ptr) #2
-attributes #0 = { uwtable "frame-pointer"="all" }
+attributes #0 = { uwtable "frame-pointer"="all" "probe-stack"="inline-asm" "stack-probe-size"="65536" }
 attributes #1 = { nocallback nofree nosync nounwind willreturn memory(none) }
 attributes #2 = { nounwind }
 attributes #3 = { noreturn }

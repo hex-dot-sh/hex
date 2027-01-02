@@ -22,7 +22,7 @@ sebelum kodenya, saat mengubah desain masih murah.
 | --- | --- |
 | Keputusan ke model | manusia: setiap model menyebut keputusan dan fungsi yang ia tiru, dan apa yang ia tinggalkan |
 | Model ke aturan | `Formal.verify`: semua urutan di dunia kecil; uji mutasi untuk setiap aturan |
-| Model ke kode Rust | tidak ada alat: review, dan test Rust yang ditulis dari jejak model. Miri dan loom di luar rencana ini |
+| Model ke kode Rust | review, dan test Rust yang ditulis dari jejak model. `scripts/loom.py` (D425) menjalankan kode Rust-nya sendiri; model desain tetap untuk desain |
 
 Sumber:
 

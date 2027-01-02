@@ -35,7 +35,7 @@
           "nullable": false,
           "primary": false,
           "references": null,
-          "type": "timestamptz",
+          "type": "timestamptz(3)",
           "unique": false
         }
       ],
@@ -100,7 +100,7 @@
           "nullable": false,
           "primary": false,
           "references": null,
-          "type": "timestamptz",
+          "type": "timestamptz(3)",
           "unique": false
         }
       ],

@@ -1,0 +1,12 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(&program(\"let seen = {\\n    let all: Shared.t<array<'field>> = Shared.make([])\\n    all\\n  }\"))"
+---
+
+error: the attribute `seen` cannot be generic in `'field`
+ --> test.hex:4:7
+  |
+4 |   let seen = {
+  |       ^^^^ it is computed, so it has one type
+  |
+  = help: make it a function, as in `let seen = () => ...`, or write a concrete type

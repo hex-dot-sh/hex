@@ -1,0 +1,71 @@
+---
+source: crates/hex-types/tests/recheck.rs
+expression: "reports.join(\"\\n---\\n\")"
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:1:26
+  |
+1 | type point = {x: int, y: int}
+  |                          ^^^ this field is `() => unit`, not what is written here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:6:38
+  |
+6 | let points = (a: point, b: point) => a < b
+  |                                      ^^^^^ `<` needs `point` to have `Ord`, and it does not: `() => unit` has no `Ord`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:7:35
+  |
+7 | let helds = (a: held, b: held) => same(a, b)
+  |                                   ^^^^ `same` needs `held` to have `Eq`, and it does not: `() => unit` has no `Eq`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:7:35
+  |
+7 | let helds = (a: held, b: held) => same(a, b)
+  |                                   ^^^^ `same` needs `held` to have `Eq`, and it does not
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:5:49
+  |
+5 | let same = (a: 'a, b: 'a): bool where 'a: Eq => a == b
+  |                                                 ^^^^^^ `==` needs `'a` to have `Eq`, and it does not
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:9:47
+  |
+9 | let sum = (a: 'a, b: 'a): 'a where 'a: Num => a + b
+  |                                               ^^^^^ `+` needs `'a` to have `Num`, and it does not
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:4:18
+  |
+4 | type held = {at: array<box<int>>, p: point}
+  |                  ^^^^^^^^^^^^^^^ this field is `array<box<string>>`, not what is written here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:7:35
+  |
+7 | let helds = (a: held, b: held) => same(a, b)
+  |                                   ^^^^ `same` needs `held` to have `Eq`, and it does not: `string` has no `Num`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it

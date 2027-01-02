@@ -1,0 +1,47 @@
+---
+source: crates/hex-types/tests/migrate.rs
+expression: "migration(&before, &after, &renamed(&[(\"a\", \"b\")], &[]))"
+---
+-- Postgres
+alter table "a" rename to "b";
+alter table "b" rename constraint "a_pkey" to "b_pkey";
+alter index "a_kept_idx" rename to "b_kept_idx";
+alter index "w" rename to "v";
+alter index "a_x_id_idx" rename to "b_x_id_idx";
+alter index "a_y_id_idx" rename to "b_y_id_idx";
+alter index "a_z_id_key" rename to "b_z_id_key";
+alter table "b" alter column "x" drop not null;
+alter table "b" alter column "y" set not null;
+alter table "b" alter column "w" drop not null;
+drop index "v";
+create index "v" on "b" ("w" nulls first);
+drop index "b_x_id_idx";
+create index "b_x_id_idx" on "b" ("x" nulls first, "id");
+drop index "b_y_id_idx";
+create index "b_y_id_idx" on "b" ("y", "id");
+-- SQLite
+drop index "a_kept_idx";
+drop index "w";
+drop index "a_x_id_idx";
+drop index "a_y_id_idx";
+drop index "a_z_id_key";
+alter table "a" rename to "b";
+-- SQLite builds `b` again to change it. A trigger, an index or a column of it
+-- that only a migration file has is not kept: write it here again. A view of it
+-- has to be dropped before this, and made again after it.
+create table "__hex_new_b" (
+  "id" integer not null primary key,
+  "x" integer,
+  "y" integer not null,
+  "z" integer not null,
+  "kept" integer,
+  "w" integer
+);
+insert into "__hex_new_b" ("id", "x", "y", "z", "kept", "w") select "id", "x", "y", "z", "kept", "w" from "b";
+drop table "b";
+alter table "__hex_new_b" rename to "b";
+create index "b_kept_idx" on "b" ("kept");
+create index "v" on "b" ("w");
+create index "b_x_id_idx" on "b" ("x", "id");
+create index "b_y_id_idx" on "b" ("y", "id");
+create unique index "b_z_id_key" on "b" ("z", "id");

@@ -1,0 +1,30 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Chk = { let chk: self => string }\nderive Chk for record = {\n  @attribute(Field)\n  let min = (n: 'b): 'b => n\n  let chk = value => {\n    let xs = Fields.map(value, f => switch f.attrs.min {\n      | Some(m) => {\n        let s: string = m\n        s\n      }\n      | None => \"\"\n    })\n    xs->Array.join(\",\")\n  }\n}\n\ntrait Low = { let low: self => string }\nderive Low for record = {\n  @attribute(Type)\n  let least = (n: 'field): 'field => n\n  let low = _ => switch self.attrs.least {\n    | Some(m) => {\n      let s: string = m\n      s\n    }\n    | None => \"\"\n  }\n}\n\ntrait Test = { let test: self => bool }\nderive Test for record = {\n  @attribute(Type)\n  let rule = (f: 'field => bool): ('field => bool) => f\n  let test = value => switch self.attrs.rule {\n    | Some(f) => f(value)\n    | None => true\n  }\n}\n@deriving(Test)\n@rule(v => v.a > 1)\ntype fine = {a: int}\n@deriving(Test)\n@rule((v: string) => v == \"x\")\ntype wrong = {a: int}\n\"#)"
+---
+
+error: `min` cannot be read here
+ --> test.hex:6:52
+  |
+6 |     let xs = Fields.map(value, f => switch f.attrs.min {
+  |                                                    ^^^ its value has a type `'b` that is not known here
+  |
+  = help: each use of the attribute chooses that type: give the attribute a result of one type, or, on a field, of the type `'field`
+
+error: mismatched types
+  --> test.hex:23:23
+   |
+23 |       let s: string = m
+   |              ------ expected because of this annotation
+   |                       ^ expected `string`, found `self`
+   |
+   = help: `self` stands for any type the caller chooses, so the code cannot assume it is `string`; write `string` instead of `self` if only `string` is meant
+
+error: mismatched types
+  --> test.hex:43:7
+   |
+33 |   let rule = (f: 'field => bool): ('field => bool) => f
+   |       ---- the attribute's parameter
+...
+43 | @rule((v: string) => v == "x")
+   |       ^^^^^^^^^^^^^^^^^^^^^^^ expected `wrong => bool`, found `string => bool`

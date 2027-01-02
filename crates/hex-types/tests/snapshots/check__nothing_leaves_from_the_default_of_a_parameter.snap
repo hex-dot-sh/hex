@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let outer = (found: option<int>, e: result<int, string>): result<string, string> => {\n  let first = (~k: int=switch found { | Some(q) => q | None => return Ok(\"early\") }, x: int) => [k, x]\n  let second = (~k: int=try e, x: int): result<int, string> => Ok(k + x)\n  for i in 1 to 3 {\n    let third = (~k: int=if i > 1 { break } else { 1 }, x: int) => k + x\n    let _ = (first(1), second(1), third(1))\n  }\n  Ok(\"end\")\n}\n\"#)"
+---
+outer: (option<int>, result<int, string>) => result<string, string>
+
+error: `return` in the default of a parameter
+ --> test.hex:2:64
+  |
+2 |   let first = (~k: int=switch found { | Some(q) => q | None => return Ok("early") }, x: int) => [k, x]
+  |                                                                ^^^^^^^^^^^^^^^^^^ a default gives the parameter its value
+  |
+  = help: take an `option` with `~name=?`, and handle `None` in the body, where `return` can leave the function
+
+error: `try` in the default of a parameter
+ --> test.hex:3:25
+  |
+3 |   let second = (~k: int=try e, x: int): result<int, string> => Ok(k + x)
+  |                         ^^^^^ the function cannot return this error before it runs
+  |
+  = help: take an `option` with `~name=?` and use `try` in the body, or handle the error here with `try ... catch { ... }`
+
+error: `break` outside a loop
+ --> test.hex:5:37
+  |
+5 |     let third = (~k: int=if i > 1 { break } else { 1 }, x: int) => k + x
+  |                                     ^^^^^ not inside a loop
+  |
+  = help: `break` cannot leave a loop from inside the default of a parameter

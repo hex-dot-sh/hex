@@ -1,0 +1,176 @@
+---
+source: crates/hex-codegen/tests/spot.rs
+expression: "out.join(\"\\n\")"
+---
+let keep = (g as h) => h
+let f = keep($change)
+f()
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.keep<() => unit>` returns it
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+let call = (n: int, f: () => unit) => { if n > 0 { f() } }
+let f = call(_, $change)
+let fs = [f]
+let _ = fs
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let mut ys: array<() => unit> = []
+ys->Array.push($change)
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+let later = (s, (g as h)) => s->Task.spawn(() => h())
+Task.scope(s => later(s, $change))
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Task.spawn` gives it to `hex_task_start`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+let id = x => x
+let f = id($change)
+f()
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.id<() => unit>` returns it
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+type held = {f: () => unit}
+let h = {f: $change}
+let _ = h
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let t = ($change, 1)
+let _ = t
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let s = Shared.make($change)
+let _ = s
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` gives it to `hex_shared_make_object`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let _ = Task.both($change, () => 1)
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Task.both<unit, int>.closure` gives it to `hex_task_spawn`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+let give = (f: () => unit, k: (() => unit) => unit) => k(f)
+give($change, f => f())
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.give` gives it to a function that is not known there
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let mut f = () => ()
+f = $change
+let g = [f]
+let _ = g
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let id = (f: () => unit): (() => unit) => f
+let g = id($change)
+g()
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run.closure` returns it
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let later = (f: () => unit) => Task.scope(s => {
+let _ = s->Task.spawn(() => f())
+})
+later($change)
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Task.spawn` gives it to `hex_task_start`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+
+let each = (f: () => unit): unit => f()
+let other = (f: () => unit): unit => { let _ = [f] }
+let one = if Array.length(xs) > 0 { each } else { other }
+one($change)
+
+error: internal error: a closure that changes a variable is kept
+ --> main.hex:3:9
+  |
+3 | let mut xs = [0]
+  |         ^^ a closure changes `xs`, but `Main.run.closure` puts it in another value
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it

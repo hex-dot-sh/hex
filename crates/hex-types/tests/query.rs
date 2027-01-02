@@ -160,12 +160,28 @@ fn queries(text: &str) -> String {
     queries_with(text, false)
 }
 
-/// The holes of a text put together when the query runs (T181), shown.
+/// The holes of a text put together when the query runs (T181), shown: what
+/// the query inside it decides as `{uuid|3|no|yes}`, and what a parameter
+/// that may be NULL does as `[1|null|some]`.
 fn shown_holes(text: &str) -> String {
-    use hex_types::query::sql::{INNER, PARAM_END, PARAM_START};
+    use hex_types::query::sql::{CHOICE, FIELD, HOLE, INNER, OR, PARAM_END, PARAM_START, PART};
+    let text = text.strip_prefix(HOLE).unwrap_or(text);
+    let paired = |text: &str, mark: char, open: &str, close: &str| {
+        let mut out = String::new();
+        for (i, part) in text.split(mark).enumerate() {
+            if i > 0 {
+                out.push_str(if i % 2 == 1 { open } else { close });
+            }
+            out.push_str(part);
+        }
+        out
+    };
+    let text = paired(&paired(text, HOLE, "{", "}"), CHOICE, "[", "]");
     text.replace(INNER, "<inner>")
         .replace(PARAM_START, "<")
         .replace(PARAM_END, ">")
+        .replace([FIELD, OR], "|")
+        .replace(PART, " # ")
 }
 
 /// [`queries`], with the query value each is built on and, when `inner`,
@@ -181,7 +197,7 @@ fn queries_with(text: &str, inner: bool) -> String {
         .map(|d| d.render(&file))
         .collect();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    let mut uses: Vec<_> = checked.query_uses.iter().collect();
+    let mut uses: Vec<_> = checked.notes.query_uses.iter().collect();
     uses.sort_by_key(|(span, _)| span.start);
     let mut out = String::new();
     for (span, used) in uses {
@@ -305,7 +321,7 @@ fn first_has_one_row() {
     let parsed = parse(&file);
     let mut res = resolve(&parsed.module);
     let checked = check(&parsed.module, &mut res);
-    let used = checked.query_uses.values().next().expect("one query");
+    let used = checked.notes.query_uses.values().next().expect("one query");
     let first = &checked.queries[used.query].compiled.first;
     insta::assert_snapshot!(format!(
         "{}\n{}",
@@ -334,6 +350,12 @@ let h = people->Query.count->Query.take(1)
 let i = (p: person) => people->Query.filter(x => x.id == p.id)->Query.map(x => p)
 let j = Query.filter
 let k = people->Query.map(p => [p.age])
+type row = {id: int, name?: option<string>, other: option<string>}
+let l = people->Query.map(p => Some(p.nick))
+let m: Query.query<row> = people->Query.map(p => {id: 1, name: p.nick, other: p.nick})
+opaque type hidden = option<string>
+type more = {id: int, name?: hidden}
+let n: Query.query<more> = people->Query.map(p => {id: 1, name: p.nick})
 "#
     );
     insta::assert_snapshot!(errors(&program));
@@ -385,7 +407,7 @@ fn an_error_of_one_dialect_names_it() {
     let parsed = parse(&file);
     let mut res = resolve(&parsed.module);
     let checked = check(&parsed.module, &mut res);
-    let used = checked.query_uses.values().next().expect("one query");
+    let used = checked.notes.query_uses.values().next().expect("one query");
     let info = &checked.queries[used.query];
     assert!(write(&Postgres, &info.compiled.rows).is_ok());
     assert!(write(&Sqlite, &info.compiled.rows).is_ok());
@@ -568,7 +590,73 @@ let moved = (guest: string) =>
     insta::assert_snapshot!(queries(&program));
 }
 
-/// The tables of T181's joins: a required reference, an optional one, a/// The tables of T181's joins: a required reference, an optional one, a
+#[test]
+fn a_reference_to_a_key_that_is_one_has_its_type() {
+    // D485: `profile_id` was `text` and referred to a `uuid`, which Postgres
+    // refuses. The type is that of the last key on the way, in whatever
+    // order the tables stand, and the queries compare it as one.
+    let program = r#"
+@deriving(Query.Table)
+@name("links")
+type link = {@primary id: int, @references(profile) profileId: string, @references(badge) badgeId?: string}
+@deriving(Query.Table)
+@name("badges")
+type badge = {@primary @references(profile) owner: string}
+@deriving(Query.Table)
+@name("profiles")
+type profile = {@primary @column("user_ref") @references(user) userId: string}
+@deriving(Query.Table)
+@name("users")
+type user = {@primary @uuid id: string, @references(user) boss?: string}
+"#;
+    let of = "let of = (id: string) => links->Query.filter(l => l.profileId == id || l.badgeId == Some(id))";
+    insta::assert_snapshot!(format!(
+        "{}\n{}",
+        ddl(program, &Postgres),
+        queries(&format!("{program}{of}"))
+    ));
+}
+
+#[test]
+fn limited_writes_without_a_sort_per_dialect() {
+    // D485: a write after `take` or `skip` without a sort takes the rows as
+    // the database finds them, as an `update` by filters alone does. Sorted
+    // by the key, as they were since D482, Postgres with old statistics went
+    // through the whole table in the order of the key.
+    let program = r#"
+@deriving(Query.Table)
+@name("jobs")
+@index(["status", "runAt"])
+type job = {
+  @primary @autoIncrement id: int,
+  @unique token: string,
+  @index failed: bool,
+  @index owner?: string,
+  status: string,
+  runAt: Date.t,
+  tries: int,
+}
+
+let claimed = (now: Date.t) =>
+  jobs->Query.filter(j => j.status == "new" && j.runAt <= now)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let either = jobs->Query.filter(j => j.status == "new" || "old" == j.status)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let free = jobs->Query.filter(j => j.owner == None)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let owned = (by: string) => jobs->Query.filter(j => j.owner == Some(by))->Query.take(1)->Query.update(j => {...j, tries: 1})
+let fine = jobs->Query.filter(j => !j.failed)->Query.take(1)->Query.update(j => {...j, tries: 1})
+let byToken = (after: string) => jobs->Query.filter(j => j.token > after)->Query.skip(5)->Query.delete
+
+let notDone = jobs->Query.filter(j => j.status != "done")->Query.take(5)->Query.update(j => {...j, tries: 1})
+let orTries = jobs->Query.filter(j => j.status == "new" || j.tries > 3)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let ofTwo = jobs->Query.filter(j => j.status == j.token)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let second = (now: Date.t) => jobs->Query.filter(j => j.runAt <= now)->Query.take(5)->Query.update(j => {...j, tries: 1})
+let retried = jobs->Query.filter(j => j.tries > 3)->Query.take(5)->Query.update(j => {...j, tries: 0})
+let after = (id: int) => jobs->Query.filter(j => j.id > id)->Query.take(5)->Query.delete
+let all = jobs->Query.filter(j => j.status == "new")->Query.update(j => {...j, tries: 0})
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+/// The tables of T181's joins: a required reference, an optional one, a
 /// reference to the same table, and a unique column.
 const SHOP: &str = r#"type status = Active | Deleted
 
@@ -703,4 +791,453 @@ let k = orders->Query.map(o => users->Query.find(u => u.id == u.id))
 "#
     );
     insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn a_query_with_an_argument_left_out() {
+    // The row was not checked, and the compiler stopped later, saying that
+    // `Query.insert` "cannot be compiled yet".
+    let program = format!(
+        "{WRITES}{}",
+        r#"
+let a = Query.insert(posts, _)
+let b = 5->Query.insert(posts, _)
+let c = Query.insert(posts, ...)
+let d = posts->Query.filter(_, p => p.likes > 1)->Query.count
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn nothing_leaves_the_lambda_of_a_query() {
+    // The lambda never runs: what it would return was returned from the
+    // function around the query, whatever its type.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = (found: option<int>): string => {
+  let q = people->Query.map(p => (p.id, switch found { | Some(n) => n | None => return ("x", 2) }))
+  let r = people->Query.filter(p => p.age > (if found == None { return true } else { 1 }))
+  "end"
+}
+let b = (n: result<int, string>): result<Query.query<person>, string> =>
+  Ok(people->Query.filter(p => p.age > (try n)))
+let c = (xs: array<int>) =>
+  people->Query.filter(p => p.age > xs->Array.reduce(0, (a, x) => {
+    if x > 1 { return a }
+    a + x
+  }))
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn no_name_or_number_stands_for_another_column() {
+    // Each of these gave other rows, or an error of the database: a name in
+    // `order by` is a column the select gives before one of the table (in
+    // Postgres also one the database names, as `floor`), a number there is
+    // the place of a column, and SQLite does not tell `aB` from `ab`.
+    let long = "a".repeat(70);
+    let program = format!(
+        r#"
+type status = Draft | Live
+@deriving(Query.Table)
+@name("rooms")
+type room = {{@primary id: int, floor: int, title: string, made: Date.t, owner: int}}
+@deriving(Query.Table)
+@name("j1")
+type job = {{@primary id: int, @references(room) owner: int}}
+type line = {{id: int, floor: int}}
+type tupled = {{id: int, order: (int, int)}}
+type cased = {{aB: int, ab: int}}
+type long = {{{long}b: int, {long}c: int}}
+type marked = {{kind: int, id: int, status: status}}
+
+let renamed = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.take(2)
+  ->Query.map((r): line => {{id: r.id, floor: r.owner}})->Query.filter(l => l.id > 0)
+let named = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map(r => r.made)
+let tuples = rooms->Query.sortBy(r => r.floor, Query.Asc)->Query.map((r): tupled => {{id: r.id, order: (r.id, r.owner)}})
+  ->Query.take(3)->Query.filter(l => l.id > 0)
+let literals = rooms->Query.map((r): marked => {{kind: 2, id: r.id, status: Live}})
+  ->Query.sortBy(m => (m.kind, m.status, -1, "a", 1.5, m.id), Query.Desc)
+let none = rooms->Query.sortBy(_ => 1, Query.Asc)
+let cases = rooms->Query.map((r): cased => {{aB: r.id, ab: r.owner}})->Query.take(2)->Query.filter(c => c.ab > c.aB)
+let longs = rooms->Query.map((r): long => {{{long}b: r.id, {long}c: r.owner}})->Query.take(2)
+  ->Query.filter(c => c.{long}c > 1)
+let joined = j1->Query.map(j => (j.id, rooms->Query.find(r => r.id == j.owner)))
+"#
+    );
+    insta::assert_snapshot!(queries_with(&program, true));
+}
+
+#[test]
+fn what_a_query_writes_itself_has_a_type() {
+    // Alone, `0.5` is a `numeric` in Postgres and `3` an `integer`: a row
+    // did not read them, and what a query around it worked out was not
+    // what Hex works out. A string that is no column compared in the order
+    // of the database's language.
+    insta::assert_snapshot!(queries_with(
+        r#"
+@deriving(Query.Table)
+@name("rows")
+type row = {@primary @uuid id: string, f: float, n: int, s: string}
+type made = {n: int, rate: float, big: int, less: float, name: string, given: string, gone: option<int>}
+
+let given = "x"
+let read = rows->Query.map(r => (r.f, 0.5, -0.5, 3, -9223372036854775807, "a", true))
+let mapped = rows
+  ->Query.map((r): made => {n: r.n, rate: 0.1, big: 3000000, less: -1.5, name: "B", given, gone: None})
+  ->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5 && m.name < "a" && m.given < "a")
+let both = rows->Query.filter(r => 0.1 + 0.2 != 0.3 && r.f * 2.0 > 1.0 && "B" < given && r.s < "a")
+let ids = rows->Query.filter(r => r.id->String.toLowerCase < "a")
+"#,
+        true
+    ), @r##"
+rows->Query.map(r => (r.f, 0.5, -0.5, 3, -9223372036854775807, "a", true))
+  Postgres: select "f", 0.5::double precision, (-0.5)::double precision, 3::bigint, (-9223372036854775807)::bigint, 'a', true from "rows"
+  inside:   select "f" as "0", 0.5::double precision as "1", (-0.5)::double precision as "2", 3::bigint as "3", (-9223372036854775807)::bigint as "4", 'a'::text collate "C" as "5", true as "6" from "rows" #  # ,
+  SQLite:   select "f", 0.5, -0.5, 3, -9223372036854775807, 'a', 1 from "rows"
+  inside:   select "f" as "0", 0.5 as "1", -0.5 as "2", 3 as "3", -9223372036854775807 as "4", 'a' as "5", 1 as "6" from "rows" #  # ,
+
+rows
+  ->Query.map((r): made => {n: r.n, rate: 0.1, big: 3000000, less: -1.5, name: "B", given, gone: None})
+  ->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5 && m.name < "a" && m.given < "a")
+  params:   given
+  Postgres: select "n", 0.1::double precision, 3000000::bigint, (-1.5)::double precision, 'B', $1::text, null from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($1::text collate "C" < 'a')
+  inside:   select "n", 0.1::double precision as "rate", 3000000::bigint as "big", (-1.5)::double precision as "less", 'B'::text collate "C" as "name", $<1>::text collate "C" as "given", null::bigint as "gone" from "rows" where ((((0.1::double precision * 3.0) > 0.3) and ((3000000::bigint * 3000000) > 5)) and ('B' collate "C" < 'a')) and ($<1>::text collate "C" < 'a') #  # ,
+  SQLite:   select "n", 0.1, 3000000, -1.5, 'B', ?1, null from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?1 < 'a')
+  inside:   select "n", 0.1 as "rate", 3000000 as "big", -1.5 as "less", 'B' as "name", ?<1> as "given", null as "gone" from "rows" where ((((0.1 * 3.0) > 0.3) and ((3000000 * 3000000) > 5)) and ('B' < 'a')) and (?<1> < 'a') #  # ,
+
+rows->Query.filter(r => 0.1 + 0.2 != 0.3 && r.f * 2.0 > 1.0 && "B" < given && r.s < "a")
+  params:   0.1 + 0.2 != 0.3, "B" < given
+  Postgres: select "id", "f", "n", "s" from "rows" where (($1::boolean and (("f" * 2.0) > 1.0)) and $2::boolean) and ("s" < 'a')
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", "id" as "#uuid.0" from "rows" where (($<1>::boolean and (("f" * 2.0) > 1.0)) and $<2>::boolean) and ("s" < 'a') #  # ,0,
+  SQLite:   select "id", "f", "n", "s" from "rows" where ((?1 and (("f" * 2.0) > 1.0)) and ?2) and ("s" < 'a')
+  inside:   select "id", "f", "n", "s" from "rows" where ((?<1> and (("f" * 2.0) > 1.0)) and ?<2>) and ("s" < 'a') #  # ,
+
+rows->Query.filter(r => r.id->String.toLowerCase < "a")
+  Postgres: select "id", "f", "n", "s" from "rows" where lower("id"::text collate "C") collate "C" < 'a'
+  inside:   select "id"::text collate "C" as "id", "f", "n", "s", "id" as "#uuid.0" from "rows" where lower("id"::text collate "C") collate "C" < 'a' #  # ,0,
+  SQLite:   select "id", "f", "n", "s" from "rows" where lower("id") < 'a'
+  inside:   select "id", "f", "n", "s" from "rows" where lower("id") < 'a' #  # ,
+"##);
+}
+
+#[test]
+fn a_uuid_compares_as_its_text() {
+    // A string that is no UUID was an error of Postgres, and one in capitals
+    // was equal. A key is still compared as a UUID, which its index has. What
+    // the query writes itself as the date it leaves out has a type, and a
+    // `bool` to sort by is no number, which SQLite takes for a column (D448).
+    insta::assert_snapshot!(queries_with(
+        r#"
+@deriving(Query.Table)
+@name("rows")
+type row = {@primary @uuid id: string, @uuid boss?: string, s: string, at?: Date.t}
+type made = {id: string, ended?: Date.t, stage: option<int>}
+
+let text = "x"
+let some = Some("x")
+let known = rows->Query.filter(r => r.boss == some)
+let kept = rows->Query.map(r => r.boss == some)
+let a = rows->Query.filter(r => r.id == text && (r.s == "a" || r.id == text))
+let b = rows->Query.filter(r => !(r.id == text) && r.id != text && r.id < text)
+let c = rows->Query.filter(r => r.boss == some || r.boss != some || r.id == r.s)
+let d = rows->Query.filter(r => r.id == "abc" || r.id == "0ab00000-0000-4000-8000-000000000001")
+let e = rows->Query.map(r => (r.s, rows->Query.find(o => o.id == r.s)))
+let f = rows->Query.map((r): made => {id: r.id, ended: ?None, stage: Some(1)})->Query.sortBy(m => m.stage != None, Query.Asc)
+"#,
+        true
+    ), @r##"
+rows->Query.filter(r => r.boss == some)
+  params:   some
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where [1|("boss" is null) and ($1::text is null)|"boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end]
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where [1|("boss" is null) and ($<1>::text is null)|"boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end] #  # ,0,1,
+  SQLite:   select "id", "boss", "s", "at" from "rows" where "boss" is ?1
+  inside:   select "id", "boss", "s", "at" from "rows" where "boss" is ?<1> #  # ,
+
+rows->Query.map(r => r.boss == some)
+  params:   some
+  Postgres: select "boss" is not distinct from case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end and ($1::text is null or $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') from "rows"
+  inside:   select "boss" is not distinct from case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and ($<1>::text is null or $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') as "value" from "rows" #  # ,
+  SQLite:   select "boss" is ?1 from "rows"
+  inside:   select "boss" is ?<1> as "value" from "rows" #  # ,
+
+rows->Query.filter(r => r.id == text && (r.s == "a" || r.id == text))
+  params:   text, text
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ("id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) and (("s" = 'a') or ("id" = case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end))
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end) and (("s" = 'a') or ("id" = case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end)) #  # ,0,1,
+  SQLite:   select "id", "boss", "s", "at" from "rows" where ("id" = ?1) and (("s" = 'a') or ("id" = ?2))
+  inside:   select "id", "boss", "s", "at" from "rows" where ("id" = ?<1>) and (("s" = 'a') or ("id" = ?<2>)) #  # ,
+
+rows->Query.filter(r => !(r.id == text) && r.id != text && r.id < text)
+  params:   text, text, text
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ((not ("id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end and $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) and ("id" <> case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or not ($2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) and (($3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and "id" < case when $3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $3::text::uuid end) or (not ($3::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') and "id"::text collate "C" < $3::text))
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ((not ("id" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end and $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) and ("id" <> case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))) and (($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and "id" < case when $<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<3>::text::uuid end) or (not ($<3>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') and "id"::text collate "C" < $<3>::text)) #  # ,0,1,
+  SQLite:   select "id", "boss", "s", "at" from "rows" where ((not ("id" = ?1)) and ("id" <> ?2)) and ("id" < ?3)
+  inside:   select "id", "boss", "s", "at" from "rows" where ((not ("id" = ?<1>)) and ("id" <> ?<2>)) and ("id" < ?<3>) #  # ,
+
+rows->Query.filter(r => r.boss == some || r.boss != some || r.id == r.s)
+  params:   some, some
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where (([1|("boss" is null) and ($1::text is null)|"boss" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end]) or ("boss" is distinct from case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end or ($2::text is not null and not ($2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s")
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where (([1|("boss" is null) and ($<1>::text is null)|"boss" = case when $<1>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<1>::text::uuid end]) or ("boss" is distinct from case when $<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $<2>::text::uuid end or ($<2>::text is not null and not ($<2>::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')))) or ("id"::text = "s") #  # ,0,1,
+  SQLite:   select "id", "boss", "s", "at" from "rows" where (("boss" is ?1) or ("boss" is not ?2)) or ("id" = "s")
+  inside:   select "id", "boss", "s", "at" from "rows" where (("boss" is ?<1>) or ("boss" is not ?<2>)) or ("id" = "s") #  # ,
+
+rows->Query.filter(r => r.id == "abc" || r.id == "0ab00000-0000-4000-8000-000000000001")
+  Postgres: select "id", "boss", "s", floor(extract(epoch from "at") * 1000)::bigint from "rows" where ("id"::text collate "C" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
+  inside:   select "id"::text collate "C" as "id", "boss"::text collate "C" as "boss", "s", "at", "id" as "#uuid.0", "boss" as "#uuid.1" from "rows" where ("id"::text collate "C" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001') #  # ,0,1,
+  SQLite:   select "id", "boss", "s", "at" from "rows" where ("id" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001')
+  inside:   select "id", "boss", "s", "at" from "rows" where ("id" = 'abc') or ("id" = '0ab00000-0000-4000-8000-000000000001') #  # ,
+
+rows->Query.map(r => (r.s, rows->Query.find(o => o.id == r.s)))
+  Postgres: select "rows"."s", "j1"."id", "j1"."id", "j1"."boss", "j1"."s", floor(extract(epoch from "j1"."at") * 1000)::bigint from "rows" left join "rows" as "j1" on "j1"."id" = case when "rows"."s" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then "rows"."s"::uuid end
+  inside:   select "rows"."s" as "0", "j1"."id"::text collate "C" as "1?", "j1"."id"::text collate "C" as "1.id", "j1"."boss"::text collate "C" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at", "j1"."id" as "#uuid.2", "j1"."boss" as "#uuid.3" from "rows" left join "rows" as "j1" on "j1"."id" = case when "rows"."s" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then "rows"."s"::uuid end #  # ,2,3,
+  SQLite:   select "rows"."s", "j1"."id", "j1"."id", "j1"."boss", "j1"."s", "j1"."at" from "rows" left join "rows" as "j1" on "j1"."id" = "rows"."s"
+  inside:   select "rows"."s" as "0", "j1"."id" as "1?", "j1"."id" as "1.id", "j1"."boss" as "1.boss", "j1"."s" as "1.s", "j1"."at" as "1.at" from "rows" left join "rows" as "j1" on "j1"."id" = "rows"."s" #  # ,
+
+rows->Query.map((r): made => {id: r.id, ended: ?None, stage: Some(1)})->Query.sortBy(m => m.stage != None, Query.Asc)
+  Postgres: select "id", floor(extract(epoch from null::timestamptz) * 1000)::bigint, 1::bigint from "rows" order by (1 is not null)
+  inside:   select "id"::text collate "C" as "id", null::timestamptz as "ended", 1::bigint as "stage", (1 is not null) as "#order.0", "id" as "#uuid.0" from "rows" # ; # ,0,
+  SQLite:   select "id", null, 1 from "rows" order by (1 is not null) + 0
+  inside:   select "id", null as "ended", 1 as "stage", (1 is not null) + 0 as "#order.0" from "rows" # ; # ,
+"##);
+}
+
+#[test]
+fn a_call_that_lacks_an_argument_is_an_error_of_its_type() {
+    insta::assert_snapshot!(errors(
+        r#"
+@deriving(Query.Table)
+@name("rows")
+type row = {@primary id: int, name: string}
+
+let a = rows->Query.sortBy(r => r.id)
+let b = rows->Query.filter()
+let c = rows->Query.filter(r => r.name->String.includes)
+let d = rows->Query.filter(_ => Option.isNone())
+"#
+    ), @r#"
+error: this function takes 3 arguments, but 2 were given
+ --> test.hex:6:9
+  |
+6 | let a = rows->Query.sortBy(r => r.id)
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ 2 arguments
+  |               ------------ takes 3 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:7:9
+  |
+7 | let b = rows->Query.filter()
+  |         ^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |               ------------ takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:8:33
+  |
+8 | let c = rows->Query.filter(r => r.name->String.includes)
+  |                                 ^^^^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |                                         --------------- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: this function takes 1 argument, but 0 were given
+ --> test.hex:9:33
+  |
+9 | let d = rows->Query.filter(_ => Option.isNone())
+  |                                 ^^^^^^^^^^^^^^^ 0 arguments
+  |                                 ------------- takes 1 argument
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+"#);
+}
+
+#[test]
+fn a_statement_has_the_values_it_uses() {
+    // A value of a part that is left out was sent all the same, and the
+    // database refused it: every such query failed.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type line = {id: string, mine: bool, older: int}
+let a = (me: string, n: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})->Query.count
+let b = (me: string, n: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.filter(l => l.older > 3)->Query.exists
+let c = (me: string, n: int, m: int) => people->Query.map(p => {id: p.id, mine: p.name == me, older: p.age + n})
+  ->Query.map(l => l.older)->Query.filter(o => o < m && o != n)
+let d = (me: string) => people->Query.sortBy(p => p.name == me, Query.Desc)->Query.count
+let e = (me: string, n: int) => people->Query.sortBy(p => p.name == me, Query.Desc)->Query.take(n)->Query.count
+"#
+    );
+    insta::assert_snapshot!(queries_with(&program, true));
+}
+
+#[test]
+fn a_lambda_that_takes_its_row_apart() {
+    // It said that the function is not written in the call.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = people->Query.map(p => (p.id, p.age))->Query.filter(((_, age)) => age > 1)
+let b = people->Query.filter(({age}) => age > 1)
+"#
+    );
+    insta::assert_snapshot!(errors(&program));
+}
+
+#[test]
+fn a_row_that_names_no_column_is_read_field_by_field() {
+    // It said that the row "cannot be a parameter", as one value.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type out = {label: string, n: int, at?: int}
+let a = (limit: int) => people->Query.map(_ => {label: "x", n: limit})
+let b = (n: int): Query.query<(int, (string, option<int>))> => people->Query.map(_ => (n + 1, ("t", None)))
+let c = (row: out) => people->Query.map(_ => {...row, n: 1})
+let d = people->Query.sortBy(_ => (1, 2), Query.Asc)
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
+fn a_minus_before_minus_zero_is_no_comment() {
+    // `--0.0` was one, which swallowed the rest of the line.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+type row = {id: string, z: float}
+let a = people->Query.map((p): row => {id: p.id, z: -0.0})->Query.map(r => (r.id, -r.z))
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+}
+
+#[test]
+fn text_with_nul_is_no_part_of_the_sql() {
+    // SQLite ends a statement there, and its `length` and `substr` a text.
+    let program = format!(
+        "{PEOPLE}{}",
+        r#"
+let a = people->Query.filter(p => p.name == "a\u{0}b")
+let b = (end: string) => people->Query.filter(p => String.endsWith(p.name, end))
+let c = people->Query.filter(p => String.startsWith(p.name, "a"))
+"#
+    );
+    insta::assert_snapshot!(queries(&program));
+    insta::assert_snapshot!(errors(
+        "@deriving(Query.Table)\n@name(\"ts\")\ntype t = {@primary id: int, @default(\"a\\u{0}\") s: string}\n"
+    ));
+}
+
+#[test]
+fn an_optional_field_of_an_option_is_no_column() {
+    // `Some(None)` was written as `null`, and read as `None`.
+    insta::assert_snapshot!(errors(
+        "@deriving(Query.Table)\n@name(\"ts\")\ntype t = {@primary id: int, n?: option<int>, m: option<int>}\n"
+    ));
+}
+
+#[test]
+fn a_type_with_its_own_eq_is_not_compared_by_the_database() {
+    // The database compares the name of a constructor, and does not run the
+    // `impl`: the rows were others than those of the same lambda on an array.
+    let program = r#"type level = Low | High | Critical
+impl Eq for level = { let equal = (_, _) => true }
+type size = Small | Large
+impl Ord for size = { let compare = (_, _) => 0 }
+
+@deriving(Query.Table)
+@name("alerts")
+type alert = {@primary id: int, level?: level, size: size}
+
+let a = alerts->Query.filter(a => a.level == Some(High))
+let b = (l: level) => alerts->Query.filter(a => (a.level, a.id) != (Some(l), 1))
+let c = alerts->Query.filter(a => a.size > Small)
+let d = alerts->Query.sortBy(a => a.size, Query.Asc)
+let e = alerts->Query.sortBy(a => (a.id, a.size), Query.Asc)
+"#;
+    insta::assert_snapshot!(errors(program));
+    let program = r#"type level = Low | High
+impl Eq for level = { let equal = (_, _) => true }
+type size = Small | Large
+impl Ord for size = { let compare = (_, _) => 0 }
+
+@deriving(Query.Table)
+@name("alerts")
+type alert = {@primary id: int, level?: level, size: size}
+opaque type found = Query.query<alert>
+opaque type row = alert
+
+let a = alerts->Query.filter(a => a.level == None || a.level != None)
+let b: found = alerts->Query.filter((a: row) => a.size == Small)
+let c = (q: found) => q->Query.map(a => a.level)
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn optional_columns_bound_an_index() {
+    // D486: where a filter chooses rows, a comparison with an optional column
+    // is the plain one, which an index serves, beside `is null` only where
+    // `None` may be chosen: not with a `Some`, nor when another filter has
+    // the column as not `None`. With an `option` from outside, one of two
+    // texts is run. As a value it is never NULL, as before. SQLite uses an
+    // index for a `bool` only when it is compared.
+    let program = r#"
+@deriving(Query.Table)
+@name("bills")
+type bill = {@primary id: int, paid?: int, owner?: string, sent: bool}
+
+let inRange = (from: int, until: int) => bills->Query.filter(b => b.paid >= Some(from) && b.paid < Some(until))
+let twoFilters = (until: int) => bills->Query.filter(b => b.paid != None)->Query.filter(b => b.paid <= Some(until))
+let below = (until: int) => bills->Query.filter(b => b.paid < Some(until))
+let given = (from: option<int>, until: option<int>, owner: option<string>) =>
+  bills->Query.filter(b => b.paid > from && until >= b.paid && b.owner == owner)
+let between = (a: option<int>, b: option<int>) => bills->Query.filter(_ => a < b)
+let twoColumns = bills->Query.filter(b => b.paid < Some(b.id) || Some(b.id) <= b.paid)
+let notBelow = (until: int) => bills->Query.filter(b => !(b.paid < Some(until)))
+let asValue = (until: int) => bills->Query.map(b => (b.id, b.paid < Some(until)))
+let unsent = bills->Query.filter(b => !b.sent && (b.sent || b.id > 3))
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn limited_writes_sorted_after_the_limit() {
+    // D486: the key goes at the end of each sort, and only there. In the
+    // first limit, which sorts nothing, it had Postgres walk the whole table
+    // in the order of the key when its statistics were old (D485).
+    let program = r#"
+@deriving(Query.Table)
+@name("jobs")
+type job = {@primary id: int, state: string, prio: int}
+
+let urgent = jobs->Query.filter(j => j.state == "new")->Query.take(100)->Query.sortBy(j => j.prio, Query.Desc)->Query.take(5)->Query.update(j => {...j, state: "run"})
+let sorted = jobs->Query.take(5)->Query.sortBy(j => j.prio, Query.Asc)->Query.delete
+let twice = jobs->Query.sortBy(j => j.state, Query.Desc)->Query.take(9)->Query.sortBy(j => j.prio, Query.Asc)->Query.take(3)->Query.delete
+"#;
+    insta::assert_snapshot!(queries(program));
+}
+
+#[test]
+fn a_reference_in_a_cycle_through_a_key_has_its_type() {
+    // D486: `shown` was `text`, as the key it refers to is a reference back
+    // to the table of `shown`, and Postgres refused the migration.
+    let program = r#"
+@deriving(Query.Table)
+@name("accounts")
+type account = {@primary @uuid id: string, @references(profile) shown?: string}
+@deriving(Query.Table)
+@name("profiles")
+type profile = {@primary @references(account) accountId: string}
+"#;
+    insta::assert_snapshot!(ddl(program, &Postgres));
 }

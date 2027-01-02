@@ -12,6 +12,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::value::abi;
+
 /// How long, or how many times, a benchmark runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BenchTime {
@@ -31,7 +33,8 @@ pub fn parse_benchtime(text: &str) -> Option<BenchTime> {
         return count
             .parse::<u64>()
             .ok()
-            .filter(|n| *n > 0)
+            // `Bench.loop` counts in an `int`.
+            .filter(|n| *n > 0 && i64::try_from(*n).is_ok())
             .map(BenchTime::Count);
     }
     let units = [
@@ -45,7 +48,9 @@ pub fn parse_benchtime(text: &str) -> Option<BenchTime> {
     units.iter().find_map(|(unit, seconds)| {
         let number = text.strip_suffix(unit)?;
         let value = number.parse::<f64>().ok()?;
-        (value > 0.0 && value.is_finite())
+        // No more than thirty years: a `Duration`, and a moment that far
+        // ahead, have an end.
+        (value > 0.0 && value * seconds < 1e9)
             .then(|| BenchTime::Time(Duration::from_secs_f64(value * seconds)))
     })
 }
@@ -103,8 +108,8 @@ fn predict(n: u64, elapsed: Duration, goal: Duration) -> u64 {
 
 /// `Bench.loop`'s question: how many iterations the next round runs. 0
 /// when the round that just ended is the measure, -1 outside a benchmark.
-#[no_mangle]
-pub extern "C" fn hex_bench_next() -> i64 {
+#[abi]
+pub fn hex_bench_next() -> i64 {
     let mut round = ROUND.lock().unwrap_or_else(|e| e.into_inner());
     let Some(round) = round.as_mut() else {
         return -1;
@@ -167,6 +172,10 @@ mod tests {
     #[test]
     fn benchtimes() {
         assert_eq!(parse_benchtime("100x"), Some(BenchTime::Count(100)));
+        // Attack round 40: a backtrace of Rust in place of a message.
+        for text in ["1e30s", "1e300m", "inf s", "NaNs", "-1s"] {
+            assert_eq!(parse_benchtime(text), None, "{text}");
+        }
         assert_eq!(
             parse_benchtime("1s"),
             Some(BenchTime::Time(Duration::from_secs(1)))

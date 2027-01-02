@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/recheck.rs
+expression: program.reports()
+---
+error: internal error: the types of this program do not agree
+  --> test.hex:14:25
+   |
+14 | type page<'a> = {@twice(x => [x, x]) item: 'a}
+   |                         ^^^^^^^^^^^ this argument is `string => array<string>`, not `int => array<int>`
+   |
+   = help: this is a bug in Hex, not in your program: please report it with the code that shows it

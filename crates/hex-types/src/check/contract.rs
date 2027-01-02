@@ -26,7 +26,7 @@
 use hex_syntax::ast::{ExprKind, Item, TypeDef, TypeItem};
 use hex_syntax::{Diagnostic, Span};
 
-use super::Checker;
+use super::{Checker, ITEM_LEVEL};
 use crate::resolve::{DefId, Derive};
 use crate::suggest::closest;
 use crate::types::{CtorPayload, DeclBody, FieldType, Param, TyCon, Type};
@@ -93,6 +93,7 @@ impl Checker<'_> {
                 decl.params = vec![error_var];
             }
             let client = (names.iter()).find(|(_, role)| *role == "client");
+            let declared = self.early.len();
             if let Some(contract) = self.contract_of(item, def, id, span) {
                 let bodies = self.contract_handlers(&contract, id, &error);
                 self.set_body(handlers, DeclBody::Record(bodies));
@@ -103,6 +104,7 @@ impl Checker<'_> {
                 }
                 self.out.contracts.insert(handlers, contract);
             }
+            self.undeclare(declared);
         }
     }
 
@@ -186,10 +188,7 @@ impl Checker<'_> {
             .map(|n| n.text.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let found = match self.type_items.get(&routes).cloned() {
-            Some(found) => Some(found),
-            None => self.declare_later(routes),
-        };
+        let found = self.declared_or_later(routes);
         let derives_route = found.as_ref().is_some_and(|(_, decorators)| {
             (self.res.derives(decorators).iter()).any(|(_, d, _)| *d == Derive::Route)
         });
@@ -366,8 +365,21 @@ impl Checker<'_> {
             // derive turns on no other, so the type says it.
             // A type without `Json.Codec` has its error already.
             if let Some(schema) = schema {
-                for (what, ty) in sent {
-                    if !without_codec.contains(&what) && self.lacks_codec(schema, &ty) {
+                let sent = (sent.into_iter())
+                    .filter(|(what, _)| !without_codec.contains(what))
+                    .map(|(what, ty)| (what.to_string(), ty));
+                // An optional parameter has the schema of what it holds.
+                let params = match self.out.types.get(&ctor.id).map(|d| &d.body) {
+                    Some(DeclBody::Record(fields)) => fields.clone(),
+                    _ => Vec::new(),
+                };
+                let params = params.into_iter().map(|p| match p.ty {
+                    Type::Con(TyCon::Option, args) => (p.name, args[0].clone()),
+                    ty => (p.name, ty),
+                });
+                let params = params.map(|(name, ty)| (format!("parameter `{name}`"), ty));
+                for (what, ty) in sent.chain(params) {
+                    if self.lacks_codec(schema, &ty) {
                         let [shown] = self.show(&[&ty]).try_into().expect("one");
                         self.report(
                             Diagnostic::error(
@@ -415,7 +427,7 @@ impl Checker<'_> {
     /// `Http.Schema`).
     fn lacks_codec(&mut self, codec: DefId, ty: &Type) -> bool {
         let snapshot = self.subst.snapshot();
-        let args = self.bound_args(codec);
+        let args = self.bound_args(codec, ITEM_LEVEL);
         let lacks = self.subst.require_declared(ty, codec, &args, None).is_err();
         self.subst.rollback(snapshot);
         lacks
@@ -545,6 +557,8 @@ pub(super) enum Serving {
     Contract,
     Handle,
     Client,
+    /// `Http.Contract.openapi`, which writes the document of a contract.
+    Document,
 }
 
 impl Checker<'_> {
@@ -572,6 +586,8 @@ impl Checker<'_> {
             Some(Serving::Handle)
         } else if self.is_stdlib(callee, "Http", "client") {
             Some(Serving::Client)
+        } else if self.is_stdlib(callee, "Http", "openapi") {
+            Some(Serving::Document)
         } else {
             None
         }
@@ -593,6 +609,8 @@ impl Checker<'_> {
             Serving::Contract => (1, "Http.contract"),
             Serving::Handle => (0, "Http.Contract.handle"),
             Serving::Client => return self.client_calls.push(span),
+            // Checked wherever it is named, called or not.
+            Serving::Document => return,
         };
         let Some(handlers) = values.get(handlers_at) else {
             return;
@@ -644,6 +662,89 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `Http.contract` and `Http.Contract.handle` are tied to the contract of
+    /// their handlers at a call ([`Checker::serving_call`]). As a value, or
+    /// with `_` or `...`, nothing would say that the error of the handlers is
+    /// the router's.
+    pub(super) fn check_serving_refs(&mut self) {
+        for (span, which) in std::mem::take(&mut self.serving_refs) {
+            let (name, call) = match which {
+                Serving::Contract => ("Http.contract", "router->Http.contract(handlers)"),
+                Serving::Handle => (
+                    "Http.Contract.handle",
+                    "Http.Contract.handle(handlers, req, route)",
+                ),
+                // Its type is all there is to check, also as a value.
+                Serving::Client => {
+                    let ty = self.out.expr_types.get(&span).cloned();
+                    let called = self.serving_callees.contains(&span);
+                    if let (false, Some(ty)) = (called, ty) {
+                        if let Type::Fun(_, client) = self.subst.resolve(&ty) {
+                            self.client_call(&client, span);
+                        }
+                    }
+                    continue;
+                }
+                Serving::Document => {
+                    self.document_ref(span);
+                    continue;
+                }
+            };
+            if self.serving_callees.contains(&span) {
+                continue;
+            }
+            self.report(
+                Diagnostic::error(format!("`{name}` must be called directly"), span)
+                    .with_label("used here as a value")
+                    .with_help(format!("call it with all its arguments: `{call}`")),
+            );
+        }
+    }
+
+    /// `Http.Contract.openapi`, named at `span`: the document is written from
+    /// the contract its `Type.t<'c>` names, so that has to be one.
+    fn document_ref(&mut self, span: Span) {
+        let Some(ty) = self.out.expr_types.get(&span).cloned() else {
+            return;
+        };
+        let Type::Fun(params, _) = self.subst.resolve(&ty) else {
+            return;
+        };
+        let Some(Type::Con(_, named)) = params.first().map(|p| &p.ty) else {
+            return;
+        };
+        let Some(ty) = named.first() else {
+            return;
+        };
+        let ty = &self.unfold_alias(ty);
+        let help = "give it the type `@deriving(Http.Contract)` is written on: \
+                    `let api: Type.t<Api.t> = Type.make()`";
+        match ty {
+            Type::Con(TyCon::Named(id), _)
+                if (self.out.contracts.values()).any(|c| c.table == *id) => {}
+            Type::Error => {}
+            Type::Var(_) => self.report(
+                Diagnostic::error(
+                    "the contract of `Http.Contract.openapi(...)` is not known",
+                    span,
+                )
+                .with_label("the document of which contract?")
+                .with_help(help),
+            ),
+            _ => {
+                let [shown] = self.show(&[ty]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error(
+                        "`Http.Contract.openapi` writes the document of a contract",
+                        span,
+                    )
+                    .with_label(format!("`{shown}` is not one"))
+                    .with_help(help),
+                );
+            }
+        }
+    }
+
     /// The calls `Http.client(baseUrl)`: each gives the `client` of a
     /// contract, which its type must say.
     pub(super) fn check_client_calls(&mut self) {

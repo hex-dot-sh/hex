@@ -16,11 +16,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use hex_ffi::{export, opaque, record, HexOpaque};
+use hex_ffi::{export, opaque, record};
 
-use crate::object::Header;
 use crate::scope::Overrides;
-use crate::string::{bytes, hex_string_new};
+use crate::value::{abi, Any, Borrowed, Call, Func, Opaque, Own, Text};
 
 /// The `Log.collect` calls running.
 static COLLECTING: Overrides = Overrides::new();
@@ -71,8 +70,8 @@ pub fn log_collected(collector: &LogCollector) -> Vec<Kept> {
 }
 
 /// Whether the running code's entries are kept by a `Log.collect`.
-#[no_mangle]
-pub extern "C" fn hex_log_collecting() -> bool {
+#[abi]
+pub fn hex_log_collecting() -> bool {
     COLLECTING.find::<Collector>().is_some()
 }
 
@@ -94,55 +93,33 @@ pub fn log_keep(level: &str, msg: &str, keys: Vec<String>, values: Vec<String>) 
 
 /// Runs `closure`, through `call`, with `collector` keeping the entries
 /// of the code it runs and the tasks it starts.
-///
-/// # Safety
-///
-/// `collector` must be a live collector, and `closure` a live closure that
-/// `call` runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_log_collect_run(
-    collector: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: a live collector, held by the caller during the call.
-    let collector = unsafe { LogCollector::borrow(collector.cast()) }
-        .collector
-        .clone();
-    // SAFETY: as the caller promised.
-    unsafe { COLLECTING.run(collector, closure, call) }
+#[abi]
+pub fn hex_log_collect_run(
+    collector: Opaque<'_, LogCollector>,
+    closure: Borrowed<'_, Func>,
+    call: Call,
+) -> Own<Any> {
+    COLLECTING.run(collector.collector.clone(), closure, call)
 }
 
 /// The wall clock now, as `Time.t` shows it.
-#[no_mangle]
-pub extern "C" fn hex_log_stamp() -> *mut Header {
+#[abi]
+pub fn hex_log_stamp() -> Own<Text> {
     crate::clock::hex_time_text(crate::clock::hex_time_wall())
 }
 
 /// `text`, or `text` in quotes with JSON escapes when it is empty or holds
 /// a space, `"`, `=` or a control character, as `slog` does (D58): an
 /// entry stays one line that can be read back.
-///
-/// # Safety
-///
-/// `text` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_log_quote(text: *const Header) -> *mut Header {
-    // SAFETY: a string's bytes are UTF-8.
-    let s = unsafe { std::str::from_utf8_unchecked(bytes(&text)) };
-    let quoted = quote(s);
-    // SAFETY: valid UTF-8 of that length.
-    unsafe { hex_string_new(quoted.as_ptr(), quoted.len() as u64) }
+#[abi]
+pub fn hex_log_quote(text: &str) -> Own<Text> {
+    crate::value::text(&quote(text))
 }
 
 /// Writes `line` and a line break to standard error, in one piece.
-///
-/// # Safety
-///
-/// `line` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_log_write(line: *const Header) {
-    let mut out = unsafe { bytes(&line) }.to_vec();
+#[abi]
+pub fn hex_log_write(line: &str) {
+    let mut out = line.as_bytes().to_vec();
     out.push(b'\n');
     crate::io::write_stderr(&out);
 }

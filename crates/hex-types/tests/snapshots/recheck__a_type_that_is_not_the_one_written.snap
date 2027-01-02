@@ -1,0 +1,54 @@
+---
+source: crates/hex-types/tests/recheck.rs
+expression: "reports.join(\"\\n---\\n\")"
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:2:17
+  |
+2 | let first = (a: 'a, _: 'b): 'a => a
+  |                 ^^ `'a` is any type, but here it is `int`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:2:29
+  |
+2 | let first = (a: 'a, _: 'b): 'a => a
+  |                             ^^ `'a` is any type, but here it is `int`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:2:24
+  |
+2 | let first = (a: 'a, _: 'b): 'a => a
+  |                        ^^ `'b` and `'a` are one type here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:3:5
+  |
+3 | let same = (a: 'a, b: 'a): bool where 'a: Eq => a == b
+  |     ^^^^ `same` needs `Hash` of `'a`, and does not say so
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:4:21
+  |
+4 | let origin: point = {x: 0, y: 0}
+  |                     ^^^^^^^^^^^^ a record on a value of type `bool`
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it
+
+error: internal error: the types of this program do not agree
+ --> test.hex:4:13
+  |
+4 | let origin: point = {x: 0, y: 0}
+  |             ^^^^^ this is `bool`, not what is written here
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it

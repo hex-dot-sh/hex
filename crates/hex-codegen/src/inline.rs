@@ -328,6 +328,7 @@ fn inline_in(
         uncounted,
         recursive,
         vars: function.vars.clone(),
+        boxes: function.boxes.clone(),
         labels: facts[id.0 as usize].labels,
         sets: Vec::new(),
         addrs: HashMap::new(),
@@ -356,11 +357,12 @@ fn inline_in(
     if !cx.changed {
         return;
     }
-    let (mut vars, gone) = (cx.vars, cx.gone);
+    let (mut vars, gone, boxes) = (cx.vars, cx.gone, cx.boxes);
     sweep(&mut body, &function.params, vars.len(), &gone);
-    unbox(&mut body, &mut vars);
+    unbox(&mut body, &function.params, &mut vars);
     let function = &mut program.functions[id.0 as usize];
     function.vars = vars;
+    function.boxes = boxes;
     function.body = body;
     let called = std::mem::take(&mut facts[id.0 as usize].called);
     facts[id.0 as usize] = Facts::of(id, function);
@@ -576,6 +578,8 @@ struct Cx<'a> {
     recursive: &'a [bool],
     /// The function's variables, and those of what was put in it.
     vars: Vec<Ty>,
+    /// Those that hold a box ([`crate::ir::Function::boxes`]).
+    boxes: Vec<VarId>,
     /// How many block labels are taken.
     labels: u32,
     /// How many statements set each variable; a parameter is set once as
@@ -667,6 +671,9 @@ impl Cx<'_> {
                                 && self.sets[x.0 as usize] == 1 =>
                         {
                             self.changed = true;
+                            if self.boxes.contains(&x) {
+                                self.boxes.push(field);
+                            }
                             self.captured.insert(x, field);
                         }
                         _ => out.push(Stmt::Let(x, Value::Field(object, slot))),
@@ -699,6 +706,9 @@ impl Cx<'_> {
                                 let copy = VarId(self.vars.len() as u32);
                                 self.vars.push(self.vars[field.0 as usize]);
                                 self.sets.push(1);
+                                if self.boxes.contains(field) {
+                                    self.boxes.push(copy);
+                                }
                                 out.push(Stmt::Assign(copy, *field));
                                 *field = copy;
                                 self.changed = true;
@@ -888,6 +898,8 @@ impl Cx<'_> {
         if call == Call::Closure {
             self.gone.insert(map[function.params[0].0 as usize]);
         }
+        let boxes = function.boxes.iter().map(|v| map[v.0 as usize]);
+        self.boxes.extend(boxes);
         let mut body = function.body.clone();
         rename(&mut body, &|v| map[v.0 as usize], labels);
         if tail {
@@ -1007,8 +1019,8 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
         | Stmt::DecField(v, _)
         | Stmt::Return(v)
         | Stmt::Panic(v, _)
-        | Stmt::Shape(v, _)
-        | Stmt::Free(v)
+        | Stmt::Shape(v, ..)
+        | Stmt::Free(v, _)
         | Stmt::SetGlobal(_, v)
         | Stmt::If { cond: v, .. } => set(v),
         Stmt::DecElement(a, b) | Stmt::Store(a, _, b) | Stmt::Assign(a, b) => {
@@ -1029,7 +1041,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
                     set(&mut chunks.end);
                     chunks.label += labels;
                 }
-                Charge::One | Charge::Free => {}
+                Charge::One | Charge::Free | Charge::Look => {}
             }
         }
         Stmt::Block { label, .. } | Stmt::Exit(label) => *label += labels,
@@ -1061,7 +1073,7 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
             }
         }
         Value::Reset(v)
-        | Value::Emptied(v)
+        | Value::Emptied(v, _)
         | Value::Tag(v)
         | Value::Bare(v, _)
         | Value::Neg(v, _)
@@ -1070,6 +1082,7 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
         | Value::IntToInt(v)
         | Value::Field(v, _)
         | Value::Peek(v, _)
+        | Value::Unbox(v)
         | Value::Part(v, _)
         | Value::Length(v) => set(v),
         Value::Arith(_, a, b, _)
@@ -1093,7 +1106,7 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
         | Stmt::Assign(_, v)
         | Stmt::Return(v)
         | Stmt::Panic(v, _)
-        | Stmt::Free(v)
+        | Stmt::Free(v, _)
         | Stmt::SetGlobal(_, v)
         | Stmt::If { cond: v, .. } => f(*v),
         Stmt::DecElement(a, b) | Stmt::Store(a, _, b) => {
@@ -1113,7 +1126,7 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
                     f(chunks.counter);
                     f(chunks.end);
                 }
-                Charge::One | Charge::Free => {}
+                Charge::One | Charge::Free | Charge::Look => {}
             }
         }
         Stmt::OnPanic(held) | Stmt::Results(held) => held.iter().copied().for_each(f),
@@ -1138,11 +1151,17 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
 /// a read or a store of one field. Each field becomes a variable: the
 /// constructor sets them, a read copies one and a store sets one. Nothing
 /// else saw the object, so nothing else changes.
-fn unbox(body: &mut Vec<Stmt>, vars: &mut Vec<Ty>) {
+///
+/// A parameter is set once as the function starts, so one the body sets
+/// again is not a copy: it may still hold what the caller gave.
+fn unbox(body: &mut Vec<Stmt>, params: &[VarId], vars: &mut Vec<Ty>) {
     let scalar = |ty: Ty| !matches!(ty, Ty::Obj | Ty::Int { bits: 128, .. });
     // The fields of each constructor that may go, by its variable.
     let mut boxes: HashMap<VarId, Option<Vec<VarId>>> = HashMap::new();
     let mut sets = vec![0u32; vars.len()];
+    for param in params {
+        sets[param.0 as usize] += 1;
+    }
     each_stmt(body, &mut |stmt| {
         if let Stmt::Let(v, _) | Stmt::Assign(v, _) = stmt {
             sets[v.0 as usize] += 1;
@@ -1192,6 +1211,7 @@ fn unbox(body: &mut Vec<Stmt>, vars: &mut Vec<Ty>) {
         match stmt {
             Stmt::Assign(y, _) if same.contains_key(y) => {}
             Stmt::Let(x, Value::Field(object, slot)) if field(object, *slot, *x) => {}
+            Stmt::Let(x, Value::Unbox(object)) if field(object, 0, *x) => {}
             Stmt::Store(object, slot, value)
                 if field(object, *slot, *value) && object_of(value).is_none() => {}
             stmt => reads(stmt, &mut |v| kept.extend(object_of(&v))),
@@ -1241,10 +1261,13 @@ fn unbox(body: &mut Vec<Stmt>, vars: &mut Vec<Ty>) {
                 Stmt::Let(x, Value::Field(object, slot)) if cells.contains_key(object) => {
                     stmt = Stmt::Assign(*x, cells[object][*slot as usize]);
                 }
+                Stmt::Let(x, Value::Unbox(object)) if cells.contains_key(object) => {
+                    stmt = Stmt::Assign(*x, cells[object][0]);
+                }
                 Stmt::Store(object, slot, value) if cells.contains_key(object) => {
                     stmt = Stmt::Assign(cells[object][*slot as usize], *value);
                 }
-                Stmt::Shape(v, _) if cells.contains_key(v) => continue,
+                Stmt::Shape(v, ..) if cells.contains_key(v) => continue,
                 Stmt::If { then, else_, .. } => {
                     rewrite(then, cells, same);
                     rewrite(else_, cells, same);
@@ -1289,7 +1312,7 @@ fn sweep(body: &mut Vec<Stmt>, params: &[VarId], vars: usize, gone: &HashSet<Var
         let before = stmts.len();
         stmts.retain(|stmt| match stmt {
             // What is known of a variable that no longer is one.
-            Stmt::Shape(v, _) => read[v.0 as usize] || set[v.0 as usize],
+            Stmt::Shape(v, ..) => read[v.0 as usize] || set[v.0 as usize],
             stmt => !unread(stmt, read),
         });
         let mut removed = stmts.len() != before;

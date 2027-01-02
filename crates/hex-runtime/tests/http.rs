@@ -550,7 +550,8 @@ fn streaming() -> Handler {
 fn answers_stream_in_chunks() {
     // T129 (D104): a handler that writes as it goes sends chunks, and the
     // connection stays open after a body that ended; one cut short closes
-    // it, with no last chunk; HTTP/1.0 gets the whole answer.
+    // it, with no last chunk. HTTP/1.0 has no chunks: the parts come as
+    // they are, up to the end of the connection (D490).
     serve(Limits::default(), streaming(), |port| {
         let mut stream = connect(port);
         stream
@@ -580,9 +581,103 @@ fn answers_stream_in_chunks() {
         let mut old = connect(port);
         old.write_all(b"GET /whole HTTP/1.0\r\n\r\n").unwrap();
         let mut got = String::new();
-        let _ = old.read_to_string(&mut got);
-        assert!(got.ends_with("\r\n\r\nwhole"), "{got}");
+        old.read_to_string(&mut got).unwrap();
+        let (head, body) = got.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains("connection: close"), "{head}");
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        assert_eq!(body, "aabbbc");
+        // Nothing in the answer says that it was cut, so the connection
+        // does: it is reset.
+        let mut old = connect(port);
+        old.write_all(b"GET /cut HTTP/1.0\r\n\r\n").unwrap();
+        let cut = old.read_to_end(&mut Vec::new()).unwrap_err();
+        assert_eq!(cut.kind(), std::io::ErrorKind::ConnectionReset);
     });
+}
+
+#[test]
+fn a_client_of_http_1_0_always_hears_that_an_answer_was_cut() {
+    // Attack round 35 (D492): macOS at times forgets a reset that leaves
+    // while bytes are still on their way. The client then got neither an end
+    // nor an error, and waited for good.
+    const PART: usize = 65_536;
+    let handler: Handler = Arc::new(|_| {
+        let slot = hex_runtime::http::stream_slot().unwrap();
+        slot.with(|stream| {
+            for _ in 0..3 {
+                assert!(stream.write(200, &[], &[b'x'; PART]));
+            }
+        });
+        Response::text(500, "not sent")
+    });
+    serve(Limits::default(), handler, |port| {
+        for i in 0..400 {
+            let mut client = connect(port);
+            client.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+            // Attack round 36 (D494): one that asks for nothing more says so,
+            // and was taken for one that is gone.
+            if i % 2 == 1 {
+                // It may have been cut already, which is fine too.
+                let _ = client.shutdown(std::net::Shutdown::Write);
+            }
+            let mut got = Vec::new();
+            let cut = client.read_to_end(&mut got).unwrap_err();
+            assert_eq!(cut.kind(), std::io::ErrorKind::ConnectionReset, "{i}");
+            // And it has all that was made before that.
+            assert!(got.len() > 3 * PART, "{i}: {}", got.len());
+        }
+        // One that does not read holds the connection only for a while.
+        let mut slow = connect(port);
+        slow.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(slow.read_to_end(&mut Vec::new()).is_err());
+    });
+}
+
+#[test]
+fn a_server_that_stops_waits_for_no_client_that_reads_little_by_little() {
+    // Attack round 37 (D497): a client of HTTP/1.0 whose answer was cut was
+    // waited for as long as it took something, also after the server's grace
+    // time was over. `serve` came back, but the program went on for minutes.
+    let handler: Handler = Arc::new(|_| {
+        let slot = hex_runtime::http::stream_slot().unwrap();
+        // Until the client takes no more: the server cuts the rest.
+        slot.with(|stream| while stream.write(200, &[], &[b'x'; 65_536]) {});
+        Response::text(500, "not sent")
+    });
+    for ends_its_side in [false, true] {
+        let limits = Limits {
+            grace_time: Duration::from_millis(200),
+            write_time: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let handler = handler.clone();
+        let (stopped, when) = mpsc::channel();
+        run(4, move || {
+            let server = bind(0).unwrap();
+            let (port, stop) = (server.port(), server.shutdown_handle());
+            std::thread::spawn(move || {
+                let mut slow = connect(port);
+                slow.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+                if ends_its_side {
+                    slow.shutdown(Half::Write).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                stop.shutdown();
+                let start = Instant::now();
+                stopped.send(start).unwrap();
+                let mut part = [0; 4_096];
+                while start.elapsed() < Duration::from_secs(8) && slow.read(&mut part).is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            server.serve(limits, handler).unwrap();
+        })
+        .unwrap();
+        // All tasks have ended, also those of the connections.
+        let took = when.recv().unwrap().elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}");
+    }
 }
 
 #[test]

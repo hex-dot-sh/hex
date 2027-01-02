@@ -1,0 +1,59 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let f = () => {\n  let mut n = 1\n  let count = (xs: array<'b>): int => n + xs->Array.length\n  let rec down = (xs: array<'c>, k: int): int => if k == 0 { n } else { down(xs, k - 1) }\n  let mut same = (x: 'd): 'd => x\n  n = 2\n  same = x => x\n  (count([1]), down([1], 2), same(1))\n}\n\"#)"
+---
+f: () => (int, int, 'd)
+
+error: this binding cannot be generic over `'b`
+ --> test.hex:3:26
+  |
+3 |   let count = (xs: array<'b>): int => n + xs->Array.length
+  |                          ^^ `'b` would have to be one fixed type
+  |                                       - this can change, so the value that reads it is made once, with one type
+  |
+  = help: give it to the function as an argument, or write a concrete type instead of `'b`
+
+error: this binding cannot be generic over `'c`
+ --> test.hex:4:29
+  |
+4 |   let rec down = (xs: array<'c>, k: int): int => if k == 0 { n } else { down(xs, k - 1) }
+  |                             ^^ `'c` would have to be one fixed type
+  |                                                              - this can change, so the value that reads it is made once, with one type
+  |
+  = help: give it to the function as an argument, or write a concrete type instead of `'c`
+
+error: this binding cannot be generic over `'d`
+ --> test.hex:5:22
+  |
+5 |   let mut same = (x: 'd): 'd => x
+  |           ---- this can change, so it has one type
+  |                      ^^ `'d` would have to be one fixed type
+  |
+  = help: write a concrete type instead of `'d`
+
+error: mismatched types
+ --> test.hex:8:10
+  |
+8 |   (count([1]), down([1], 2), same(1))
+  |    ----- the parameter's type comes from here
+  |          ^^^ expected `array<'b>`, found `array<int>`
+  |
+  = help: `'b` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'b` if only `int` is meant
+
+error: mismatched types
+ --> test.hex:8:21
+  |
+8 |   (count([1]), down([1], 2), same(1))
+  |                ---- the parameter's type comes from here
+  |                     ^^^ expected `array<'c>`, found `array<int>`
+  |
+  = help: `'c` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'c` if only `int` is meant
+
+error: mismatched types
+ --> test.hex:8:35
+  |
+8 |   (count([1]), down([1], 2), same(1))
+  |                              ---- the parameter's type comes from here
+  |                                   ^ expected `'d`, found `int`
+  |
+  = help: `'d` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'d` if only `int` is meant

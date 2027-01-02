@@ -519,6 +519,54 @@ fn a_file_of_the_package_hides_the_stdlib() {
 }
 
 #[test]
+fn a_module_named_like_a_built_in_trait() {
+    // Every file sees the trait `Hash` by its name, so `Hash.hash` was the
+    // trait's and `Hash.hex` was passed over without a word.
+    let hash = "pub let hash = (s: string): int => String.length(s)\n";
+    insta::assert_snapshot!(
+        program(
+            "let a = Hash.hash(\"four\")\n\
+             let b = (s: string) => {\n  open Hash\n  hash(s)\n}\n\
+             let c = (x: 'x): int where 'x: Hash => hash(x)\n",
+            &[("util/hash.hex", hash)],
+        ),
+        @r#"
+loaded: [core/prelude.hex]
+a: _
+b: string => int
+c: 'x => int where 'x: Hash
+
+error: `Hash` is both a built-in trait and a module
+ --> main.hex:1:9
+  |
+1 | let a = Hash.hash("four")
+  |         ^^^^ `util/hash.hex` has this name too
+  |
+  = help: rename the file: every file sees the trait by this name
+
+error: `Hash` is both a built-in trait and a module
+ --> main.hex:3:8
+  |
+3 |   open Hash
+  |        ^^^^ `util/hash.hex` has this name too
+  |
+  = help: rename the file: every file sees the trait by this name
+"#
+    );
+    // A module inside the file is nearer than the trait.
+    assert_eq!(
+        program(
+            &format!(
+                "module Hash = {{ {} }}\nlet a = Hash.hash(\"four\")\n",
+                hash.trim_end()
+            ),
+            &[("Other.hex", hash)],
+        ),
+        "loaded: [core/prelude.hex, core/Char.hex, core/Option.hex, core/String.hex]\na: int\n"
+    );
+}
+
+#[test]
 fn a_file_of_the_package_hides_a_derive() {
     // A derive is named like a module (D151): the package's own `Json`
     // declares none, and the attributes named after it belong to it.
@@ -879,6 +927,94 @@ let picked = Form
     ));
 }
 
+#[test]
+fn an_item_that_is_included_and_opened_is_a_member() {
+    // Attack round 21: `open` marked the definition, so what `include`
+    // brought was no member either, and `B.limit` of a program that opens
+    // `B` was another one of its own. The module's own definition wins over
+    // both, and over a constructor of a later `open`.
+    insta::assert_snapshot!(program(
+        r#"module A = {
+  pub type size = Small | Large
+  pub let limit = 1
+  pub let name = "A"
+}
+module Other = {
+  pub type depth = Small | Deep
+}
+module B = {
+  include A
+  open A
+  open Other
+  pub let twice = limit * 2
+  pub let small = Small
+}
+module C = {
+  open A
+  include A
+  pub let limit = "C"
+  open A
+  pub let seen = limit
+}
+module D = {
+  open A
+  pub let twice = limit * 2
+}
+let limit = 1.5
+let a = B.limit
+let b = {
+  open B
+  (limit, name, Large)
+}
+let c = (C.limit, C.seen)
+let d = {
+  open D
+  (limit, twice)
+}
+let none = D.name
+"#,
+        &[],
+    ));
+}
+
+#[test]
+fn a_type_or_a_trait_may_have_the_name_of_an_opened_one() {
+    // Attack round 21: they were "defined twice", which a value and a
+    // constructor are not. One that `include` brought is a definition of
+    // the module.
+    insta::assert_snapshot!(program(
+        r#"module M = {
+  pub trait Mark = {
+    let mark: self => int
+  }
+  pub type t = int
+}
+module N = {
+  open M
+  pub let before: t = 1
+  pub type t = string
+  pub let after: t = "s"
+  pub trait Mark = {
+    let mark: self => string
+  }
+  impl Mark for int = {
+    let mark = n => `${n}`
+  }
+}
+let marked = N.Mark.mark(1)
+let text: N.t = N.after
+module P = {
+  include M
+  pub type t = string
+  pub trait Mark = {
+    let mark: self => string
+  }
+}
+"#,
+        &[],
+    ));
+}
+
 /// A module with a record of the fields `zip` and `zap`, `declared` as
 /// written, and a function that uses it.
 fn with_zips(declared: &str) -> String {
@@ -1117,4 +1253,75 @@ fn the_stdlib_sees_no_record_of_the_program() {
     let alone = "let keys = Jwt.parseKeySet(\"{}\")\n\
          let mine = () => {kid: Some(\"a\"), key: \"b\"}\n";
     insta::assert_snapshot!(program(alone, &[]));
+}
+
+#[test]
+fn an_opaque_type_found_in_another_file_has_what_it_names_has() {
+    // Attack round 16: `kept` leaves the type of `v` open, and `main` finds
+    // that it is a `Money.t`, where only its `impl`s count. The operators in
+    // `Money` are those of what it names: `string` has no `+`, and a
+    // function no `==`; those of `int` are there.
+    let main = "let a = Money.twice(Money.make())\n\
+                let b = Money.same(Money.hook(), Money.hook())\n\
+                let c = Money.sum(Money.one())\n\
+                let d = Money.sorted(Money.hook())\n";
+    let nums = |to: &str| {
+        format!(
+            "impl Num for {to} = {{\n  let add = (x, _) => x\n  \
+             let subtract = (x, _) => x\n  let multiply = (x, _) => x\n  \
+             let divide = (x, _) => x\n  let remainder = (x, _) => x\n  \
+             let negate = x => x\n}}\n"
+        )
+    };
+    let money = format!(
+        "pub opaque type t = string\n{}\
+         pub let make = (): t => \"abc\"\n\
+         let kept = Shared.make([])\n\
+         pub let twice = v => {{\n  kept->Shared.update(_ => [v])\n  v + v\n}}\n\
+         pub opaque type hook = int => int\n\
+         impl Eq for hook = {{ let equal = (_, _) => true }}\n\
+         impl Ord for hook = {{ let compare = (_, _) => 0 }}\n\
+         pub let hook = (): hook => x => x\n\
+         let hooks = Shared.make([])\n\
+         pub let same = (a, b) => {{\n  hooks->Shared.update(_ => [a])\n  a == b\n}}\n\
+         let others = Shared.make([])\n\
+         pub let sorted = a => {{\n  others->Shared.update(_ => [a])\n  compare(a, a)\n}}\n\
+         pub opaque type cents = int\n{}\
+         pub let one = (): cents => 1\n\
+         let sums = Shared.make([])\n\
+         pub let sum = v => {{\n  sums->Shared.update(_ => [v])\n  v + v\n}}\n",
+        nums("t"),
+        nums("cents"),
+    );
+    insta::assert_snapshot!(program(main, &[("Money.hex", &money)]), @r#"
+loaded: [core/prelude.hex, core/Shared.hex, Money.hex]
+a: Money.t
+b: bool
+c: Money.cents
+d: int
+
+error: `string` does not implement `Num`
+  --> Money.hex:14:3
+   |
+14 |   v + v
+   |   ^ this is a `t`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: t)`, to see what is missing
+
+error: `int => int` does not implement `Eq`
+  --> Money.hex:23:3
+   |
+23 |   a == b
+   |   ^ this is a `hook`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: hook)`, to see what is missing
+
+error: `int => int` does not implement `Ord`
+  --> Money.hex:28:3
+   |
+28 |   compare(a, a)
+   |   ^^^^^^^ this is a `hook`, as another file says
+   |
+   = help: in the file of an `opaque` type an operator on it is the one of the type it names; move this function to another file, or write the type here, as in `(v: hook)`, to see what is missing
+"#);
 }

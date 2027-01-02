@@ -410,7 +410,7 @@ impl Builder<'_, '_> {
                 let zero = s.let_(I32, Value::Const(Const::Int(0)));
                 let ok = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, found, zero));
                 let (failed, _) = s.nested(|s| {
-                    s.shape(outcome, &[error_storage]);
+                    s.shape(outcome, 1, &[error_storage]);
                     let slot = (error_storage != Ty::Unit).then_some(0);
                     let error = s.field(outcome, slot, error_storage);
                     let error = s.construct_fields(1, vec![error]);
@@ -423,7 +423,7 @@ impl Builder<'_, '_> {
                     else_: failed,
                 });
                 let stored = s.cx.ty(&field.stored, expr.span);
-                s.shape(outcome, &[stored]);
+                s.shape(outcome, 0, &[stored]);
                 parts.push(s.field(outcome, (stored != Ty::Unit).then_some(0), stored));
             }
             let record = s.construct_fields(tag, parts);
@@ -464,9 +464,11 @@ impl Builder<'_, '_> {
             Type::Fun(params, ret) => (params.into_iter().map(|p| p.ty).collect(), *ret),
             _ => (Vec::new(), Type::Error),
         };
-        let patterns: Vec<&Pattern> = (function.params.iter())
+        let patterns: Vec<(&Pattern, bool)> = (function.params.iter())
             .filter_map(|p| match &p.kind {
-                ParamKind::Positional { pattern, .. } => Some(pattern),
+                ParamKind::Positional {
+                    pattern, mutable, ..
+                } => Some((pattern, *mutable)),
                 _ => None,
             })
             .collect();
@@ -475,12 +477,21 @@ impl Builder<'_, '_> {
         // `switch` reuses the variable a name already has (or-patterns).
         let outer_locals = self.locals.clone();
         let (acc_pattern, f_pattern) = match (acc, patterns.as_slice()) {
-            (Some(_), [acc, f]) => (Some(*acc), Some(*f)),
-            (None, [f]) => (None, Some(*f)),
+            (Some(_), [acc, (f, _)]) => (Some(*acc), Some(*f)),
+            (None, [(f, _)]) => (None, Some(*f)),
             _ => (None, None),
         };
-        if let (Some(pattern), Some(acc)) = (acc_pattern, acc) {
+        if let (Some((pattern, mutable)), Some(acc)) = (acc_pattern, acc) {
             let ty = param_tys.first().cloned().unwrap_or(Type::Error);
+            // `mut acc` changes in place, and the variable that it is may
+            // have another name, which keeps its value.
+            let acc = if mutable {
+                let own = self.var(self.vars[acc.0 as usize]);
+                self.push(Stmt::Assign(own, acc));
+                own
+            } else {
+                acc
+            };
             self.bind_pattern(pattern, acc, &ty);
         }
         let mut bound = None;
@@ -648,40 +659,70 @@ impl Builder<'_, '_> {
                 }
             }
         };
-        let record = (self.cx.checked.derive_attrs.get(&type_def))
-            .and_then(|records| {
-                records.iter().find(|r| {
-                    r.trait_def == read.trait_def && r.attr == read.attr && r.owner == owner
-                })
-            })
-            .cloned();
+        let record = (self.cx.checked.derive_attrs.get(&type_def)).and_then(|records| {
+            records
+                .iter()
+                .find(|r| r.trait_def == read.trait_def && r.attr == read.attr && r.owner == owner)
+        });
         let Some(record) = record else {
             return self.none_of(&ty, expr.span);
         };
         // The type's parameters, as this instance has them.
         let mut subst = self.subst.clone();
         for (var, arg) in record.params.iter().zip(&type_args) {
+            let arg = match arg {
+                Type::Con(TyCon::Option, held) if record.open_field == Some(*var) => &held[0],
+                _ => arg,
+            };
             subst.insert(*var, arg.clone());
         }
         let outer = std::mem::replace(&mut self.subst, subst);
-        let value = if self.cx.bodies.contains_key(&record.attr) {
-            let scheme = self.cx.checked.def_types[&record.attr].clone();
-            let used = hex_types::types::substitute(&record.ty, &self.subst);
-            let mut types = HashMap::new();
-            super::bind(&scheme.ty, &used, &mut types);
-            let func = self.cx.instance(record.attr, types, record.span);
-            let (params, ret) = match self.cx.unfold(&used) {
-                Type::Fun(params, ret) => (params, self.cx.ty(&ret, record.span)),
-                other => (Vec::new(), self.cx.ty(&other, record.span)),
-            };
-            let args = self.attribute_call_args(&record, &params);
-            self.let_(ret, Value::Call(func, args))
-        } else if let Some(&global) = self.cx.globals.get(&record.attr) {
-            let stored = self.cx.ty(&record.ty, record.span);
-            self.let_(stored, Value::Global(global))
-        } else {
-            self.unit()
+        // Its arguments are code of the file that has them, not the derive's.
+        let written = Some(self.cx.res.home_at(record.span));
+        let reader = std::mem::replace(&mut self.file, written);
+        self.cx.attributes.push(record);
+        // An attribute that is a function is called with what is written after
+        // its name. It need not have a body of its own: `let within = around`.
+        let used = hex_types::types::substitute(&record.ty, &self.subst);
+        let given = match &used {
+            Type::Fun(_, ret) if record.called => ret,
+            other => other,
         };
+        if self.cx.recheck {
+            // What the derive reads is what the attribute gives here.
+            let given = Type::Con(TyCon::Option, vec![given.clone()]);
+            self.cx.same_type(&given, &ty, expr.span);
+        }
+        let value = match &used {
+            Type::Fun(params, ret)
+                if record.called && self.cx.bodies.contains_key(&record.attr) =>
+            {
+                let scheme = self.cx.checked.def_types[&record.attr].clone();
+                let mut types = HashMap::new();
+                if let Some((var, ty)) = &record.field {
+                    let mut shown = Vec::new();
+                    hex_types::types::collect_vars(&scheme.ty, &mut shown);
+                    if !shown.contains(var) {
+                        types.insert(*var, hex_types::types::substitute(ty, &self.subst));
+                    }
+                }
+                let at = (record.span, self.file);
+                self.cx.bind_scheme(&scheme, &used, &mut types, at);
+                let func = self.cx.instance(record.attr, types, record.span);
+                let ret = self.cx.ty(ret, record.span);
+                let args = self.attribute_call_args(record, params);
+                self.let_(ret, Value::Call(func, args))
+            }
+            Type::Fun(params, ret) if record.called => {
+                let closure = self.value_of(&record.name(), record.attr);
+                let ret = self.cx.ty(ret, record.span);
+                let args = self.attribute_call_args(record, params);
+                self.let_(ret, Value::CallClosure(closure, args))
+            }
+            _ => self.value_of(&record.name(), record.attr),
+        };
+        self.cx.attributes.pop();
+        self.file = reader;
         self.subst = outer;
         self.some_of(&ty, value, expr.span)
     }

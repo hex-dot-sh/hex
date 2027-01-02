@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let rec xs = Some(f)\nand f = (n: int) => n\nlet g = () => {\n  let rec k = 5\n  k\n}\n\"#)"
+---
+xs: option<int => int>
+f: int => int
+g: () => int
+
+error: `xs` is not written as a function
+ --> test.hex:1:14
+  |
+1 | let rec xs = Some(f)
+  |              ^^^^^^^ `let rec` and its `and` define functions
+  |
+  = help: write a function, as in `let rec xs = n => ...`, or use `let` for a value that does not need itself
+
+error: `k` is not written as a function
+ --> test.hex:4:15
+  |
+4 |   let rec k = 5
+  |               ^ `let rec` and its `and` define functions
+  |
+  = help: write a function, as in `let rec k = n => ...`, or use `let` for a value that does not need itself

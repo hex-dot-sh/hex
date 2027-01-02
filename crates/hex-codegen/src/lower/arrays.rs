@@ -242,15 +242,14 @@ impl Builder<'_, '_> {
     /// order, of the array `items` had when the loop started.
     pub(super) fn each_loop(&mut self, pattern: &Pattern, items: &Expr, body: &Expr) -> VarId {
         let ty = self.type_at(items.span);
-        if let Type::Con(TyCon::Named(id), args) = &ty {
-            if self.cx.stdlib_name(*id) == Some(("Channel", "receiver")) {
-                let element = args[0].clone();
+        // A type with `impl Iterable` walks the array of its `toArray`
+        // (T101, D77), an `opaque` alias in its own file too.
+        let to_array = (self.cx).builtin_operation("Iterable", "toArray", &ty, items.span);
+        if to_array.is_none() {
+            if let Some(element) = self.received(&ty) {
                 return self.receive_loop(pattern, items, body, &ty, element);
             }
         }
-        // A type with `impl Iterable` walks the array of its `toArray`
-        // (T101, D77).
-        let to_array = self.own_operation("Iterable", "toArray", &ty, items.span);
         let (element, value) = match to_array {
             Some((func, Type::Fun(_, array))) => {
                 let Some(element) = self.cx.element_type(&array) else {
@@ -298,6 +297,19 @@ impl Builder<'_, '_> {
             else_: Vec::new(),
         });
         self.unit()
+    }
+
+    /// What the values of `ty` receive, if it is the receiver of a channel
+    /// or an alias of one.
+    fn received(&self, ty: &Type) -> Option<Type> {
+        let mut ty = ty.clone();
+        while let Type::Con(TyCon::Named(id), args) = &ty {
+            if self.cx.stdlib_name(*id) == Some(("Channel", "receiver")) {
+                return Some(args[0].clone());
+            }
+            ty = self.cx.named_by(&ty)?;
+        }
+        None
     }
 
     /// `for pattern in rx { body }` over the receiver of a channel: each

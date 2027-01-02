@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(r#\"module M = {\n  pub trait Mark = {\n    let mark: self => int\n  }\n  pub type t = int\n}\nmodule N = {\n  open M\n  pub let before: t = 1\n  pub type t = string\n  pub let after: t = \"s\"\n  pub trait Mark = {\n    let mark: self => string\n  }\n  impl Mark for int = {\n    let mark = n => `${n}`\n  }\n}\nlet marked = N.Mark.mark(1)\nlet text: N.t = N.after\nmodule P = {\n  include M\n  pub type t = string\n  pub trait Mark = {\n    let mark: self => string\n  }\n}\n\"#,\n&[],)"
+---
+loaded: [core/prelude.hex]
+marked: string
+text: string
+
+error: type `t` is defined twice
+  --> main.hex:23:12
+   |
+ 5 |   pub type t = int
+   |            - first defined here
+...
+23 |   pub type t = string
+   |            ^ defined again here
+   |
+   = help: rename one of them
+
+error: `Mark` is defined twice
+  --> main.hex:24:13
+   |
+ 2 |   pub trait Mark = {
+   |             ---- first defined here
+...
+24 |   pub trait Mark = {
+   |             ^^^^ defined again here
+   |
+   = help: rename one of them; traits and modules in one module need different names

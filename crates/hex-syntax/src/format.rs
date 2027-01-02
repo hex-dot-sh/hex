@@ -837,6 +837,17 @@ impl Formatter<'_> {
         }
     }
 
+    /// A statement of a block. One after another that starts with `-` has
+    /// parentheses: without them it is taken from the line before.
+    fn block_stmt(&mut self, (stmt, first): &(&Stmt, bool)) -> Doc {
+        match &stmt.kind {
+            StmtKind::Expr(e) if !first && starts_with_minus(e) => {
+                concat(vec![text("("), self.expr(e, TOP), text(")")])
+            }
+            _ => self.stmt(stmt),
+        }
+    }
+
     /// `{ stmts }`, on one line when it holds one statement that fits,
     /// unless `force`.
     fn block(&mut self, stmts: &[Stmt], span: Span, force: bool) -> Doc {
@@ -846,7 +857,10 @@ impl Formatter<'_> {
     /// A block without its own group, so that the blocks of an `if` break
     /// together.
     fn block_parts(&mut self, stmts: &[Stmt], span: Span, force: bool) -> Doc {
-        let body = self.lines(stmts, |s| s.span, Self::stmt, span.end);
+        let placed: Vec<(&Stmt, bool)> = (stmts.iter().enumerate())
+            .map(|(i, stmt)| (stmt, i == 0))
+            .collect();
+        let body = self.lines(&placed, |(s, _)| s.span, Self::block_stmt, span.end);
         if stmts.is_empty() && !body.is_empty_concat() {
             return concat(vec![
                 text("{"),
@@ -1072,7 +1086,15 @@ impl Formatter<'_> {
                 out.push_str(self.slice(e.span.start, e.span.end));
                 self.take_comments(e.span.start, e.span.end);
             } else {
-                out.push_str(&self.flat(e));
+                // Neither can one that takes several lines, a `switch` or a
+                // `try ... catch`.
+                let laid = self.flat(e);
+                let written = self.slice(e.span.start, e.span.end);
+                if laid.contains('\n') && !written.contains('\n') {
+                    out.push_str(written);
+                } else {
+                    out.push_str(&laid);
+                }
             }
             from = e.span.end;
         }
@@ -1456,7 +1478,11 @@ impl Formatter<'_> {
                         parts.push(text(" | "));
                     }
                     let doc = self.pattern(alternative);
-                    parts.push(if matches!(alternative.kind, PatternKind::As { .. }) {
+                    let grouped = matches!(
+                        alternative.kind,
+                        PatternKind::As { .. } | PatternKind::Or(_)
+                    );
+                    parts.push(if grouped {
                         concat(vec![text("("), doc, text(")")])
                     } else {
                         doc
@@ -1582,6 +1608,15 @@ fn where_doc(bounds: &[Bound]) -> Doc {
     ])))
 }
 
+/// Whether `expr` starts with a `-` as it is written.
+fn starts_with_minus(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Unary { op, .. } => *op == UnaryOp::Neg,
+        ExprKind::Binary { lhs, .. } => starts_with_minus(lhs),
+        _ => false,
+    }
+}
+
 /// Removes `return` from the last statement of every function body, where
 /// it adds nothing (§4): `return x` becomes `x`.
 fn strip_returns(module: &mut SourceModule) {
@@ -1632,14 +1667,18 @@ fn strip_expr(expr: &mut Expr) {
             }
             strip_expr(&mut function.body);
             if let ExprKind::Block(stmts) = &mut function.body.kind {
+                let alone = stmts.len() == 1;
                 if let Some(last) = stmts.last_mut() {
                     if let StmtKind::Expr(Expr {
-                        kind: ExprKind::Return(value @ Some(_)),
+                        kind: ExprKind::Return(value),
                         ..
                     }) = &mut last.kind
                     {
-                        let value = value.take().expect("a value");
-                        last.kind = StmtKind::Expr(*value);
+                        // `return -1` after another statement stays: `-1`
+                        // would go on from the line before.
+                        if let Some(value) = value.take_if(|v| alone || !starts_with_minus(v)) {
+                            last.kind = StmtKind::Expr(*value);
+                        }
                     }
                 }
             }

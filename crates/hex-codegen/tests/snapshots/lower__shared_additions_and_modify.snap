@@ -90,8 +90,9 @@ fn Shared.update<int>(v0: borrowed obj, v1: obj) -> i64 {
   v4: bool = not v3
   if v4 {
     dec v1
+    on panic dec v2
+    v6: unit = call Shared.again(v2)
     dec v2
-    v6: unit = call Shared.again()
     unwind
   } else {
     v8: unit = ()
@@ -111,8 +112,9 @@ fn Shared.modify<state, bool>(v0: borrowed obj, v1: obj) -> bool {
   v4: bool = not v3
   if v4 {
     dec v1
+    on panic dec v2
+    v6: unit = call Shared.again(v2)
     dec v2
-    v6: unit = call Shared.again()
     unwind
   } else {
     v8: unit = ()
@@ -148,31 +150,31 @@ fn Main.main.closure@6:28(v0: obj, v1: obj) -> obj {
     v7: obj = construct #0(v6, v1) drop drop(bool, obj)
     return v7
   } else {
-    v9: unit = ()
-    v5 = v9
+    v10: unit = ()
+    v5 = v10
   }
-  v10: i64 = field v1.0
-  v11: i64 = 1
+  v11: i64 = field v1.0
+  v12: i64 = 1
   on panic dec v1
-  v12: i64 = add v10, v11 at 8:23
-  v13: bool = runtime hex_is_unique(v1)
-  if v13 {
+  v13: i64 = add v11, v12 at 8:23
+  v14: bool = runtime hex_is_unique(v1)
+  if v14 {
   } else {
-    v14: i64 = field v1.0
-    v20: bool = runtime hex_is_unique(v1)
-    if v20 {
+    v15: i64 = field v1.0
+    v21: bool = runtime hex_is_unique(v1)
+    if v21 {
       free v1
     } else {
       dec v1
     }
-    v15: obj = construct #0(v14)
-    v1 = v15
+    v16: obj = construct #0(v15)
+    v1 = v16
   }
-  store v1.0 = v12
-  v16: unit = ()
-  v17: bool = true
-  v18: obj = construct #0(v17, v1) drop drop(bool, obj)
-  return v18
+  store v1.0 = v13
+  v17: unit = ()
+  v18: bool = true
+  v19: obj = construct #0(v18, v1) drop drop(bool, obj)
+  return v19
 }
 
 extern fn drop(bool, obj)(v0: obj, v1: u64) -> unit {
@@ -196,14 +198,14 @@ extern fn drop(bool, obj)(v0: obj, v1: u64) -> unit {
   return v2
 }
 
-fn Shared.again() -> unit {
-  v0: bool = runtime hex_shared_reentered()
-  if v0 {
-    v1: obj = str1
-    on panic dec v1
-    panic v1 at 70:5
+fn Shared.again(v0: borrowed obj) -> unit {
+  v1: bool = runtime hex_shared_reentered(v0)
+  if v1 {
+    v2: obj = str1
+    on panic dec v2
+    panic v2 at 70:5
   } else {
-    v4: unit = ()
-    return v4
+    v5: unit = ()
+    return v5
   }
 }

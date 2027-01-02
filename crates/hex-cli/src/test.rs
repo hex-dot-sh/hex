@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::Opt;
+use hex_runtime::note::Note;
 use hex_syntax::{parse, Diagnostic, SourceFile};
 use hex_types::loader::Mounts;
 use hex_types::{check, resolve_program, resolve_tests_with, DirLoader, Modules, PackageLoader};
@@ -225,6 +226,7 @@ fn run_here(args: &[String]) -> ExitCode {
     let listed = Modules::read(&src);
     let mut misnamed = listed.old_test_errors(&src);
     misnamed.extend(listed.twice_errors(&src));
+    misnamed.extend(listed.hidden_test_errors(&src, &pkg.mounts));
     if !misnamed.is_empty() {
         for error in &misnamed {
             eprintln!("hex: {error}");
@@ -352,18 +354,80 @@ fn run_here(args: &[String]) -> ExitCode {
     if let Some(fuzztime) = &fuzztime {
         command.arg("-fuzztime").arg(fuzztime);
     }
-    let status = command.status();
+    let ended = run_program(command, temp.path(), "run the tests");
     let _ = std::fs::remove_file(&binary);
-    match status {
-        Ok(status) => match status.code() {
-            Some(0) => ExitCode::SUCCESS,
-            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
-            None => ExitCode::from(FAILED),
-        },
+    ended
+}
+
+/// Runs a test program, which has `temp` for its note, and gives the status
+/// of `hex`. What the program ended with is that of its tests only when they
+/// were done (D500).
+pub(crate) fn run_program(mut command: Command, temp: &Path, what: &str) -> ExitCode {
+    // No name of a program, which has no dot: on Linux a program that runs
+    // cannot be written.
+    let note = temp.join("done.note");
+    let status = match command.arg("-note").arg(&note).status() {
+        Ok(status) => status,
         Err(e) => {
-            eprintln!("hex: cannot run the tests: {}", cli::io_text(&e));
-            ExitCode::from(FAILED)
+            eprintln!("hex: cannot {what}: {}", cli::io_text(&e));
+            return ExitCode::from(FAILED);
         }
+    };
+    let said = hex_runtime::note::read(&note);
+    let _ = std::fs::remove_file(&note);
+    let done = match said {
+        Some(Note::Done(status)) => Some(status),
+        _ => None,
+    };
+    match status.code() {
+        Some(0) if done == Some(0) => return ExitCode::SUCCESS,
+        // A crate had it end with 0 after all: the tests said what failed.
+        Some(0) if done.is_some() => {}
+        Some(0) => eprintln!(
+            "hex: the test program ended before its tests were done; a native crate may have called `exit`"
+        ),
+        // It said itself why: a test that failed, or a panic.
+        Some(code) if done == Some(code) => {}
+        Some(code) => {
+            let when = if done.is_some() { "after" } else { "before" };
+            eprintln!("hex: the test program ended with status {code} {when} its tests were done")
+        }
+        // It said nothing itself: a fault, or somebody stopped it.
+        None => eprintln!("hex: the test program did not end by itself: {status}"),
+    }
+    if let Some(Note::Fuzzed { folder, input }) = said.filter(|_| !was_stopped(status)) {
+        let (path, kept) = hex_runtime::fuzz::keep(&folder, &input);
+        let values: Vec<&str> = input.lines().skip(1).collect();
+        eprintln!("    input: {}", values.join(", "));
+        match kept {
+            Ok(()) => eprintln!(
+                "    kept as {}; `hex test` runs it from now on",
+                path.display()
+            ),
+            Err(e) => eprintln!("    cannot keep it as {}: {e}", path.display()),
+        }
+    }
+    let code = status.code().filter(|code| *code != 0);
+    let code = code.or(done.filter(|_| status.code().is_some()));
+    ExitCode::from(code.map_or(FAILED, |code| u8::try_from(code).unwrap_or(FAILED)))
+}
+
+/// Whether somebody stopped the program, rather than what it ran.
+fn was_stopped(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // Those of a fault are SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGBUS and
+        // SIGSEGV; the number of SIGBUS is not the same everywhere.
+        const FAULTS: [i32; 7] = [4, 5, 6, 7, 8, 10, 11];
+        status
+            .signal()
+            .is_some_and(|signal| !FAULTS.contains(&signal))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        false
     }
 }
 
@@ -468,14 +532,7 @@ fn select<'a>(
 /// Whether `text` is a `-benchtime`: a count such as `100x`, or a positive
 /// number with `ns`, `us`, `ms`, `s` or `m`, as the runner reads it.
 fn is_benchtime(text: &str) -> bool {
-    if let Some(count) = text.strip_suffix('x') {
-        return count.parse::<u64>().is_ok_and(|n| n > 0);
-    }
-    ["ns", "us", "ms", "s", "m"].iter().any(|unit| {
-        text.strip_suffix(unit)
-            .and_then(|n| n.parse::<f64>().ok())
-            .is_some_and(|n| n > 0.0 && n.is_finite())
-    })
+    hex_runtime::bench::parse_benchtime(text).is_some()
 }
 
 fn usage(message: &str) -> ExitCode {
@@ -562,7 +619,7 @@ pub(crate) fn build_tests(
     name: &str,
     binary: &Path,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
     build: Build,
     adjust: &mut dyn FnMut(&mut hex_types::Resolution) -> bool,
 ) -> Result<bool, u8> {
@@ -605,6 +662,10 @@ pub(crate) fn build_tests(
     if errors + more > 0 {
         return Err(build::failed(label, errors + more));
     }
+    crate::native::as_read(natives, res.files.iter().map(|f| &f.file)).map_err(|message| {
+        eprintln!("hex: {message}");
+        FAILED
+    })?;
     if !adjust(&mut res) {
         return Ok(false);
     }

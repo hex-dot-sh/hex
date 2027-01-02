@@ -24,6 +24,7 @@ mod fresh;
 mod link;
 mod lsp;
 mod migrations;
+mod names;
 mod native;
 mod new;
 mod package;

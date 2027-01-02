@@ -1,0 +1,97 @@
+# The runtime, and programs that Hex compiles, under AddressSanitizer
+# (scripts/asan.sh, D421): a read or write of memory that was freed, or that
+# is not the program's, fails here though nothing crashes.
+#
+# - Every push to main and every pull request that touches the compiler, the
+#   runtime or the stdlib. The random programs have the same seeds each time,
+#   so a failure there comes from the change.
+# - By hand, for more random programs, or from another seed:
+#
+#     gh workflow run asan.yml --ref <branch> -f seeds=200 -f start=5000
+name: ASan
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'crates/**'
+      - 'lib/**'
+      - 'examples/**'
+      - 'scripts/asan.sh'
+      - 'scripts/asan/**'
+      - 'scripts/fuzz/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/asan.yml'
+      - '.github/actions/**'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: How many random programs of each kind
+        default: '15'
+      start:
+        description: The first seed
+        default: '1'
+
+permissions:
+  contents: read
+
+# As in fuzz.yml: a newer push stops the run of the older one, except on
+# `main`; runs by hand never stop.
+concurrency:
+  group: asan-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  RUSTUP_TOOLCHAIN: 1.101.0
+
+jobs:
+  asan:
+    name: ${{ matrix.part }} ${{ matrix.share }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm]
+        part: [runtime, fuzz]
+        include:
+          # In shares, so that a pull request has its answer within half an
+          # hour.
+          - { os: ubuntu-24.04-arm, part: debug, share: 1/2 }
+          - { os: ubuntu-24.04-arm, part: debug, share: 2/2 }
+          - { os: ubuntu-24.04-arm, part: release, share: 1/3 }
+          - { os: ubuntu-24.04-arm, part: release, share: 2/3 }
+          - { os: ubuntu-24.04-arm, part: release, share: 3/3 }
+          # What differs between the processors: how the runtime switches
+          # stacks and unwinds them, and the code the compiler writes.
+          - { os: ubuntu-24.04, part: runtime }
+          - { os: ubuntu-24.04, part: fuzz }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache: asan
+      - name: Run
+        env:
+          PART: ${{ matrix.part }}
+          HEX_ASAN_SHARE: ${{ matrix.share }}
+          HEX_ASAN_SEEDS: ${{ inputs.seeds || '15' }}
+          HEX_ASAN_START: ${{ inputs.start || '1' }}
+        run: scripts/asan.sh "$PART"
+      - name: Reports, and programs that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: asan-${{ matrix.part }}-${{ matrix.os }}-${{ strategy.job-index }}
+          path: |
+            target/asan/reports
+            target/asan/fuzz
+          if-no-files-found: ignore

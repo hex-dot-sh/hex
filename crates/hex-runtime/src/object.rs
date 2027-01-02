@@ -26,10 +26,12 @@
 //! [`hex_share`] never visits them again.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{fence, AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::pool::{self, Pool};
 use crate::string::is_inline;
+use crate::sync::atomic::{fence, AtomicU64};
+use crate::sync::locals;
 use crate::task;
 
 // The functions every allocation and release goes through each start a
@@ -176,9 +178,22 @@ pub const SHARED: u64 = 1 << 62;
 /// # Safety
 ///
 /// `object` must be a live object.
+#[cfg(not(feature = "loom"))]
+#[inline]
 pub unsafe fn count_word(object: *const Header) -> &'static AtomicU64 {
     // SAFETY: `rc` is the first field, a `u64`, as an `AtomicU64` is.
     unsafe { &*(object as *const AtomicU64) }
+}
+
+/// As above, from where a model keeps it.
+///
+/// # Safety
+///
+/// `object` must be a live object.
+#[cfg(feature = "loom")]
+#[track_caller]
+pub unsafe fn count_word(object: *const Header) -> std::rc::Rc<AtomicU64> {
+    crate::sync::objects::count(object as usize, (*object).rc)
 }
 
 /// Whether anything counts the objects made and freed on the heap: the
@@ -376,6 +391,8 @@ pub unsafe extern "C" fn hex_alloc_heap_fields(size: u64, drop: Option<DropFn>) 
 unsafe fn on_heap(memory: *mut u8, size: u64, drop: Option<DropFn>) -> *mut Header {
     let object = memory as *mut Header;
     object.write(Header { rc: 1, size, drop });
+    #[cfg(feature = "loom")]
+    crate::sync::objects::made(object as usize);
     if WATCHED.load(Ordering::Relaxed) {
         made(size);
     }
@@ -601,7 +618,7 @@ pub unsafe fn dec_all(elements: &[*mut Header]) {
     }
 }
 
-thread_local! {
+locals! {
     /// Whether this thread is in [`hex_share`]'s loop.
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Objects still to mark as shared.
@@ -668,6 +685,8 @@ unsafe fn free(pool: *mut Pool, object: *mut Header) {
         crate::arena::released(object);
         return;
     }
+    #[cfg(feature = "loom")]
+    crate::sync::objects::freed(object as usize);
     give_back(pool, object, size);
     if WATCHED.load(Ordering::Relaxed) {
         freed();
@@ -865,6 +884,8 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
         crate::arena::released(object);
         return;
     }
+    #[cfg(feature = "loom")]
+    crate::sync::objects::freed(object as usize);
     let pool = (*task::running_header()).pool;
     let pool = if (*pool).none { pool::mine() } else { pool };
     give_back(pool, object, size);
@@ -882,7 +903,11 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/object.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;

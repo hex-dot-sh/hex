@@ -26,7 +26,8 @@
 //!   arguments, and arithmetic, comparisons and reads of constants. Its
 //!   variable is set once and nothing changes its object in place.
 //! - **Pure:** a function whose statements, and the functions it calls,
-//!   call no closure, read no top-level value, set none, and call only the
+//!   call no closure, read no top-level value and no variable a closure
+//!   changes, set no top-level value, and call only the
 //!   runtime functions of [`pure_runtime`]: strings, numbers, arrays and
 //!   bytes the function holds. IO, time, randomness, tasks, `Shared` and
 //!   channels are not pure.
@@ -38,6 +39,10 @@
 //! The runtime keeps no value that reaches more than
 //! `hex_runtime::once::LIMIT` objects: such a call is computed each time
 //! it is reached, as before.
+//!
+//! This comes before [`crate::inline`], which calls closures by name: only
+//! a closure can change a variable of the function it is in, and one is
+//! still called through its address here, which is not pure.
 //!
 //! `main`, and the other functions the runtime starts, run once: what
 //! they compute is left as it is, as keeping it would only cost.
@@ -128,7 +133,10 @@ fn pure_functions(program: &Program) -> Vec<bool> {
                 Stmt::Let(_, value) => match value {
                     Value::Call(g, _) | Value::Borrow(g, _) => calls[i].push(*g),
                     Value::Runtime(symbol, _) if !pure_runtime(symbol) => ok = false,
-                    Value::CallClosure(..) | Value::Global(_) | Value::CoverCounters => {
+                    Value::CallClosure(..)
+                    | Value::Global(_)
+                    | Value::Unbox(_)
+                    | Value::CoverCounters => {
                         ok = false;
                     }
                     _ => {}
@@ -438,6 +446,7 @@ impl<'a> Pass<'a> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         Some((slot, func))
     }
@@ -593,6 +602,7 @@ fn quiet(value: &Value) -> bool {
         | Value::Tag(_)
         | Value::Bare(..)
         | Value::Field(..)
+        | Value::Unbox(_)
         | Value::Length(_)
         | Value::Compare(..)
         | Value::Table(_)
@@ -604,7 +614,7 @@ fn quiet(value: &Value) -> bool {
 
 fn drop_gone(stmts: &mut Vec<Stmt>, gone: &HashSet<VarId>) {
     stmts.retain(|stmt| match stmt {
-        Stmt::Let(v, _) | Stmt::StoreElement(v, ..) | Stmt::Shape(v, _) => !gone.contains(v),
+        Stmt::Let(v, _) | Stmt::StoreElement(v, ..) | Stmt::Shape(v, ..) => !gone.contains(v),
         _ => true,
     });
     for stmt in stmts {

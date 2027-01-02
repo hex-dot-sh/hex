@@ -106,8 +106,9 @@ let advanceRaw: Duration.t => int
 `f` and the tasks it starts, `now`, `since`, `Date.make` and the times
 of `Log` stand still until `advance` moves them. `Task.sleep` lets its
 time pass on that clock at once, and the time of `Task.timeout` is up
-when the clock gets there. No other task sees it. It returns what `f`
-returns. A panic inside `f` is still a panic.
+when the clock gets there. No other task sees it. `Dns` and `Postgres`
+wait for the network by the real clock. It returns what `f` returns. A
+panic inside `f` is still a panic.
 
 ## Examples
 

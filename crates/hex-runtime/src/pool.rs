@@ -22,17 +22,20 @@
 //!
 //! While objects are counted or profiled ([`plain`]), each one goes
 //! through the runtime: the task's header then points at [`NONE`], whose
-//! lists stay empty.
+//! lists stay empty. So it is with AddressSanitizer and in loom's models,
+//! where each object is a block of its own besides, for them to watch
+//! ([`take`]).
 
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
-use std::time::Instant;
 
 use crate::object::Header;
-use crate::task::{TaskHeader, SLICE};
+use crate::sync::atomic::{AtomicPtr, Ordering};
+use crate::sync::locals;
+use crate::task::TaskHeader;
 
 /// The size of the largest object a slab holds.
 pub const LARGEST: usize = 512;
@@ -173,9 +176,6 @@ pub struct Pool {
     pub(crate) pending: *mut Header,
     /// The header of the task the thread runs; null when it runs none.
     pub(crate) header: *mut TaskHeader,
-    /// When the task the thread runs first used up its budget since it
-    /// started here (D30).
-    slice: Option<Instant>,
     /// The slabs of each size that have something free.
     slabs: [*mut Slab; CLASSES],
     /// Empty slabs, and how many there are.
@@ -192,26 +192,40 @@ pub struct Pool {
 struct Remote(AtomicPtr<Chain>);
 
 impl Pool {
+    #[cfg(not(feature = "loom"))]
     const fn new(none: bool) -> Pool {
+        Pool::with(none, AtomicPtr::new(null_mut()))
+    }
+
+    /// Loom's atomics are no constants.
+    #[cfg(feature = "loom")]
+    fn new(none: bool) -> Pool {
+        Pool::with(none, AtomicPtr::new(null_mut()))
+    }
+
+    const fn with(none: bool, remote: AtomicPtr<Chain>) -> Pool {
         Pool {
             free: [null_mut(); CLASSES],
             dropping: false,
             none,
             pending: null_mut(),
             header: null_mut(),
-            slice: None,
             slabs: [null_mut(); CLASSES],
             empty: null_mut(),
             empties: 0,
             leaving: null_mut(),
-            remote: Remote(AtomicPtr::new(null_mut())),
+            remote: Remote(remote),
         }
     }
 }
 
-thread_local! {
+locals! {
     /// The pool of this thread; null before it needs one and once it ends.
     static MINE: Cell<*mut Pool> = const { Cell::new(null_mut()) };
+}
+
+#[cfg(not(feature = "loom"))]
+thread_local! {
     /// Leaves the pool to another thread as this one ends.
     static AT_END: AtEnd = const { AtEnd };
 }
@@ -232,18 +246,38 @@ fn idle() -> std::sync::MutexGuard<'static, Vec<Idle>> {
 
 /// The pool of every task while [`plain`] holds: nothing is ever in it,
 /// and nothing writes it.
+#[cfg(not(feature = "loom"))]
 struct Empty(UnsafeCell<Pool>);
 
 // SAFETY: never written (see [`NONE`]).
+#[cfg(not(feature = "loom"))]
 unsafe impl Sync for Empty {}
 
+#[cfg(not(feature = "loom"))]
 static NONE: Empty = Empty(UnsafeCell::new(Pool::new(true)));
+
+/// The pool that the header of a task points at while `pool` is its
+/// thread's.
+#[cfg(not(feature = "loom"))]
+fn seen(pool: *mut Pool) -> *mut Pool {
+    if plain() {
+        NONE.0.get()
+    } else {
+        pool
+    }
+}
+
+/// Models run no compiled code.
+#[cfg(feature = "loom")]
+fn seen(pool: *mut Pool) -> *mut Pool {
+    pool
+}
 
 static PLAIN: AtomicBool = AtomicBool::new(false);
 
 /// Whether every object goes through the runtime.
 fn plain() -> bool {
-    PLAIN.load(Ordering::Relaxed)
+    cfg!(feature = "asan") || PLAIN.load(Ordering::Relaxed)
 }
 
 /// Sends every object through the runtime from here on: before tasks run,
@@ -254,13 +288,15 @@ pub fn make_plain() {
     unsafe {
         let header = (*mine()).header;
         if !header.is_null() {
-            (*header).pool = NONE.0.get();
+            (*header).pool = seen(mine());
         }
     }
 }
 
+#[cfg(not(feature = "loom"))]
 struct AtEnd;
 
+#[cfg(not(feature = "loom"))]
 impl Drop for AtEnd {
     fn drop(&mut self) {
         let pool = MINE.replace(null_mut());
@@ -277,7 +313,7 @@ impl Drop for AtEnd {
 /// a switch.
 #[inline(never)]
 pub fn mine() -> *mut Pool {
-    let pool = MINE.get();
+    let pool = MINE.with(Cell::get);
     if pool.is_null() {
         return first();
     }
@@ -292,9 +328,11 @@ fn first() -> *mut Pool {
         Some(Idle(pool)) => pool,
         None => Box::into_raw(Box::new(Pool::new(false))),
     };
-    MINE.set(pool);
+    MINE.with(|mine| mine.set(pool));
     // Registers it. In a thread that is ending already the pool is lost,
-    // which costs its memory and nothing else.
+    // which costs its memory and nothing else. So it is in a model, whose
+    // atomics are of no use to the next run.
+    #[cfg(not(feature = "loom"))]
     AT_END.try_with(|_| ()).ok();
     pool
 }
@@ -308,18 +346,9 @@ fn first() -> *mut Pool {
 pub(crate) unsafe fn enter(header: *mut TaskHeader) -> *mut TaskHeader {
     let pool = mine();
     if !header.is_null() {
-        (*header).pool = if plain() { NONE.0.get() } else { pool };
+        (*header).pool = seen(pool);
     }
-    (*pool).slice = None;
     std::mem::replace(&mut (*pool).header, header)
-}
-
-/// Whether the running task, which has used up its budget, has run for
-/// [`SLICE`] since the first time it did, so others get their turn.
-pub(crate) fn slice_is_over() -> bool {
-    // SAFETY: this thread's pool.
-    let slice = unsafe { &mut (*mine()).slice };
-    slice.get_or_insert_with(Instant::now).elapsed() >= SLICE
 }
 
 /// The list for objects of `size` bytes, at most [`LARGEST`].
@@ -333,16 +362,20 @@ pub const fn class(size: usize) -> usize {
 /// # Safety
 ///
 /// `pool` must be this thread's, and `size` from 8 to [`LARGEST`].
+#[cfg(any(feature = "asan", feature = "loom"))]
+pub(crate) unsafe fn take(_pool: *mut Pool, size: usize) -> *mut u8 {
+    crate::alloc::piece(size)
+}
+
+/// As above, from the pool's list.
+///
+/// # Safety
+///
+/// As above.
+#[cfg(not(any(feature = "asan", feature = "loom")))]
 #[inline(always)]
 pub(crate) unsafe fn take(pool: *mut Pool, size: usize) -> *mut u8 {
-    debug_assert!((8..=LARGEST).contains(&size) && !(*pool).none);
-    let list = &mut (*pool).free[class(size)];
-    let first = *list;
-    if first.is_null() {
-        return refill(pool, class(size));
-    }
-    *list = (*first).next;
-    first.cast()
+    take_from(pool, size)
 }
 
 /// Gives back an object of [`take`].
@@ -353,6 +386,29 @@ pub(crate) unsafe fn take(pool: *mut Pool, size: usize) -> *mut u8 {
 /// again.
 #[inline(always)]
 pub(crate) unsafe fn give(pool: *mut Pool, memory: *mut u8) {
+    if cfg!(any(feature = "asan", feature = "loom")) {
+        return crate::alloc::free_object(memory);
+    }
+    give_to(pool, memory);
+}
+
+/// [`take`], of a slab always.
+#[inline(always)]
+#[cfg_attr(any(feature = "asan", feature = "loom"), allow(dead_code))]
+unsafe fn take_from(pool: *mut Pool, size: usize) -> *mut u8 {
+    debug_assert!((8..=LARGEST).contains(&size) && !(*pool).none);
+    let list = &mut (*pool).free[class(size)];
+    let first = *list;
+    if first.is_null() {
+        return refill(pool, class(size));
+    }
+    *list = (*first).next;
+    first.cast()
+}
+
+/// [`give`], for an object of [`take_from`].
+#[inline(always)]
+unsafe fn give_to(pool: *mut Pool, memory: *mut u8) {
     let slab = slab_of(memory);
     if (*slab).owner != pool {
         return give_remote(pool, slab, memory.cast());
@@ -629,7 +685,11 @@ pub(crate) fn sleeping() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/pool.rs"]
+mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
 
@@ -672,7 +732,7 @@ mod tests {
                 let mut objects: Vec<*mut u8> = Vec::new();
                 for round in 0..3 {
                     for i in 0..5000 {
-                        let object = take(pool.0, size);
+                        let object = take_from(pool.0, size);
                         assert_eq!(object as usize % 8, 0);
                         object.write_bytes((i % 251) as u8, size);
                         objects.push(object);
@@ -691,11 +751,11 @@ mod tests {
                         if round == 0 && i % 2 == 0 {
                             keep.push((i, object));
                         } else {
-                            give(pool.0, object);
+                            give_to(pool.0, object);
                         }
                     }
                     for (_, object) in keep {
-                        give(pool.0, object);
+                        give_to(pool.0, object);
                     }
                 }
                 // The one whose objects are in the pool's list.
@@ -709,7 +769,7 @@ mod tests {
         let pool = Own::new();
         // SAFETY: as above.
         unsafe {
-            let objects: Vec<_> = (0..20_000).map(|_| take(pool.0, 64)).collect();
+            let objects: Vec<_> = (0..20_000).map(|_| take_from(pool.0, 64)).collect();
             let slabs = |o: &[*mut u8]| {
                 let mut s: Vec<_> = o.iter().map(|o| slab_of(*o) as usize).collect();
                 s.sort_unstable();
@@ -718,15 +778,15 @@ mod tests {
             };
             let before = slabs(&objects);
             for object in objects.iter().step_by(2) {
-                give(pool.0, *object);
+                give_to(pool.0, *object);
             }
-            let again: Vec<_> = (0..10_000).map(|_| take(pool.0, 64)).collect();
+            let again: Vec<_> = (0..10_000).map(|_| take_from(pool.0, 64)).collect();
             assert!(slabs(&again).iter().all(|s| before.contains(s)));
             for object in again
                 .into_iter()
                 .chain(objects.into_iter().skip(1).step_by(2))
             {
-                give(pool.0, object);
+                give_to(pool.0, object);
             }
         }
     }
@@ -738,21 +798,22 @@ mod tests {
         // pool is looked at again.
         unsafe {
             for _ in 0..20 {
-                let objects: Vec<usize> = (0..4000).map(|_| take(pool.0, 48) as usize).collect();
+                let objects: Vec<usize> =
+                    (0..4000).map(|_| take_from(pool.0, 48) as usize).collect();
                 std::thread::scope(|s| {
                     for part in objects.chunks(1000) {
                         s.spawn(move || {
                             for object in part {
-                                give(mine(), *object as *mut u8);
+                                give_to(mine(), *object as *mut u8);
                             }
                             sleeping();
                         });
                     }
                     // Meanwhile the owner goes on.
                     for _ in 0..10 {
-                        let own: Vec<_> = (0..1000).map(|_| take(pool.0, 48)).collect();
+                        let own: Vec<_> = (0..1000).map(|_| take_from(pool.0, 48)).collect();
                         for object in own {
-                            give(pool.0, object);
+                            give_to(pool.0, object);
                         }
                     }
                 });
@@ -765,14 +826,14 @@ mod tests {
     fn a_thread_that_ends_leaves_its_pool() {
         let made = std::thread::spawn(|| {
             // SAFETY: this thread's pool.
-            let object = unsafe { take(mine(), 48) };
+            let object = unsafe { take_from(mine(), 48) };
             (object as usize, mine() as usize)
         });
         let (object, pool) = made.join().unwrap();
         // SAFETY: the object is still live, and freed once.
         unsafe {
             assert_eq!((*slab_of(object as *mut u8)).owner as usize, pool);
-            give(mine(), object as *mut u8);
+            give_to(mine(), object as *mut u8);
         }
         resting();
     }

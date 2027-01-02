@@ -22,7 +22,7 @@ use hex_types::reflect::{Const as Computed, TextForm};
 use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::{I64, U64};
-use super::{slots, Builder, Lowerer};
+use super::{slots, Builder, FieldInfo, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 const I32: Ty = Ty::Int {
@@ -102,6 +102,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let name = self.program.functions[func.0 as usize].name.clone();
@@ -140,6 +141,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let name = self.program.functions[func.0 as usize].name.clone();
@@ -219,6 +221,23 @@ impl Builder<'_, '_> {
                 self.construct_fields(tag, values)
             }
         }
+    }
+
+    /// The name and the JSON key of each field of the record `ty`, one after
+    /// the other in an `array<string>`; empty when it does not derive
+    /// `Json`.
+    pub(super) fn field_keys(&mut self, ty: &Type, at: Span) -> VarId {
+        let fields = match self.cx.unfold(ty) {
+            Type::Con(TyCon::Named(id), _) => self.cx.checked.json.get(&id).cloned(),
+            _ => None,
+        };
+        let texts = fields
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|field| [&field.name, &field.key])
+            .map(|text| self.text_const(text))
+            .collect();
+        self.array_of(&string(), texts, at)
     }
 
     /// A new array of `element`s holding `values`.
@@ -314,7 +333,8 @@ impl Builder<'_, '_> {
                         for (j, field) in fields.iter().enumerate() {
                             let index = s.int_const(I64, j as i128);
                             let text = s.let_(Ty::Obj, Value::Element(texts, index));
-                            values.push(s.read_field(text, &field.ty, field.optional, &wanted, at));
+                            let optional = s.may_be_left_out(field);
+                            values.push(s.read_field(text, &field.ty, optional, &wanted, at));
                         }
                         s.construct_fields(tag, values)
                     }
@@ -325,6 +345,12 @@ impl Builder<'_, '_> {
         }
         let none = self.none_of(&wanted, at);
         self.leave(Stmt::Return(none));
+    }
+
+    /// Whether `field` holds an `option`: `w: option<int>` is the same as
+    /// `w?: int` here (D335).
+    fn may_be_left_out(&self, field: &FieldInfo) -> bool {
+        field.optional || matches!(self.cx.unfold(&field.ty), Type::Con(TyCon::Option, _))
     }
 
     /// The value of a field of type `ty` (`option<...>` when `optional`)
@@ -455,7 +481,8 @@ impl Builder<'_, '_> {
                     let places = slots(&stored);
                     for (j, field) in fields.iter().enumerate() {
                         let part = s.field(value, places[j], stored[j]);
-                        items.push(s.field_text(part, &field.ty, field.optional, at));
+                        let optional = s.may_be_left_out(field);
+                        items.push(s.field_text(part, &field.ty, optional, at));
                     }
                 }
                 let array = s.array_of(&texts, items, at);

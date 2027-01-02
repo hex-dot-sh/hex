@@ -34,15 +34,23 @@ type outcome<'a> = Failed | Done('a) | TimedOut
 let runScope: (scope => outcome<'a>) => outcome<'a>
 // Starts the closure on a new task of the scope; gives its number there,
 // or -1 when the scope has ended.
+@onTask(1)
 let spawnRaw: (scope, () => outcome<'a>) => int
-// The outcome of a task of the scope, once it has finished; `Failed` as
-// soon as any task of the scope panicked.
+// The same for a task whose outcome nobody asks for: it leaves nothing in the
+// scope, which may start such tasks without end. Gives no number, but 0.
+@onTask(1)
+let startRaw: (scope, () => outcome<'a>) => int
+// The outcome of a task that `spawnRaw` started, once it has finished;
+// `Failed` as soon as any task of the scope panicked.
 let awaitRaw: (scope, int) => outcome<'a>
 // Runs the closure on this task, cancelled after the milliseconds.
 let runTimed: (() => outcome<'a>, int) => outcome<'a>
 // Runs the closure on this task; `Failed` when it panicked or was
 // cancelled.
 let runCaught: (() => outcome<'a>) => outcome<'a>
+// The same, but a cancelled task stops in the closure only where it waits,
+// and not where its turn ends, which may be in any call or loop.
+let runSteady: (() => outcome<'a>) => outcome<'a>
 // Sleeps for the milliseconds; gives whether the task was cancelled.
 let sleepRaw: int => bool
 // Unwinds with the panic the runtime gave with `Failed`, or for the
@@ -52,6 +60,10 @@ let rethrow: () => 'a
 // unwinding for it.
 let panicked: () => bool
 let panicMessage: () => string
+// All that is printed of the panic, which goes on; and the panic that had
+// this message and this text again, for `rethrow`.
+let panicText: () => string
+let panicAgain: (string, string) => unit
 
 let value = (outcome: outcome<'a>): 'a =>
   switch outcome {
@@ -96,7 +108,7 @@ Shared.get(seen) == 1
 */
 @onTask(1)
 pub let spawn = (s: scope, f: () => unit): unit => {
-  if spawnRaw(s, () => Done(f())) == -1 {
+  if startRaw(s, () => Done(f())) == -1 {
     panic("Task.spawn: this Task.scope has already returned")
   }
 }
@@ -135,6 +147,11 @@ pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => scope(s => {
 /**
 `timeout(~ms, f)` runs `f` and returns `Error(Timeout)` if it has not finished after `ms` milliseconds; `f` is then cancelled.
 
+A read that `f` ends with loses nothing when the time is up just then;
+one that `f` does something with may. So it is with a call that cannot be
+cut, such as a statement of SQLite or a `blocking` export of a crate: what
+`f` ends with is given, also when it came long after the time was up.
+
 ## Examples
 
 ```hex
@@ -144,7 +161,20 @@ Task.timeout(~ms=10, () => Task.sleep(~ms=2000)) == Error(Timeout)
 */
 @onTask(0)
 pub let timeout = (~ms: int, f: () => 'a): result<'a, taskError> =>
-  switch runTimed(() => Done(f()), ms) {
+  switch runTimed(() => Done(f()), if ms < 0 { 0 } else { ms }) {
+  | Done(v) => Ok(v)
+  | TimedOut => Error(Timeout)
+  | Failed => rethrow()
+  }
+
+// `timeout` by the real clock, also inside `Time.withFixed`: for what comes
+// over the network, which that clock does not stop.
+@onTask(0)
+pub(package) let realTimeout = (
+  ~ms: int,
+  f: () => 'a,
+): result<'a, taskError> =>
+  switch runTimed(() => Done(f()), if ms < 0 { -1 } else { -1 - ms }) {
   | Done(v) => Ok(v)
   | TimedOut => Error(Timeout)
   | Failed => rethrow()
@@ -181,3 +211,42 @@ pub let isolate = (f: () => 'a): result<'a, panic> => {
   | _ => if panicked() { Error({message: panicMessage()}) } else { rethrow() }
   }
 }
+
+// Runs `f`, which takes something, such as a connection of a pool, and
+// gives it back: a cancelled task stops in it only where it waits. What it
+// runs in between is given to `undoing`, and stops as anything else.
+@onTask(0)
+pub(package) let steady = (f: () => 'a): 'a => value(runSteady(() => Done(f())))
+
+// Starts `f` on a task of its own, in no scope: nothing waits for it but the
+// end of the program, and it goes on when the task that started it is
+// cancelled. It is for what a cancelled task leaves to be done elsewhere, as
+// `undo` below may not wait, and does not take longer than a few seconds.
+// When no task can start, `f` does not run.
+@onTask(0)
+pub(package) let apart = (f: () => unit): unit => {
+  let _ = startRaw(0, () => Done(f()))
+}
+
+// What `f` returns. When `f` panics, or its task is cancelled, `undo` runs
+// first, then the unwinding goes on: it gives back what the caller took
+// for `f`. A cancelled task goes on to run `undo`, which should not wait: a
+// wait stops it there, but for a `Shared` that another task updates. The
+// caller runs in `steady`, or its task may stop just before `f` or just after
+// it, and in `undo`.
+@onTask(0)
+pub(package) let undoing = (f: () => 'a, undo: () => unit): 'a =>
+  switch runCaught(() => Done(f())) {
+  | Done(v) => v
+  | _ => {
+    if panicked() {
+      let text = panicText()
+      let message = panicMessage()
+      undo()
+      panicAgain(message, text)
+    } else {
+      undo()
+    }
+    rethrow()
+  }
+  }

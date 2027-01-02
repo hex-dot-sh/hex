@@ -7,14 +7,17 @@
 //! binary's symbols, and writes a pprof profile and a summary.
 //!
 //! - **Time:** a sampler thread wakes `HEX_PROF_HZ` times a second (1000
-//!   by default) and sends `SIGPROF` to every thread that is running a
-//!   task. The handler reads the interrupted program counter and frame
-//!   pointer, and walks the chain of frame pointers inside the task's
-//!   stack: every Hex function keeps its frame pointer, in both backends,
-//!   and the walk stops at the first frame outside the stack, so a function
-//!   without one only cuts the stack short. It writes the addresses to its
-//!   thread's ring, which the sampler empties; it neither allocates nor
-//!   locks. A thread not running a task is not interrupted, so the samples
+//!   by default) and looks at every thread that is running a task: on Linux
+//!   it sends it `SIGPROF`, whose handler looks; on macOS it holds the
+//!   thread up, looks itself and lets it go on, as a signal there makes
+//!   threads that wait for a `pthread_rwlock` wait for good (D499). The look
+//!   reads the program counter and frame pointer, and walks the chain of
+//!   frame pointers inside the task's stack: every Hex function keeps its
+//!   frame pointer, in both backends, and the walk stops at the first frame
+//!   outside the stack, so a function without one only cuts the stack
+//!   short. It writes the addresses to the thread's ring, which the sampler
+//!   empties; it neither allocates nor locks, as the thread may hold any
+//!   lock. A thread not running a task is not looked at, so the samples
 //!   measure the time tasks run, not the time workers sleep.
 //! - **Allocations:** as in Go, one sample for every [`ALLOC_RATE`] bytes
 //!   allocated on the heap on average, at random distances; each stands for
@@ -41,6 +44,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+#[cfg(not(target_os = "macos"))]
 use std::ffi::c_void;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
@@ -77,7 +81,7 @@ struct Slot {
     thread: AtomicUsize,
     /// The region of the task it runs; 0 when it runs none.
     base: AtomicUsize,
-    /// Set while the sampler signals the thread, which waits for it to
+    /// Set while the sampler looks at the thread, which waits for it to
     /// clear before it ends.
     signalling: AtomicBool,
     ring: AtomicPtr<Ring>,
@@ -98,8 +102,8 @@ static SLOTS: [Slot; MAX_THREADS] = [const { Slot::new() }; MAX_THREADS];
 /// The slots handed out, perhaps more than [`MAX_THREADS`].
 static USED: AtomicUsize = AtomicUsize::new(0);
 
-/// Stacks written by one thread's signal handler and read by the sampler:
-/// each is its length, then its addresses.
+/// Stacks that the look at one thread writes and the sampler reads: each is
+/// its length, then its addresses.
 struct Ring {
     words: Box<[AtomicUsize]>,
     head: AtomicUsize,
@@ -115,8 +119,8 @@ impl Ring {
         }
     }
 
-    /// Adds `frames`; false when there is no room. Only the ring's own
-    /// thread pushes.
+    /// Adds `frames`; false when there is no room. Only one look at a time
+    /// pushes.
     fn push(&self, frames: &[usize]) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);
@@ -151,7 +155,9 @@ impl Ring {
 
 /// What is profiled, once started.
 struct Profile {
+    /// The whole name of the file (D496), and the one asked for.
     path: String,
+    asked: String,
     hz: u64,
     started: Instant,
     sampler: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -182,7 +188,8 @@ pub fn start(path: String) {
     crate::unwind::load_code();
     let hz = hz_of(std::env::var("HEX_PROF_HZ").ok().as_deref());
     let profile = Profile {
-        path,
+        path: crate::system::whole_path(&path),
+        asked: path,
         hz,
         started: Instant::now(),
         sampler: Mutex::new(None),
@@ -194,6 +201,7 @@ pub fn start(path: String) {
     }
     // SAFETY: the handler only reads atomics and the stack of the task it
     // interrupts, and writes its thread's ring.
+    #[cfg(not(target_os = "macos"))]
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_signal as *const () as usize;
@@ -238,7 +246,7 @@ pub fn finish() {
     drain_all(profile);
     let text = write(profile);
     if let Err(e) = std::fs::write(&profile.path, text) {
-        let message = format!("hex: cannot write the profile `{}`: {e}\n", profile.path);
+        let message = format!("hex: cannot write the profile `{}`: {e}\n", profile.asked);
         crate::io::write_stderr(message.as_bytes());
     }
 }
@@ -280,12 +288,14 @@ fn write(profile: &Profile) -> String {
     out
 }
 
-/// The sampler thread: signals the threads running tasks every `period`,
+/// The sampler thread: looks at the threads running tasks every `period`,
 /// and empties their rings.
 fn sample(period: Duration) {
     let Some(profile) = PROFILE.get() else {
         return;
     };
+    #[cfg(target_os = "macos")]
+    rehearse();
     while !STOP.load(Ordering::Acquire) {
         std::thread::sleep(period);
         for slot in used_slots() {
@@ -297,11 +307,123 @@ fn sample(period: Duration) {
             if thread != 0 {
                 // SAFETY: the thread has not ended: it clears `thread`
                 // before it ends, then waits for `signalling` to clear.
-                unsafe { libc::pthread_kill(thread as libc::pthread_t, libc::SIGPROF) };
+                unsafe { look(slot, thread as libc::pthread_t) };
             }
             slot.signalling.store(false, Ordering::SeqCst);
         }
         drain_all(profile);
+    }
+}
+
+/// Has `thread`, which is `slot`'s, looked at.
+///
+/// # Safety
+///
+/// The thread must not end before this returns.
+#[cfg(not(target_os = "macos"))]
+unsafe fn look(_: &Slot, thread: libc::pthread_t) {
+    libc::pthread_kill(thread, libc::SIGPROF);
+}
+
+/// Holds `thread`, which is `slot`'s, up while this one looks at it. It may
+/// hold any lock meanwhile, so nothing here takes one: not the allocator's,
+/// nor that of the dynamic linker, which may look for a function when it is
+/// called for the first time ([`rehearse`]).
+///
+/// # Safety
+///
+/// The thread must not end before this returns, and it must not be this one.
+#[cfg(target_os = "macos")]
+unsafe fn look(slot: &Slot, thread: libc::pthread_t) {
+    let thread = libc::pthread_mach_thread_np(thread);
+    if mach::thread_suspend(thread) != 0 {
+        return;
+    }
+    let registers = mach::registers(thread);
+    if let Some(registers) = registers {
+        record_sample(slot, registers);
+    }
+    mach::thread_resume(thread);
+}
+
+/// Calls all that [`look`] calls, before any thread is held up.
+#[cfg(target_os = "macos")]
+fn rehearse() {
+    let (slot, ring) = (Slot::new(), Ring::new());
+    slot.ring
+        .store((&raw const ring).cast_mut(), Ordering::Relaxed);
+    let here = (&raw const slot) as usize;
+    slot.base.store(here - STACK_FLOOR, Ordering::Relaxed);
+    let registers = Registers {
+        pc: here,
+        fp: 0,
+        sp: here,
+        lr: Some(here),
+    };
+    // SAFETY: no thread has the port 0, which the calls say; the frame
+    // pointer 0 is not read, and the ring outlives the look at it.
+    unsafe {
+        mach::thread_suspend(0);
+        let _ = mach::registers(0);
+        record_sample(&slot, registers);
+        mach::thread_resume(0);
+    }
+}
+
+/// What the kernel of macOS tells of a thread.
+#[cfg(target_os = "macos")]
+mod mach {
+    use super::Registers;
+    use libc::{c_int, mach_port_t};
+
+    extern "C" {
+        pub(super) fn thread_suspend(thread: mach_port_t) -> c_int;
+        pub(super) fn thread_resume(thread: mach_port_t) -> c_int;
+        fn thread_get_state(
+            thread: mach_port_t,
+            flavor: c_int,
+            state: *mut u32,
+            count: *mut u32,
+        ) -> c_int;
+    }
+
+    /// The state `flavor` of a thread, `WORDS` of 64 bits, if the kernel
+    /// fills it.
+    unsafe fn state<const WORDS: usize>(
+        thread: mach_port_t,
+        flavor: c_int,
+    ) -> Option<[u64; WORDS]> {
+        let mut state = [0u64; WORDS];
+        let mut count = 2 * WORDS as u32;
+        let failed = thread_get_state(thread, flavor, state.as_mut_ptr().cast(), &mut count);
+        (failed == 0 && count == 2 * WORDS as u32).then_some(state)
+    }
+
+    /// `ARM_THREAD_STATE64`: x0 to x28, then these, and the flags.
+    #[cfg(target_arch = "aarch64")]
+    pub(super) unsafe fn registers(thread: mach_port_t) -> Option<Registers> {
+        let state = state::<34>(thread, 6)?;
+        let at = |i: usize| state[i] as usize;
+        Some(Registers {
+            pc: at(32),
+            fp: at(29),
+            sp: at(31),
+            lr: Some(at(30)),
+        })
+    }
+
+    /// `x86_THREAD_STATE64`: rax, rbx, rcx, rdx, rdi, rsi, rbp, rsp, r8 to
+    /// r15, rip and others.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) unsafe fn registers(thread: mach_port_t) -> Option<Registers> {
+        let state = state::<21>(thread, 4)?;
+        let at = |i: usize| state[i] as usize;
+        Some(Registers {
+            pc: at(16),
+            fp: at(6),
+            sp: at(7),
+            lr: None,
+        })
     }
 }
 
@@ -325,6 +447,10 @@ struct Leaving(&'static Slot);
 
 impl Drop for Leaving {
     fn drop(&mut self) {
+        // Nobody is there who would stop signalling.
+        if crate::system::is_copy_already() {
+            return;
+        }
         self.0.base.store(0, Ordering::Relaxed);
         self.0.thread.store(0, Ordering::SeqCst);
         while self.0.signalling.load(Ordering::SeqCst) {
@@ -389,36 +515,6 @@ struct Registers {
     lr: Option<usize>,
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-unsafe fn registers(context: *mut c_void) -> Option<Registers> {
-    let mcontext = (*(context as *const libc::ucontext_t)).uc_mcontext;
-    if mcontext.is_null() {
-        return None;
-    }
-    let state = &(*mcontext).__ss;
-    Some(Registers {
-        pc: state.__pc as usize,
-        fp: state.__fp as usize,
-        sp: state.__sp as usize,
-        lr: Some(state.__lr as usize),
-    })
-}
-
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-unsafe fn registers(context: *mut c_void) -> Option<Registers> {
-    let mcontext = (*(context as *const libc::ucontext_t)).uc_mcontext;
-    if mcontext.is_null() {
-        return None;
-    }
-    let state = &(*mcontext).__ss;
-    Some(Registers {
-        pc: state.__rip as usize,
-        fp: state.__rbp as usize,
-        sp: state.__rsp as usize,
-        lr: None,
-    })
-}
-
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 unsafe fn registers(context: *mut c_void) -> Option<Registers> {
     let mcontext = &(*(context as *const libc::ucontext_t)).uc_mcontext;
@@ -442,10 +538,7 @@ unsafe fn registers(context: *mut c_void) -> Option<Registers> {
 }
 
 #[cfg(not(any(
-    all(
-        target_os = "macos",
-        any(target_arch = "aarch64", target_arch = "x86_64")
-    ),
+    target_os = "macos",
     all(
         target_os = "linux",
         any(target_arch = "aarch64", target_arch = "x86_64")
@@ -464,6 +557,13 @@ fn strip(address: usize) -> usize {
     }
 }
 
+/// Whether the two words of a frame at `fp` lie in `[low, high)`. `fp` may
+/// be any number: code in C uses the register for others, and one just
+/// below zero must not pass by wrapping around.
+fn holds_frame(fp: usize, low: usize, high: usize) -> bool {
+    fp >= low && fp < high && high - fp >= 16 && fp.is_multiple_of(8)
+}
+
 /// Follows the chain of frame pointers from `fp`, adding each return
 /// address after `frames[..n]`; returns the new length. Only words in
 /// `[low, high)` are read, and each frame must lie above the one before,
@@ -479,7 +579,7 @@ unsafe fn walk(
     frames: &mut [usize; MAX_FRAMES],
     mut n: usize,
 ) -> usize {
-    while n < MAX_FRAMES && fp >= low && fp.is_multiple_of(8) && fp + 16 <= high {
+    while n < MAX_FRAMES && holds_frame(fp, low, high) {
         let next = *(fp as *const usize);
         let ret = strip(*((fp + 8) as *const usize));
         if ret == 0 {
@@ -496,29 +596,34 @@ unsafe fn walk(
 }
 
 /// `SIGPROF`: records the stack of the task this thread runs, if any.
+#[cfg(not(target_os = "macos"))]
 extern "C" fn on_signal(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut c_void) {
     // SAFETY: `pthread_self` has no preconditions.
     let me = unsafe { libc::pthread_self() } as usize;
     for slot in used_slots() {
         if slot.thread.load(Ordering::Acquire) == me {
             // SAFETY: the context of this signal, on this slot's thread.
-            unsafe { record_sample(slot, context) };
+            unsafe {
+                if let Some(registers) = registers(context) {
+                    record_sample(slot, registers);
+                }
+            }
             return;
         }
     }
 }
 
+/// Records the stack of the task that `slot`'s thread runs, if any.
+///
 /// # Safety
 ///
-/// `context` must be the `ucontext_t` of a signal on `slot`'s thread.
-unsafe fn record_sample(slot: &Slot, context: *mut c_void) {
+/// `registers` must be those of `slot`'s thread, which stands still or is
+/// this one.
+unsafe fn record_sample(slot: &Slot, registers: Registers) {
     let base = slot.base.load(Ordering::Relaxed);
     if base == 0 {
         return;
     }
-    let Some(registers) = registers(context) else {
-        return;
-    };
     let high = base + STACK_ALIGN;
     // Between switching stacks the thread is not on the task's stack yet.
     if registers.sp < base + STACK_FLOOR || registers.sp >= high {
@@ -534,7 +639,7 @@ unsafe fn record_sample(slot: &Slot, context: *mut c_void) {
         let lr = strip(lr);
         let fp = registers.fp;
         let framed =
-            fp >= registers.sp && fp + 16 <= high && strip(*((fp + 8) as *const usize)) == lr;
+            holds_frame(fp, registers.sp, high) && strip(*((fp + 8) as *const usize)) == lr;
         if lr != 0 && !framed && !crate::unwind::in_hex_code(registers.pc) {
             frames[1] = lr;
             n = 2;
@@ -691,6 +796,24 @@ mod tests {
         let mut again = HashMap::new();
         ring.drain(&mut again);
         assert_eq!(again[&frames.to_vec()], fits as u64);
+    }
+
+    #[test]
+    fn a_frame_pointer_that_is_no_address_ends_the_walk() {
+        // D421: -8 passed the check of the end of the stack, as adding the
+        // size of a frame wrapped around: the walk, in a signal handler,
+        // then read address 0.
+        let stack = [0usize; 4];
+        let low = stack.as_ptr() as usize;
+        let high = low + size_of_val(&stack);
+        let mut frames = [0usize; MAX_FRAMES];
+        for fp in [-1isize, -8, -16, 0, 1].map(|fp| fp as usize) {
+            // SAFETY: the array above.
+            assert_eq!(unsafe { walk(fp, low, high, &mut frames, 0) }, 0);
+        }
+        assert!(holds_frame(high - 16, low, high));
+        assert!(!holds_frame(high - 8, low, high));
+        assert!(!holds_frame(low + 4, low, high));
     }
 
     #[test]

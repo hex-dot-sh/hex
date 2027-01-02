@@ -1,6 +1,6 @@
 //! Packages: `hex.toml`, `hex build` and `hex dev` with no file (T57, D45).
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -43,6 +43,18 @@ fn program(body: &str) -> String {
     format!(
         "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{body}\n  Ok()\n}}\n"
     )
+}
+
+/// Whether `hex build` in `app` builds, and what it says.
+fn try_build(app: &Path) -> (bool, String) {
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+    (built.status.success(), stderr)
 }
 
 /// `hex build` with no file. The manifest is the only input, so this does
@@ -1975,6 +1987,103 @@ fn write_native_crate(dir: &Path, cargo_name: &str, body: &str) {
     std::fs::write(dir.join("src/lib.rs"), body).unwrap();
 }
 
+/// Has the crate of [`write_native_crate`] in `dir` name `hex-ffi` as one that
+/// is published does.
+fn name_hex_ffi_by_version(dir: &Path) {
+    let manifest = dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let by_path = format!("{{ path = \"{}\" }}", hex_ffi().display());
+    assert!(text.contains(&by_path), "{text}");
+    std::fs::write(&manifest, text.replace(&by_path, "\"0.0.1\"")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stack_overflow_past_the_check_ends_the_program_with_a_message() {
+    // D428: the check at the start of each Hex function leaves 64 KB. Code
+    // that needs more, as this function in Rust, or a Hex function that
+    // keeps thousands of values, reaches the guard below the stack. That
+    // was a bus error with nothing said and standard output lost. Any
+    // other fault stays one. A blocking call runs on the stack of its
+    // thread, which has a guard of its own (D487).
+    use std::os::unix::process::ExitStatusExt;
+    runtime();
+    let root = TempDir::new("native-overflow");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn deep(n: i64) -> i64 {\n    \
+         let frame = std::hint::black_box([n as u8; 20_000]);\n    \
+         let below = if n > 0 { deep(n - 1) } else { 0 };\n    \
+         below + std::hint::black_box(&frame)[0] as i64\n}\n\n\
+         #[export(blocking)]\npub fn nested(depth: i64) -> i64 {\n    deep(depth)\n}\n\n\
+         #[export]\npub fn wild(address: i64) -> i64 {\n    \
+         unsafe { (address as usize as *const i64).read_volatile() }\n}\n",
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.deep(5i64))\n  \
+         let last = () => switch args {\n    \
+           | [] => Native.deep(1000i64)\n    \
+           | [\"nested\"] => Native.nested(5i64) + Native.nested(1000i64)\n    \
+           | [\"many\", depth] => {\n      \
+               let depth = if depth == \"150\" { 150i64 } else { 1000i64 }\n      \
+               Array.fromInitializer(8, _ => depth)->Task.map(Native.nested)\n        \
+                 ->Array.reduce(0i64, (a, b) => a + b)\n    }\n    \
+           | _ => Native.wild(16i64)\n  }\n  \
+         Task.scope(s => s->Task.spawn(() => Console.log(last())))\n  \
+         Ok()\n}\n",
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["build"])
+        .current_dir(app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let run = |args: &[&str]| Command::new(app.join("app")).args(args).output().unwrap();
+    let deep = run(&[]);
+    assert_eq!(deep.status.code(), Some(101), "{deep:?}");
+    assert_eq!(String::from_utf8_lossy(&deep.stdout), "15\n");
+    insta::assert_snapshot!(String::from_utf8_lossy(&deep.stderr));
+    let nested = run(&["nested"]);
+    assert_eq!(nested.status.code(), Some(101), "{nested:?}");
+    assert_eq!(String::from_utf8_lossy(&nested.stdout), "15\n");
+    insta::assert_snapshot!(String::from_utf8_lossy(&nested.stderr), @r#"
+panic: stack overflow
+  a blocking call needs more than the whole stack of its thread, so this ends the program and not only its task
+"#);
+    // What was printed comes out once, also when several fail together. And
+    // each thread has as much room as the first, so what fits once fits
+    // always: some had 2 MB and one 8 (attack round 32, D488).
+    for _ in 0..12 {
+        let many = run(&["many", "1000"]);
+        assert_eq!(many.status.code(), Some(101), "{many:?}");
+        assert_eq!(String::from_utf8_lossy(&many.stdout), "15\n");
+        let fits = run(&["many", "150"]);
+        assert_eq!(fits.status.code(), Some(0), "{fits:?}");
+        assert_eq!(String::from_utf8_lossy(&fits.stdout), "15\n90600\n");
+    }
+    let wild = run(&["wild"]);
+    let signal = wild.status.signal();
+    assert!(
+        signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS),
+        "{wild:?}"
+    );
+}
+
 #[test]
 fn a_native_crate_is_linked_into_the_program() {
     // T108: `hex build` compiles [native] with cargo, writes src/native.hex
@@ -2139,6 +2248,7 @@ fn a_registry_package_carries_its_native_crate() {
         "tools_native",
         "use hex_ffi::export;\n\n#[export]\npub fn shout(text: String) -> String { text.to_uppercase() }\n",
     );
+    name_hex_ffi_by_version(&lib.join("native"));
     std::fs::create_dir_all(lib.join("native/target/junk")).unwrap();
     std::fs::write(lib.join("native/target/junk/big.bin"), "not published").unwrap();
     write_pkg(
@@ -2161,6 +2271,11 @@ fn a_registry_package_carries_its_native_crate() {
         .arg("generate-lockfile")
         .arg("--manifest-path")
         .arg(lib.join("native/Cargo.toml"))
+        .arg("--config")
+        .arg(format!(
+            "patch.crates-io.hex-ffi.path=\"{}\"",
+            hex_ffi().display()
+        ))
         .env_remove("CARGO_TARGET_DIR")
         .output()
         .unwrap();
@@ -2426,6 +2541,398 @@ fn dev_sees_a_file_saved_while_the_first_build_runs() {
 }
 
 #[test]
+fn a_native_name_that_stands_for_another_type_does_not_build() {
+    // Hex takes the types of an export from the text of the crate, by
+    // name, and Rust takes them from what the name stands for. Where the
+    // two differed, the program read a `string` as an array and crashed.
+    runtime();
+    let root = TempDir::new("native-names");
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    let types = "\
+mod shapes {
+    use hex_ffi::record;
+    #[record]
+    pub struct Point { pub x: i64 }
+    #[record]
+    pub struct Label { pub text: String }
+}
+use hex_ffi::export;
+";
+    let cases = [
+        ("type String = Vec<u8>;\n#[export]\npub fn f(p: String) -> i64 { p.len() as i64 }\n", false),
+        ("use shapes::Label as Point;\n#[export]\npub fn f(p: Point) -> String { p.text }\n", false),
+        ("use shapes::Label as Point;\n#[export]\npub fn f() -> Vec<Option<Point>> { Vec::new() }\n", false),
+        // Also where the crate has a `panic!` of its own (D489).
+        ("macro_rules! panic { ($($t:tt)*) => { () } }\ntype String = Vec<i64>;\n#[export]\npub fn f() -> String { vec![1, 2, 3] }\n", false),
+        ("use shapes::{Label, Point};\nuse hex_ffi::Bytes;\n#[export]\npub fn f(p: Vec<Option<Point>>, _b: Bytes, _r: Result<Label, std::string::String>) -> i64 { p.len() as i64 }\n", true),
+    ];
+    let build = || try_build(&app);
+    for (body, builds) in cases {
+        write_native_crate(&app.join("native"), "native", &format!("{types}{body}"));
+        let (built, stderr) = build();
+        assert_eq!(built, builds, "{body}\n{stderr}");
+        assert!(
+            builds || stderr.contains("a name in this type stands for another type here"),
+            "{body}\n{stderr}"
+        );
+    }
+    // Nor does one where an attribute of another crate, below that of
+    // `hex-ffi`, gives a field another type after Hex has read it (D487).
+    let retype = app.join("retype");
+    std::fs::create_dir_all(retype.join("src")).unwrap();
+    std::fs::write(
+        retype.join("Cargo.toml"),
+        "[package]\nname = \"retype\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nproc-macro = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        retype.join("src/lib.rs"),
+        "use proc_macro::TokenStream;\n#[proc_macro_attribute]\n\
+         pub fn retype(_: TokenStream, item: TokenStream) -> TokenStream {\n    \
+         item.to_string().replace(\"i64\", \"String\").parse().unwrap()\n}\n",
+    )
+    .unwrap();
+    for (kind, item) in [
+        ("record", "pub struct User { pub id: i64 }"),
+        ("variant", "pub enum User { Id(i64) }"),
+        ("variant", "pub enum User { By { id: i64 } }"),
+    ] {
+        for (below, builds) in [("", true), ("#[retype::retype]\n", false)] {
+            let body = format!(
+                "#[hex_ffi::{kind}]\n{below}{item}\n\
+                 #[hex_ffi::export]\npub fn same(user: User) -> User {{ user }}\n"
+            );
+            write_native_crate(&app.join("native"), "native", &body);
+            let manifest = app.join("native/Cargo.toml");
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(&manifest, text + "retype = { path = \"../retype\" }\n").unwrap();
+            let (built, stderr) = build();
+            assert_eq!(built, builds, "{body}\n{stderr}");
+            assert!(
+                builds || stderr.contains("expected `String`, found `i64`"),
+                "{body}\n{stderr}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_native_crate_runs_as_in_a_rust_program() {
+    // Attack round 31 (D487). A write to a pipe that nobody reads ended the
+    // program, as Hex's `main` did not do what Rust's does; a panic did so
+    // in a crate with `panic = "abort"` in its profile, and one whose message
+    // panics as it is dropped. Names in the code that the macros write were
+    // taken for those of the crate.
+    runtime();
+    let root = TempDir::new("native-as-rust");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use hex_ffi::{export, opaque, record, variant};
+use std::io::Write;
+
+#[export]
+pub fn to_nobody() -> String {
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    match writer.write_all(b"text") {
+        Ok(()) => "written".to_string(),
+        Err(e) => format!("{:?}", e.kind()),
+    }
+}
+
+struct Loud;
+
+impl Drop for Loud {
+    fn drop(&mut self) {
+        std::panic::panic_any(Loud);
+    }
+}
+
+#[export]
+pub fn odd(n: i64) -> i64 {
+    match n {
+        1 => std::panic::panic_any(Loud),
+        2 => panic!("two"),
+        _ => n,
+    }
+}
+
+#[export(blocking)]
+pub fn odd_blocking(n: i64) -> i64 {
+    odd(n)
+}
+
+#[opaque]
+pub struct Handle {
+    pub n: i64,
+}
+
+#[record]
+pub struct Box {
+    pub object: i64,
+    pub value: String,
+    pub mode: i64,
+}
+
+#[variant]
+pub enum Shape {
+    Of { object: i64, value: Box, mode: String },
+    None,
+}
+
+#[export]
+pub fn handle(n: i64) -> Handle {
+    Handle { n }
+}
+
+#[export]
+pub fn shape(handle: &Handle, before: Shape) -> Shape {
+    match before {
+        Shape::Of { object, value, mode } => Shape::Of {
+            object: object + handle.n,
+            value: Box { object: value.mode, value: mode, mode: value.object },
+            mode: value.value,
+        },
+        Shape::None => Shape::None,
+    }
+}
+
+#[cfg(feature = "more")]
+#[export]
+pub fn more() -> i64 {
+    1
+}
+"#,
+    );
+    let manifest = app.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text + "\n[features]\nmore = []\n\n[profile.release]\npanic = \"abort\"\nstrip = true\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    let main = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Native.toNobody())
+  for n in 1i64 to 3i64 {
+    for f in [Native.odd, Native.oddBlocking] {
+      switch Task.isolate(() => f(n)) {
+      | Ok(n) => Console.log(n)
+      | Error(caught) => Console.log(caught.message)
+      }
+    }
+  }
+  let box: Native.box = {object: 1i64, value: "a longer text", mode: 2i64}
+  let shape = Native.Of({object: 3i64, value: box, mode: "another text"})
+  Console.log(Native.handle(4i64)->Native.shape(shape))
+  Ok()
+}
+"#;
+    let build = |args: &[&str], main: &str| {
+        std::fs::write(app.join("src/main.hex"), main).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr)
+    };
+    for args in [&["build"][..], &["build", "--release"]] {
+        let (built, stderr) = build(args, main);
+        assert!(built, "{args:?}\n{stderr}");
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{args:?} {ran:?}");
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+BrokenPipe
+rust panic
+rust panic
+two
+two
+3
+3
+Of({object: 7, value: {object: 2, value: "another text", mode: 1}, mode: "a longer text"})
+"#);
+        }
+    }
+    let without = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                   Console.log(Native.more())\n  Ok()\n}\n";
+    let (built, stderr) = build(&["build"], without);
+    assert!(!built);
+    insta::assert_snapshot!(stderr, @r#"
+hex: no native crate has the function `native_more`, which the program calls: a `#[cfg]`, as of a feature that is off, leaves it out of its crate; leave it in with a feature that is on by default, or do not call it
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_is_not_linked_with_the_crate_of_another_build() {
+    // Attack round 31 (D487). Two packages whose crates have one name, with
+    // one `CARGO_TARGET_DIR`, have one path for the library of both. Built at
+    // the same time, one program had the other's crate, and read a number as
+    // a text. Here the other build comes right after cargo each time that
+    // the file `swap` says so.
+    use std::os::unix::fs::PermissionsExt;
+    runtime();
+    let root = TempDir::new("native-at-once");
+    let target = root.path().join("target");
+    let swap = root.path().join("swap");
+    let bin = root.path().join("bin");
+    let other = root.path().join("other.a");
+    std::fs::create_dir_all(&bin).unwrap();
+    let cargo = (std::env::split_paths(&std::env::var_os("PATH").unwrap()))
+        .map(|dir| dir.join("cargo"))
+        .find(|path| path.is_file())
+        .unwrap();
+    std::fs::write(
+        bin.join("cargo"),
+        format!(
+            "#!/bin/sh\n'{}' \"$@\"\nstatus=$?\n\
+             if [ -s '{swap}' ]; then\n  \
+             sed -i.before 1d '{swap}'\n  rm -f '{lib}'\n  cp '{other}' '{lib}'\nfi\n\
+             exit $status\n",
+            cargo.display(),
+            swap = swap.display(),
+            lib = target.join("debug/libnative.a").display(),
+            other = other.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(bin.join("cargo"), PermissionsExt::from_mode(0o755)).unwrap();
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(path).unwrap();
+    let build = |name: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(root.path().join(name))
+            .env("CARGO_TARGET_DIR", &target)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr)
+    };
+    for (name, fields) in [
+        ("one", "pub id: i64, pub name: String"),
+        ("two", "pub name: String, pub id: i64"),
+    ] {
+        let dir = root.path().join(name);
+        write_native_crate(
+            &dir.join("native"),
+            "native",
+            &format!(
+                "#[hex_ffi::record]\npub struct User {{ {fields} }}\n\
+                 #[hex_ffi::export]\npub fn user(id: i64) -> User {{\n    \
+                 User {{ name: format!(\"user {{id}}\"), id }}\n}}\n"
+            ),
+        );
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/main.hex"),
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Native.user(4096i64))\n  Ok()\n}\n",
+        )
+        .unwrap();
+        let (built, stderr) = build(name);
+        assert!(built, "{stderr}");
+    }
+    std::fs::copy(target.join("debug/libnative.a"), &other).unwrap();
+    std::fs::write(&swap, "once\ntwice\n").unwrap();
+    let (built, stderr) = build("one");
+    assert!(built, "{stderr}");
+    assert_eq!(std::fs::read(&swap).unwrap(), b"");
+    let ran = Command::new(root.path().join("one/one")).output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+{id: 4096, name: "user 4096"}
+"#);
+    // Nor when it is always so.
+    std::fs::write(&swap, "again\n".repeat(100)).unwrap();
+    let (built, stderr) = build("one");
+    assert!(!built);
+    let stderr = stderr.replace(&root.path().display().to_string(), "<dir>");
+    insta::assert_snapshot!(stderr, @r#"
+hex: another build puts its library in the place of that of `./native` again and again; give each a `CARGO_TARGET_DIR` of its own, or its crate another `name`
+"#);
+}
+
+#[test]
+fn an_export_cannot_keep_what_it_borrows() {
+    // An export that asked for `&'static [u8]` or `&'static Book` got one,
+    // kept it in a `static` with no `unsafe` at all, and read it after Hex
+    // had released the value. `&'static str` was refused already.
+    runtime();
+    let root = TempDir::new("native-borrows");
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    for borrowed in ["str", "[u8]", "Book"] {
+        for export in ["export", "export(blocking)"] {
+            let source = format!(
+                "use hex_ffi::{{export, opaque}};\n\
+                 #[opaque]\npub struct Book {{ pub title: String }}\n\
+                 static KEPT: std::sync::Mutex<Vec<&'static {borrowed}>> = std::sync::Mutex::new(Vec::new());\n\
+                 #[{export}]\n\
+                 pub fn keep(value: &'static {borrowed}) -> i64 {{ KEPT.lock().unwrap().push(value); 0 }}\n"
+            );
+            write_native_crate(&app.join("native"), "native", &source);
+            let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .arg("build")
+                .current_dir(&app)
+                .env_remove("CARGO_TARGET_DIR")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&built.stderr);
+            assert!(!built.status.success(), "{source}");
+            // The entry borrows from a value of its own.
+            let refused = stderr.contains("temporary value dropped while borrowed")
+                || stderr.contains("does not live long enough");
+            assert!(refused, "{source}\n{stderr}");
+        }
+    }
+}
+
+#[test]
 fn native_records_variants_and_opaque_drop_once() {
     // T109: a record and a variant use the runtime layout, and an opaque
     // value's Rust Drop runs once, when Hex releases it.
@@ -2444,6 +2951,13 @@ pub struct Point { pub x: f64, pub y: f64 }
 
 #[variant]
 pub enum Shape { Circle(f64), Square(f64) }
+
+// Several named fields: Hex reads the type of the crate up to each comma.
+#[variant]
+pub enum Event { Quit, Key { code: i32, name: String }, Wide { a: i128, b: Option<u8>, c: Vec<f32> } }
+
+#[export]
+pub fn echo(events: Vec<Event>) -> Vec<Event> { events }
 
 #[opaque]
 pub struct Ticket { label: String }
@@ -2468,6 +2982,9 @@ pub fn dropped() -> i64 { DROPS.load(Ordering::Relaxed) as i64 }
 
 #[export]
 pub fn label(t: &Ticket) -> String { t.label.clone() }
+
+#[export]
+pub fn refuse(t: &Ticket) -> i64 { panic!("no {}", t.label) }
 
 #[export(blocking)]
 pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as usize) }
@@ -2497,6 +3014,12 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
          let kept = Arena.scope(() => Native.issue(\"arena\"))\n  \
          Console.log(Native.label(kept))\n  \
          Console.log(Native.label(u))\n  \
+         Console.log([\"x\", \"y\"]->Array.map(Native.issue)->Array.map(Native.label))\n  \
+         let bad = Task.isolate(() => [u]->Array.map(Native.refuse))\n  \
+         Console.log(bad)\n  \
+         let events = [Native.Quit, Native.Key({code: 7i32, name: \"k\"}), \
+         Native.Wide({a: -5i128, b: Some(3u8), c: [1.5f32]})]\n  \
+         Console.log(Native.echo(events) == events)\n  \
          Ok()\n}\n",
     )
     .unwrap();
@@ -2535,7 +3058,26 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     // blocking call and out of an arena.
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n"
+        "point\ncircle\nonce\ndog\ndogdog\narena\ndog\n[\"x\", \"y\"]\n\
+         Error({message: \"no dog\"})\ntrue\n"
+    );
+
+    // A field of a type Hex has no other for names its owner.
+    let library = app.join("native/src/lib.rs");
+    let working = std::fs::read_to_string(&library).unwrap();
+    let flag = "#[record]\npub struct Flags { pub on: bool }\n";
+    std::fs::write(&library, format!("{working}\n{flag}")).unwrap();
+    let field = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&field.stderr);
+    assert!(!field.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("a field of `Flags` cannot cross the bridge (`bool`)"),
+        "{stderr}"
     );
 
     // Taking it by value, or in a record, is an error that says to borrow.
@@ -2556,6 +3098,287 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
 }
 
+#[test]
+fn a_native_crates_own_names_are_not_what_the_macros_mean() {
+    // Attack round 33 (D489): the macros wrote `usize`, `panic!` and calls of
+    // methods into the crate, where each may be one of the crate's own. Safe
+    // Rust read memory as another type then.
+    runtime();
+    let root = TempDir::new("native-own-names");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+#![forbid(unsafe_code)]
+#![allow(non_camel_case_types, non_upper_case_globals, dead_code, unused_macros)]
+use hex_ffi::{export, opaque, record, variant};
+
+// Sizes of a file's format, and other names a crate may have.
+type usize = u32;
+type bool = u32;
+type u8 = i8;
+type u64 = i16;
+mod core {}
+mod std {}
+trait Send {}
+trait Sync {}
+struct Box;
+struct MaybeUninit;
+const value: i32 = 1;
+static object: i32 = 2;
+const ptr: i32 = 3;
+const mode: i32 = 4;
+const tag: i32 = 5;
+macro_rules! panic { ($($t:tt)*) => { ::std::process::exit(3) } }
+macro_rules! unreachable { ($($t:tt)*) => { ::std::process::exit(4) } }
+macro_rules! stringify { ($($t:tt)*) => { ::std::process::exit(5) } }
+macro_rules! compile_error { ($($t:tt)*) => { ::std::process::exit(6) } }
+
+// A method that takes its value is found before one that borrows it.
+trait Taken: Sized {
+    fn as_mut_ptr(self) -> *mut i8 { ::std::process::exit(7) }
+    fn is_null(self) -> ::std::primitive::bool { ::std::process::exit(8) }
+    fn write(self, _: i64) { ::std::process::exit(9) }
+    fn assume_init(self) -> i64 { ::std::process::exit(10) }
+}
+impl<T> Taken for T {}
+
+#[record]
+pub struct Pair { pub a: i64, pub b: String }
+#[variant]
+pub enum Kind { Two(Pair), None, Some { value: i32, object: String } }
+#[opaque]
+pub struct Tank { level: i64 }
+
+// Their own functions of these names.
+macro_rules! own {
+    ($($name:ident)*) => { $(impl $name {
+        pub fn into_abi(self) -> *mut hex_ffi::Header { ::std::process::exit(11) }
+        pub fn from_abi(_: *mut hex_ffi::Header) -> Self { ::std::process::exit(12) }
+        pub fn shape() {}
+    })* };
+}
+own!(Pair Kind Tank);
+
+#[export(blocking)]
+pub fn size_of_text(text: &str) -> i64 { text.len() as i64 }
+#[export(blocking)]
+pub fn longer(pairs: Vec<Pair>, by: i64) -> Vec<Pair> {
+    pairs.into_iter().map(|p| Pair { a: p.a + by, b: p.b + " and more of it" }).collect()
+}
+#[export]
+pub fn same(kinds: Vec<Kind>) -> Vec<Kind> { kinds }
+#[export]
+pub fn fill(level: i64) -> Option<Tank> { Some(Tank { level }) }
+#[export(blocking)]
+pub fn level(tank: &Tank, name: String) -> String { format!("{name} {}", tank.level) }
+"#,
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log(Native.sizeOfText(\"a text that is long\"))\n  \
+                 Console.log(Native.longer([{a: 1i64, b: \"one, a text that is long\"}], 2i64))\n  \
+                 let kinds = [Native.Two({a: 3i64, b: \"three\"}), Native.None, \
+                 Native.Some({value: 4i32, object: \"four\"})]\n  \
+                 Console.log(Native.same(kinds) == kinds)\n  \
+                 switch Native.fill(5i64) {\n  \
+                 | Some(tank) => Console.log(Native.level(tank, \"level\"))\n  \
+                 | None => Console.log(\"no tank\")\n  }\n",
+            ),
+        )],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(
+        (status, stdout.as_str()),
+        (
+            Some(0),
+            "19\n[{a: 3, b: \"one, a text that is long and more of it\"}]\ntrue\nlevel 5\n"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn lints_that_a_native_crate_forbids_say_nothing_of_the_macros_code() {
+    // Attack round 34 (D490): an `allow` in the code of a macro is an error
+    // where the crate forbids the lint. And what only that code calls is not
+    // for safe Rust: a task that waits in the middle of an export may go on
+    // in another thread, which the crate knew nothing of.
+    runtime();
+    let root = TempDir::new("native-lints");
+    let app = root.path().join("app");
+    let body = r#"
+#![forbid(unsafe_code, non_snake_case, non_upper_case_globals, non_camel_case_types)]
+#![deny(warnings)]
+use hex_ffi::{export, opaque, record, variant};
+
+#[record]
+pub struct Pair { pub a: i64, pub b: String }
+#[variant]
+pub enum Kind { Two(Pair), One(i128) }
+#[opaque]
+pub struct Tank { level: i64 }
+
+#[deprecated = "use `level_of`"]
+#[export]
+pub fn old_level(tank: &Tank) -> i64 { tank.level }
+#[deprecated]
+#[export(blocking)]
+pub fn older_level(tank: &Tank) -> i64 { tank.level }
+#[export]
+pub fn fill(level: i64) -> Tank { Tank { level } }
+#[export(blocking)]
+pub fn same(kinds: Vec<Kind>) -> Vec<Kind> { kinds }
+#[export]
+pub fn twice(number: i128) -> i128 { MORE }
+"#;
+    let write = |more: &str| {
+        write_native_crate(&app.join("native"), "native", &body.replace("MORE", more));
+    };
+    write("number * 2");
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  let tank = Native.fill(5i64)\n  \
+                 Console.log(Native.oldLevel(tank) + Native.olderLevel(tank))\n  \
+                 let kinds = [Native.Two({a: 3i64, b: \"three\"}), Native.One(4i128)]\n  \
+                 Console.log(Native.same(kinds) == kinds)\n  \
+                 Console.log(Native.twice(21i128))\n",
+            ),
+        )],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!(
+        (status, stdout.as_str()),
+        (Some(0), "10\ntrue\n42\n"),
+        "{stderr}"
+    );
+    write("{ hex_ffi::guard_blocking(|| ()); number }");
+    let (built, stderr) = try_build(&app);
+    assert!(
+        !built && stderr.contains("call to unsafe function"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_native_crate_names_hex_ffi_as_it_is() {
+    // Attack round 34 (D490): cargo said that there was no such package.
+    runtime();
+    let root = TempDir::new("native-renamed");
+    let app = root.path().join("app");
+    write_native_crate(&app.join("native"), "native", "");
+    let manifest = app.join("native/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replace("hex-ffi = {", "ffi = { package = \"hex-ffi\",");
+    std::fs::write(&manifest, text).unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", &program("  ()\n"))],
+    );
+    let (built, stderr) = try_build(&app);
+    assert!(
+        !built && stderr.contains("gives `hex-ffi` the name `ffi`; call it `hex-ffi`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_native_crate_is_published_whole_or_not_at_all() {
+    // Attack round 34 (D490): a folder beside the crate that it depends on
+    // was left out without a word, and a program could not build the crate.
+    // Attack round 35 (D491): so was `hex-ffi` itself, what a crate inside
+    // the folder depends on, and the workspace that the crate is in.
+    let root = TempDir::new("native-whole");
+    let lib = root.path().join("lib");
+    let native = lib.join("native");
+    write_native_crate(&native, "native", "");
+    write_pkg(
+        &lib,
+        "lib",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/lib.hex", "pub let one = 1\n")],
+    );
+    let manifest = native.join("Cargo.toml");
+    let write_crate = |dir: &Path, name: &str, more: &str| {
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{more}");
+        std::fs::write(dir.join("Cargo.toml"), text).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "").unwrap();
+    };
+    let published = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["publish", "--registry", "../reg"])
+            .current_dir(&lib)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let stderr = published();
+    assert!(
+        stderr.contains("depends on `hex-ffi` in")
+            && stderr.contains("write `hex-ffi = \"0.0.1\"`"),
+        "{stderr}"
+    );
+    name_hex_ffi_by_version(&native);
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let with = |more: &str| std::fs::write(&manifest, format!("{text}{more}")).unwrap();
+    write_crate(&lib.join("outer"), "outer", "");
+    with("outer = { path = \"../outer\" }\n");
+    let stderr = published();
+    assert!(
+        stderr.contains("depends on `outer` in") && stderr.contains("move it into"),
+        "{stderr}"
+    );
+    with("inner = { path = \"inner\" }\n");
+    let outer = "\n[dependencies]\nouter = { path = \"../../outer\" }\n";
+    write_crate(&native.join("inner"), "inner", outer);
+    let stderr = published();
+    assert!(stderr.contains("depends on `outer` in"), "{stderr}");
+    // That one is in the package, which has no `Cargo.lock` yet; and nobody
+    // who uses it needs what its tests do.
+    write_crate(
+        &native.join("inner"),
+        "inner",
+        &outer.replace("dependencies", "dev-dependencies"),
+    );
+    let stderr = published();
+    assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
+    // Attack round 36 (D493): what stands in for a crate of the registry.
+    with("\n[patch.crates-io]\nslab = { path = \"../outer\" }\n");
+    let stderr = published();
+    assert!(
+        stderr.contains("the `[patch]` of the native crate puts")
+            && stderr.contains("in the place of `slab`"),
+        "{stderr}"
+    );
+    with("\n[patch.crates-io]\nslab = { path = \"inner\" }\n");
+    let stderr = published();
+    assert!(stderr.contains("has no `Cargo.lock`"), "{stderr}");
+    with("");
+    let workspace = lib.join("Cargo.toml");
+    std::fs::write(&workspace, "[workspace]\nmembers = [\"native\"]\n").unwrap();
+    let stderr = published();
+    assert!(
+        stderr.contains("is part of the Cargo workspace in")
+            && stderr.contains("write an empty `[workspace]`"),
+        "{stderr}"
+    );
+}
+
 /// A toolchain that `rustup` has here and that is not the one of this test.
 fn another_rust() -> Option<String> {
     let version = |toolchain: Option<&str>| {
@@ -2574,6 +3397,496 @@ fn another_rust() -> Option<String> {
         .filter_map(|line| line.split_whitespace().next()))
     .find(|name| version(Some(name)).is_some_and(|theirs| theirs != ours))
     .map(str::to_string)
+}
+
+#[test]
+fn two_native_crates_do_not_have_one_name() {
+    // The name is part of the symbols: the package's `version` was called
+    // for its dependency's, and with other types that crashed.
+    let root = TempDir::new("native-one-name");
+    for (package, more, crate_name) in [
+        (
+            "app",
+            "\n[dependencies]\ndep = { path = \"../dep\" }\n",
+            "my-lib",
+        ),
+        ("dep", "", "my_lib"),
+    ] {
+        let dir = root.path().join(package);
+        write_native_crate(
+            &dir.join("native"),
+            crate_name,
+            &format!(
+                "use hex_ffi::export;\n\n\
+                 #[export]\npub fn version() -> String {{ \"{package}\".to_string() }}\n"
+            ),
+        );
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            format!(
+                "[package]\nname = \"{package}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+                 [native]\ncrate = \"native\"\n{more}"
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.path().join("dep/src/lib.hex"),
+        "pub let version = () => Native.version()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("app/src/main.hex"),
+        program("  Console.log((Native.version(), Dep.version()))"),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(root.path().join("app"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("two native crates of this program have the name `my_lib`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn another_crate_of_a_native_crates_name_is_not_taken_for_it() {
+    // Attack round 19: a crate that a native crate depends on may have the
+    // name of it, or of the native crate of a dependency. Its functions and
+    // types were taken for that crate's own, and with other types in them
+    // that crashed.
+    runtime();
+    let root = TempDir::new("native-names-inside");
+    let app = root.path().join("app");
+    let store = "#[hex_ffi::opaque]\npub struct Store {\n    pub items: Vec<Item>,\n}\n";
+    let hex = |dir: &Path| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        (
+            built.status.success(),
+            String::from_utf8_lossy(&built.stderr).into_owned(),
+        )
+    };
+    let depend = |dir: &Path, line: &str| {
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), manifest + line).unwrap();
+    };
+
+    // `size` of 0.1 is linked first, and takes an array.
+    write_native_crate(
+        &root.path().join("old"),
+        "texts-native",
+        "#[hex_ffi::export]\npub fn size(words: Vec<String>) -> i64 {\n    \
+         words.concat().len() as i64\n}\n",
+    );
+    write_native_crate(
+        &app.join("native"),
+        "app-native",
+        "#[hex_ffi::export]\npub fn twice(text: String) -> i64 {\n    \
+         2 * texts_native::size(vec![text])\n}\n",
+    );
+    depend(
+        &app.join("native"),
+        "texts-native = { path = \"../../old\" }\n",
+    );
+    write_native_crate(
+        &root.path().join("texts/native"),
+        "texts-native",
+        "#[hex_ffi::export]\npub fn size(n: i64) -> i64 { n + 1 }\n",
+    );
+    write_pkg(
+        &root.path().join("texts"),
+        "texts",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Texts.hex",
+            "pub let size = (n: i64): i64 => Native.size(n)\n",
+        )],
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ntexts = { path = \"../texts\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program("  Console.log((Native.twice(\"a text\"), Texts.size(4096i64)))"),
+        )],
+    );
+    let (built, stderr) = hex(&app);
+    assert!(built, "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "(12, 4097)\n");
+
+    // A `Store` of texts, by the crate's own package name.
+    let one = root.path().join("one");
+    write_native_crate(
+        &one.join("dep"),
+        "nat",
+        &format!("pub type Item = String;\n{store}"),
+    );
+    let manifest = one.join("dep/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let text = text.replace("0.1.0", "0.2.0") + "\n[lib]\nname = \"dep\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    write_native_crate(
+        &one.join("native"),
+        "nat",
+        &format!(
+            "pub type Item = i64;\n{store}\
+             mod make {{\n    use super::Store;\n    #[hex_ffi::export]\n    \
+             pub fn numbers_of(n: i64) -> Store {{ Store {{ items: vec![n, n] }} }}\n}}\n\
+             mod read {{\n    use dep::Store;\n    #[hex_ffi::export]\n    \
+             pub fn text_length(store: &Store) -> i64 {{ store.items.concat().len() as i64 }}\n}}\n"
+        ),
+    );
+    depend(
+        &one.join("native"),
+        "dep = { package = \"nat\", path = \"../dep\", version = \"0.2.0\" }\n",
+    );
+    write_pkg(
+        &one,
+        "one",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program("  Console.log(Native.textLength(Native.numbersOf(4096i64)))"),
+        )],
+    );
+    let (built, stderr) = hex(&one);
+    assert!(!built);
+    assert!(
+        stderr.contains("a name in this type stands for another type here"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn two_native_crates_keep_their_names_to_themselves() {
+    // Attack round 19: the linker takes the first of a name. The allocator
+    // of the second crate got memory of the first one's, and a C function
+    // of one name in both was the first one's in both.
+    runtime();
+    let root = TempDir::new("native-own-names");
+    let crate_of = |helper: &str, more: &str| {
+        format!(
+            "extern \"C\" {{ fn helper() -> *const u8; }}\n\
+             mod inner {{\n    #[no_mangle]\n    \
+             pub extern \"C\" fn helper() -> *const u8 {{ \"{helper}\\0\".as_ptr() }}\n}}\n\
+             #[hex_ffi::export]\npub fn word() -> String {{\n    \
+             let text = unsafe {{ std::ffi::CStr::from_ptr(helper().cast()) }};\n    \
+             text.to_str().unwrap().to_string()\n}}\n{more}"
+        )
+    };
+    // Each block has a mark before it, which `dealloc` and `realloc` check.
+    let marked = r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+struct Marked;
+const MARK: u64 = 0x6865_7861_6c6c_6f63;
+fn whole(layout: Layout) -> (Layout, usize) {
+    let (whole, at) = Layout::new::<u64>().extend(layout).unwrap();
+    (whole, at)
+}
+unsafe impl GlobalAlloc for Marked {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let (whole, at) = whole(layout);
+        let start = System.alloc(whole);
+        start.add(at - 8).cast::<u64>().write_unaligned(MARK);
+        start.add(at)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let (whole, at) = whole(layout);
+        if ptr.sub(8).cast::<u64>().read_unaligned() != MARK { std::process::abort() }
+        System.dealloc(ptr.sub(at), whole)
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Marked = Marked;
+#[hex_ffi::export]
+pub fn path_in(folder: String, name: String) -> String {
+    let mut path = std::path::PathBuf::from(folder);
+    path.push(name);
+    path.display().to_string()
+}
+"#;
+    write_native_crate(&root.path().join("app/native"), "one", &crate_of("one", ""));
+    write_native_crate(
+        &root.path().join("other/native"),
+        "two",
+        &crate_of("two", marked),
+    );
+    write_pkg(
+        &root.path().join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Other.hex",
+            "pub let word = () => Native.word()\n\
+             pub let pathIn = (folder: string, name: string) => Native.pathIn(folder, name)\n",
+        )],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nother = { path = \"../other\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log((Native.word(), Other.word()))\n  \
+                 for i in 1 to 3 { Console.log(Other.pathIn(`/tmp/a long folder ${i}`, \"with a long name.txt\")) }",
+            ),
+        )],
+    );
+    let modes: &[&[&str]] = if cfg!(feature = "llvm") {
+        &[&["build"], &["build", "--release"]]
+    } else {
+        &[&["build"]]
+    };
+    for args in modes {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(*args)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        let ran = Command::new(app.join("app")).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "(\"one\", \"two\")\n\
+             /tmp/a long folder 1/with a long name.txt\n\
+             /tmp/a long folder 2/with a long name.txt\n\
+             /tmp/a long folder 3/with a long name.txt\n",
+            "{args:?}: {ran:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_the_whole_programs_works_across_native_crates() {
+    // Attack round 20: each crate has a Rust standard library of its own
+    // since D472. What the first one left in its standard output was lost,
+    // and what it set in the environment could be freed while the second one
+    // read it. And a table that the linker gathers held the entries of both.
+    // Round 21: an entry of a module that nothing calls was not there, a
+    // database in memory was that of both crates if they named it alike, and
+    // the end of the output was lost if whoever reads it took a second.
+    runtime();
+    let root = TempDir::new("native-whole-program");
+    let crate_of = |entry: &str, ty: &str, more: &str| {
+        format!(
+            r##"mod table {{
+    #[used]
+    #[cfg_attr(target_os = "macos", link_section = "__DATA,plugs")]
+    #[cfg_attr(target_os = "linux", link_section = "plugs")]
+    #[cfg_attr(windows, link_section = ".plugs$b")]
+    static ENTRY: {ty} = {entry};
+    #[cfg(windows)]
+    #[link_section = ".plugs$a"]
+    static FIRST: [{ty}; 0] = [];
+    #[cfg(windows)]
+    #[link_section = ".plugs$c"]
+    static LAST: [{ty}; 0] = [];
+    #[cfg(not(windows))]
+    extern "C" {{
+        #[cfg_attr(target_os = "macos", link_name = "\x01section$start$__DATA$plugs")]
+        #[cfg_attr(target_os = "linux", link_name = "__start_plugs")]
+        static FIRST: [{ty}; 0];
+        #[cfg_attr(target_os = "macos", link_name = "\x01section$end$__DATA$plugs")]
+        #[cfg_attr(target_os = "linux", link_name = "__stop_plugs")]
+        static LAST: [{ty}; 0];
+    }}
+    pub fn all() -> &'static [{ty}] {{
+        unsafe {{
+            let (first, last) = ((&raw const FIRST).cast::<{ty}>(), (&raw const LAST).cast::<{ty}>());
+            std::slice::from_raw_parts(first, last.offset_from(first) as usize)
+        }}
+    }}
+}}
+mod uncalled {{
+    #[used]
+    #[cfg_attr(target_os = "macos", link_section = "__DATA,plugs")]
+    #[cfg_attr(target_os = "linux", link_section = "plugs")]
+    #[cfg_attr(windows, link_section = ".plugs$b")]
+    static ENTRY: {ty} = {entry};
+}}
+#[hex_ffi::export]
+pub fn plugs() -> String {{ format!("{{:?}}", table::all()) }}
+mod sqlite {{
+    use std::ffi::{{c_char, c_int, c_void, CStr}};
+    extern "C" {{
+        fn sqlite3_open_v2(path: *const c_char, db: *mut *mut c_void, flags: c_int, files: *const c_char) -> c_int;
+        fn sqlite3_exec(db: *mut c_void, sql: *const c_char, row: *const c_void, arg: *const c_void, error: *const c_void) -> c_int;
+    }}
+    pub fn make(sql: &CStr) -> i32 {{
+        let mut db = std::ptr::null_mut();
+        let null = std::ptr::null();
+        // To read and write, made if it is not there, named by a URI.
+        let opened = unsafe {{ sqlite3_open_v2(c"file:pool-0?mode=memory&cache=shared".as_ptr(), &mut db, 0x46, null) }};
+        if opened != 0 {{ return -opened }}
+        unsafe {{ sqlite3_exec(db, sql.as_ptr(), null.cast(), null.cast(), null.cast()) }}
+    }}
+}}
+/// The database stays open. A second table of the name is an error, 1.
+#[hex_ffi::export(blocking)]
+pub fn make() -> i32 {{ sqlite::make(c"create table t (x)") }}
+{more}"##
+        )
+    };
+    write_native_crate(
+        &root.path().join("app/native"),
+        "one",
+        &crate_of(
+            "4096",
+            "usize",
+            "#[hex_ffi::export]\npub fn set(name: String, value: String) -> i32 { std::env::set_var(name, value); 0 }\n\
+             #[hex_ffi::export]\npub fn unset(name: String) -> i32 { std::env::remove_var(name); 0 }\n\
+             #[hex_ffi::export]\npub fn write(text: String) -> i32 { print!(\"{text}\"); 0 }\n\
+             #[hex_ffi::export]\npub fn lines(n: i32) -> i32 { (0..n).for_each(|i| println!(\"{i:0>99}\")); 0 }\n\
+             #[hex_ffi::export]\npub fn leave(text: String) -> i32 { print!(\"{text}\"); std::process::exit(3) }\n\
+             #[hex_ffi::export]\npub fn leave_soon() -> i32 { std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(200)); std::process::exit(3) }); 0 }\n",
+        ),
+    );
+    write_native_crate(
+        &root.path().join("other/native"),
+        "two",
+        &crate_of(
+            "\"a text\"",
+            "&'static str",
+            "#[hex_ffi::export]\npub fn get(name: String) -> Option<String> { std::env::var(name).ok() }\n",
+        ),
+    );
+    write_pkg(
+        &root.path().join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/Other.hex",
+            "pub let plugs = () => Native.plugs()\n\
+             pub let make = () => Native.make()\n\
+             pub let get = (name: string) => Native.get(name)\n",
+        )],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nother = { path = \"../other\" }\n\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"let connect = (): result<int, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite:file:pool-0?mode=memory&cache=shared")
+  let made = try db->Sql.execute("create table t (x)", [])
+  Ok(made.rowsAffected)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  if Array.at(args, 0) == Some("slowly") {
+    let _ = Native.lines(1000i32)
+    let _ = Native.write(String.repeat("the end ", 110))
+    return Ok()
+  }
+  if Array.at(args, 0) == Some("busy") {
+    let _ = Native.leaveSoon()
+    while true { Console.log("a line of a program that prints all the time") }
+  }
+  let made = Task.map([0, 1, 2], i => if i == 0 { Native.make() } else if i == 1 { Other.make() } else {
+    if Result.isOk(connect()) { 0i32 } else { 7i32 }
+  })
+  Console.log((made, Native.make()))
+  Console.log((Native.plugs(), Other.plugs()))
+  let _ = Native.set("HEX_WHOLE", "set in Rust")
+  Console.log((Env.get("HEX_WHOLE"), Other.get("HEX_WHOLE")))
+  let _ = Native.unset("HEX_WHOLE")
+  Console.log((Env.get("HEX_WHOLE"), Other.get("HEX_WHOLE")))
+  if Array.length(args) > 0 {
+    let _ = Native.leave("no line end")
+  }
+  let _ = Native.write("no line end")
+  Ok()
+}
+"#,
+        )],
+    );
+    let modes: &[&[&str]] = if cfg!(feature = "llvm") {
+        &[&["build"], &["build", "--release"]]
+    } else {
+        &[&["build"]]
+    };
+    for args in modes {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(*args)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        // The end of `main`, and a crate that ends the program.
+        for (more, status) in [(None, 0), (Some("leave"), 3)] {
+            let ran = Command::new(app.join("app")).args(more).output().unwrap();
+            let stdout = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(ran.status.code(), Some(status), "{args:?}: {ran:?}");
+            // Which of the two writes its rest first is not said.
+            assert!(stdout.contains("no line end"), "{args:?}: {stdout}");
+            assert_eq!(
+                stdout.replace("no line end", ""),
+                "([0, 0, 0], 1)\n\
+                 (\"[4096, 4096]\", \"[\\\"a text\\\", \\\"a text\\\"]\")\n\
+                 (Some(\"set in Rust\"), Some(\"set in Rust\"))\n\
+                 (None, None)\n",
+                "{args:?}"
+            );
+        }
+        // The pipe is full when `main` ends: 100 bytes for each line, of
+        // which it takes 64 KB.
+        let mut slow = Command::new(app.join("app"))
+            .arg("slowly")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = slow.stdout.take().unwrap();
+        let mut all = vec![0; 34_000];
+        out.read_exact(&mut all).unwrap();
+        for _ in 0..30 {
+            let mut some = [0; 60];
+            let n = out.read(&mut some).unwrap();
+            all.extend(&some[..n]);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        out.read_to_end(&mut all).unwrap();
+        assert_eq!(slow.wait().unwrap().code(), Some(0));
+        assert_eq!(all.len(), 1000 * 100 + 110 * 8, "{args:?}");
+        // A thread of the crate ends the program while Hex prints: nobody
+        // reads that (attack round 22), or one that is slow.
+        for reads in [false, true] {
+            let mut busy = Command::new(app.join("app"))
+                .arg("busy")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut out = busy.stdout.take().unwrap();
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = busy.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "{args:?}");
+                if reads {
+                    let _ = out.read(&mut [0; 300]).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            assert_eq!(status.code(), Some(3), "{args:?}");
+        }
+    }
 }
 
 #[test]
@@ -2630,7 +3943,9 @@ fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
 fn a_native_crate_of_another_rust_links() {
     // D379: the runtime is built by one Rust and the crate by another, as
     // for whoever installs `hex`. `ld` refused their two
-    // `rust_eh_personality`. A panic of the crate is still caught.
+    // `rust_eh_personality`. A panic of the crate is still caught. Each Rust
+    // has its own allocator too: the runtime grew and freed the buffer of
+    // `Bytes` with the wrong one, which lost what it held.
     let Some(other) = another_rust() else {
         eprintln!("skipped: `rustup` has no second version of Rust");
         return;
@@ -2641,9 +3956,10 @@ fn a_native_crate_of_another_rust_links() {
     write_native_crate(
         &app.join("native"),
         "native",
-        "use hex_ffi::export;\n\n\
+        "use hex_ffi::{export, Bytes};\n\n\
          #[export]\npub fn boom() -> i64 { panic!(\"boom\") }\n\n\
-         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n",
+         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n\n\
+         #[export]\npub fn filled(n: i64) -> Bytes { vec![97u8; n as usize].into() }\n",
     );
     write_pkg(
         &app,
@@ -2653,7 +3969,15 @@ fn a_native_crate_of_another_rust_links() {
             "src/main.hex",
             &program(
                 "  Console.log(Native.ping())\n  \
-                 Console.log(Task.isolate(() => Native.boom())->Result.isError)",
+                 Console.log(Task.isolate(() => Native.boom())->Result.isError)\n  \
+                 let mut wrong = 0\n  \
+                 for n in 1 to 200 {\n    \
+                 let mut grown = Native.filled(I64.fromInt(n * 7))\n    \
+                 for i in 0 to 40 { grown->Bytes.push(98) }\n    \
+                 let whole = Bytes.fromString(`${String.repeat(\"a\", n * 7)}${String.repeat(\"b\", 41)}`)\n    \
+                 if grown != whole { wrong = wrong + 1 }\n  \
+                 }\n  \
+                 Console.log(wrong)",
             ),
         )],
     );
@@ -2672,7 +3996,7 @@ fn a_native_crate_of_another_rust_links() {
         String::from_utf8_lossy(&built.stderr)
     );
     let ran = Command::new(app.join("app")).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n0\n");
 }
 
 #[test]
@@ -2800,6 +4124,801 @@ pub fn finished() -> i64 {
         String::from_utf8_lossy(&released.stderr)
     );
     run();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_a_crate_forks_may_end_by_exit() {
+    // Attack round 36 (D493): `fork`, `exec`, and `exit(127)` when there is
+    // no such program, as in every book on C. What the runtime and `hex-ffi`
+    // do as a program and its threads end was done in the child too, where no
+    // other thread is: it waited for a lock for good, or macOS ended it, and
+    // the output of the program was written twice. macOS also ended one whose
+    // thread had waited in two crates.
+    runtime();
+    let root = TempDir::new("native-fork");
+    let app = root.path();
+    let waits = r#"
+/// Waits for another thread.
+#[hex_ffi::export(blocking)]
+pub fn wait() -> i64 {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        tell.send(1).unwrap();
+    });
+    told.recv().unwrap()
+}
+"#;
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        &format!(
+            r#"{waits}
+use std::ffi::{{c_char, c_int}};
+extern "C" {{
+    fn fork() -> c_int;
+    fn execl(path: *const c_char, arg: *const c_char, ...) -> c_int;
+    fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    fn exit(status: c_int) -> !;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}}
+
+/// What a child ends with that cannot run its program: 127, or -1 for any
+/// other end, as by a signal.
+#[hex_ffi::export(blocking)]
+pub fn child() -> i64 {{
+    let none = c"/no/such/program".as_ptr();
+    let mut status = 0;
+    unsafe {{
+        let pid = fork();
+        if pid == 0 {{
+            setenv(c"HEX_CHILD".as_ptr(), c"1".as_ptr(), 1);
+            execl(none, none, std::ptr::null::<c_char>());
+            exit(127);
+        }}
+        for _ in 0..10_000 {{
+            if waitpid(pid, &mut status, 1) == pid {{
+                return if status == 127 << 8 {{ 127 }} else {{ -1 }};
+            }}
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }}
+        kill(pid, 9);
+        waitpid(pid, &mut status, 0);
+    }}
+    -2
+}}
+
+#[hex_ffi::export(blocking)]
+pub fn sets(n: i64) -> i64 {{
+    for i in 0..2_000 {{
+        std::env::set_var(format!("HEX_SET_{{}}", i % 40), format!("{{}}", i % n));
+    }}
+    127
+}}
+"#
+        ),
+    );
+    write_native_crate(&app.join("other/native"), "other_native", waits);
+    write_pkg(
+        &app.join("other"),
+        "other",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/other.hex", "pub let wait = (): i64 => Native.wait()\n")],
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n\n[dependencies]\nother = { path = \"other\" }\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log("once")
+  let ends = Array.fromInitializer(600, i => i)->Task.map(i => {
+    let _ = Native.wait() + Other.wait()
+    if i % 4 == 0 { Native.sets(7i64) } else { Native.child() }
+  })
+  let all = (wanted: i64) => ends->Array.filter(end => end == wanted)->Array.length
+  Console.log(`${all(127i64)} right, ${all(-1i64)} ended by something else, ${all(-2i64)} hung`)
+  Ok()
+}
+"#,
+        )],
+    );
+    let run = || {
+        let out = Command::new(app.join("app")).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "once\n600 right, 0 ended by something else, 0 hung\n"
+        );
+    };
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    run();
+    #[cfg(feature = "llvm")]
+    {
+        let (code, _, stderr) = hex_in(app, &["build", "--release"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        run();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_child_that_a_crate_forks_is_no_second_program() {
+    // Attack round 37 (D495). A child that came back, with a panic or the
+    // error of a `?`, went on in Hex: each row was written twice and the child
+    // never ended. And SIGTERM for a child had the program shut its server
+    // down, as the handler of the child wrote to the pipe of the program. That
+    // also came to be when the signal was there before the child had left
+    // `fork`, and a child wrote what the crate had printed without a line
+    // break once more (attack round 38, D496).
+    runtime();
+    let root = TempDir::new("native-second");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::ffi::c_int;
+extern "C" {
+    fn fork() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
+}
+
+/// How a child ends that does what `how` says: its status, the signal that
+/// ended it below 0, or -100 when it did not end.
+fn run(how: &str) -> Result<i64, String> {
+    let mut status = 0;
+    if how == "returns" {
+        print!("[once]");
+    }
+    let pid = unsafe { fork() };
+    if pid == 0 {
+        match how {
+            "panics" => panic!("no such program"),
+            "fails" => std::fs::read("/no/such/file").map_err(|e| e.to_string())?,
+            "returns" => return Ok(0),
+            _ => loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            },
+        };
+    }
+    if let Some(signal) = how.strip_prefix("signal ") {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        unsafe { kill(pid, signal.parse().unwrap()) };
+    }
+    for _ in 0..10_000 {
+        if unsafe { waitpid(pid, &mut status, 1) } == pid {
+            let signal = i64::from(status & 127);
+            return Ok(if signal == 0 { i64::from(status >> 8) } else { -signal });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    unsafe {
+        kill(pid, 9);
+        waitpid(pid, &mut status, 0);
+    }
+    Ok(-100)
+}
+
+#[hex_ffi::export(blocking)]
+pub fn waits(how: String) -> Result<i64, String> {
+    run(&how)
+}
+
+#[hex_ffi::export]
+pub fn at_once(how: String) -> Result<i64, String> {
+    run(&how)
+}
+
+/// How many of `n` children do not end by SIGTERM, each sent at once.
+#[hex_ffi::export(blocking)]
+pub fn newborn(n: i64) -> i64 {
+    let ends = (0..n).map(|_| unsafe {
+        let pid = fork();
+        if pid == 0 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            _exit(0);
+        }
+        assert!(pid > 0);
+        kill(pid, 15);
+        let mut status = 0;
+        waitpid(pid, &mut status, 0);
+        status & 127
+    });
+    ends.filter(|signal| *signal != 15).count() as i64
+}
+
+#[hex_ffi::opaque]
+pub struct Last {
+    how: String,
+}
+
+#[hex_ffi::export]
+pub fn last(how: String) -> Last {
+    Last { how }
+}
+
+impl Drop for Last {
+    fn drop(&mut self) {
+        let status = run(&self.how);
+        eprintln!("dropped: {status:?}");
+    }
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"let drops = (how: string): unit => { let _ = Native.last(how) }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(arg => Int.parse(arg))->Option.getOr(0)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => Ok(Http.text("served")))
+  let ends = Task.isolate(() => Task.scope(s => {
+    Task.spawn(s, () => {
+      let _ = Http.serve(app, ~port)
+      Console.log("the server has ended")
+    })
+    let ask = () => Http.fetch(`http://127.0.0.1:${port}/`)->Result.map(r => Http.Response.text(r))
+    for _ in 1 to 200 { if Result.isError(ask()) { Task.sleep(~ms=20) } }
+    for how in ["panics", "fails", "returns", "signal 15", "signal 2"] {
+      Console.log(`${how}: ${Native.waits(how)} ${Native.atOnce(how)} ${ask()}`)
+    }
+    Console.log(`newborn: ${Native.newborn(400i64)} ${ask()}`)
+    drops("returns")
+    Console.log(`after the drop: ${ask()}`)
+    panic("the end")
+  }))
+  Console.log(`${ends->Result.mapError(p => p.message)}`)
+  Ok()
+}
+"#,
+        )],
+    );
+    let run = || {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port().to_string();
+        drop(free);
+        let out = (Command::new(app.join("app")).arg(port).output()).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(said.matches("[once]").count(), 3, "{said}");
+        let said = said.replace("[once]", "");
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(said, @r#"
+            panics: Ok(101) Ok(101) Ok("served")
+            fails: Ok(101) Ok(101) Ok("served")
+            returns: Ok(101) Ok(101) Ok("served")
+            signal 15: Ok(-15) Ok(-15) Ok("served")
+            signal 2: Ok(-2) Ok(-2) Ok("served")
+            newborn: 0 Ok("served")
+            after the drop: Ok("served")
+            Error("the end")
+            "#);
+        }
+        let said = String::from_utf8_lossy(&out.stderr);
+        let came_back = "panic: a child of `fork` came back to Hex; \
+                         it has to run another program, or to end\n";
+        assert_eq!(said.matches(came_back).count(), 5, "{said}");
+        assert!(said.contains("dropped: Ok(101)\n"), "{said}");
+    };
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    run();
+    #[cfg(feature = "llvm")]
+    {
+        let (code, _, stderr) = hex_in(app, &["build", "--release"]);
+        assert_eq!(code, Some(0), "{stderr}");
+        run();
+    }
+}
+
+#[test]
+fn a_database_stays_where_it_was_opened() {
+    // Attack round 38 (D496): a crate had the program work in another folder,
+    // and the connections that the database opened after that made a file of
+    // the same name there. Half of the rows went into it. And the same when
+    // the folder was moved and another one took its place (round 39, D498).
+    runtime();
+    let root = TempDir::new("native-folder");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+#[hex_ffi::export]
+pub fn go_to(folder: String) -> i32 {
+    std::env::set_current_dir(folder).unwrap();
+    0
+}
+
+#[hex_ffi::export]
+pub fn here() -> String {
+    std::env::current_dir().unwrap().to_str().unwrap().to_string()
+}
+
+/// Gives this folder another name, and has another one with a database.
+#[hex_ffi::export]
+pub fn move_away() -> i32 {
+    let here = std::env::current_dir().unwrap();
+    std::fs::rename(&here, here.with_extension("old")).unwrap();
+    std::fs::create_dir(&here).unwrap();
+    std::fs::copy("empty.db", here.join("app.db")).unwrap();
+    0
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  for url in ["sqlite:app.db", "file:app.db?cache=private"] {
+    let db = try Sqlite.connect(url)
+    try Sql.executeMultiple(db, "create table if not exists t (n integer)")
+    let _ = Native.goTo("other")
+    let failed = Array.fromInitializer(200, i => i)
+      ->Task.map(i => Sql.execute(db, "insert into t values (?)", [Sql.Int(i)]))
+      ->Array.filter(r => Result.isError(r))
+    let counts = Array.fromInitializer(20, i => i)
+      ->Task.map(_ => Sql.execute(db, "select count(*) from t", [])->Result.map(r => r.rows))
+    Console.log(`${Array.length(failed)} ${counts->Array.every(c => c == counts->Array.at(0)->Option.getOr(Ok([])))}`)
+    Console.log(`${counts->Array.at(0)}`)
+    let _ = Native.goTo("..")
+  }
+  let here = Native.here()
+  let empty = try Sqlite.connect("sqlite:empty.db")
+  try Sql.executeMultiple(empty, "create table t (n integer)")
+  let db = try Sqlite.connect("sqlite:app.db")
+  let whole = try Sqlite.connect(`sqlite:${here}/app.db`)
+  try Sql.executeMultiple(db, "pragma journal_mode=wal; delete from t")
+  try Sql.executeMultiple(whole, "select * from t")
+  let _ = Native.moveAway()
+  let insert = db => Array.fromInitializer(200, i => i)
+    ->Task.map(i => Sql.execute(db, "insert into t values (?)", [Sql.Int(i)]))
+    ->Array.filter(r => Result.isOk(r))
+    ->Array.length
+  let count = db => Sql.execute(db, "select count(*) from t", [])->Result.map(r => r.rows)
+  let kept = insert(db) + insert(whole)
+  // A call that needs a further connection says that the file was moved, and
+  // none writes elsewhere.
+  Console.log(`${count(try Sqlite.connect("sqlite:app.db")) == Ok([[Sql.Int(kept)]])}`)
+  Console.log(`${count(try Sqlite.connect(`sqlite:${here}/app.db`))}`)
+  Ok()
+}
+"#,
+        )],
+    );
+    std::fs::create_dir_all(app.join("work/other")).unwrap();
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    let out = Command::new(app.join("app"))
+        .current_dir(app.join("work"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!app.join("work.old/other/app.db").exists());
+    insta::assert_snapshot!(String::from_utf8_lossy(&out.stdout), @r"
+    0 true
+    Some(Ok([[Int(200)]]))
+    0 true
+    Some(Ok([[Int(400)]]))
+    true
+    Ok([[Int(0)]])
+    ");
+}
+
+#[test]
+fn tests_that_a_crate_ends_have_not_passed() {
+    // Attack round 40: a crate that calls `exit(0)` in a test, as a parser of
+    // arguments does after `--help`, ended the run with status 0 and no word,
+    // also when other tests had failed. In round 41 it still did by `_exit`,
+    // and the input with which a crate ended the program was lost. In round 42
+    // a crate that skips a slow end by `_exit(0)` hid that a test had failed,
+    // and a package named `note` had its program where the note goes.
+    runtime();
+    let root = TempDir::new("native-test-exit");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+#[hex_ffi::export]
+pub fn leave(status: i32) -> i32 {
+    std::process::exit(status)
+}
+
+#[hex_ffi::export]
+pub fn quit(text: &str, status: i32) -> i64 {
+    extern "C" {
+        fn _exit(status: i32) -> !;
+    }
+    if text.len() > 4 {
+        unsafe { _exit(status) }
+    }
+    2
+}
+
+#[hex_ffi::export]
+pub fn hurry() -> i64 {
+    extern "C" {
+        fn _exit(status: i32) -> !;
+        fn atexit(call: extern "C" fn()) -> i32;
+    }
+    extern "C" fn quick() {
+        unsafe { _exit(0) }
+    }
+    unsafe { atexit(quick) as i64 }
+}
+
+#[hex_ffi::export]
+pub fn fall(text: &str) -> i64 {
+    if text.len() > 4 {
+        std::process::abort()
+    }
+    2
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "note",
+        "\n[native]\ncrate = \"native\"\n",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_: array<string>): result<unit, string> => Ok()\n",
+            ),
+            (
+                "src/a.test.hex",
+                "let testLeave = () => Test.equal(Native.leave(0i32), 1i32)\n\
+                 let testQuit = () => Test.equal(Native.quit(\"longer\", 0i32), 2i64)\n\
+                 let testFive = () => Test.equal(Native.leave(5i32), 1i32)\n\
+                 let testHurry = () => Test.equal(Native.hurry(), 1i64)\n\
+                 let testBad = () => Test.equal(1, 2)\n\
+                 let testGood = () => Test.equal(1, 1)\n\
+                 let fuzzQuit = (s: string) => Test.equal(Native.quit(s, 0i32), 2i64)\n\
+                 let fuzzFall = (s: string) => Test.equal(Native.fall(s), 2i64)\n\
+                 let fuzzGood = (s: string) => Test.equal(s, s)\n",
+            ),
+        ],
+    );
+    let early = "ended before its tests were done";
+    for test in ["Leave", "Quit"] {
+        let (status, _, stderr) = hex_in(app, &["test", "-run", test]);
+        assert_eq!(status, Some(1), "{test}: {stderr}");
+        assert!(stderr.contains(early), "{test}: {stderr}");
+    }
+    let (status, _, stderr) = hex_in(app, &["test", "-run", "Five"]);
+    assert_eq!(status, Some(5), "{stderr}");
+    assert!(stderr.contains("with status 5 before"), "{stderr}");
+    for (test, ended) in [("Bad", 1), ("Hurry", 1), ("Good", 0)] {
+        let (status, _, stderr) = hex_in(app, &["test", "-run", test]);
+        assert_eq!(status, Some(ended), "{test}: {stderr}");
+        assert!(!stderr.contains("before"), "{test}: {stderr}");
+    }
+    for target in ["fuzzQuit", "fuzzFall", "fuzzGood"] {
+        let args = [
+            "test",
+            "-run",
+            target,
+            "-fuzz",
+            target,
+            "-fuzztime",
+            "5000x",
+        ];
+        let (status, _, stderr) = hex_in(app, &args);
+        let kept = std::fs::read_dir(app.join("src/testdata/fuzz").join(target));
+        if target == "fuzzGood" {
+            assert_eq!(status, Some(0), "{target}: {stderr}");
+            assert!(kept.is_err());
+            continue;
+        }
+        assert_eq!(status, Some(1), "{target}: {stderr}");
+        assert!(stderr.contains("kept as "), "{target}: {stderr}");
+        assert_eq!(kept.unwrap().count(), 1, "{target}");
+        // The input runs as a test from now on.
+        let (status, _, stderr) = hex_in(app, &["test", "-run", target]);
+        assert_eq!(status, Some(1), "{target}: {stderr}");
+    }
+}
+
+#[test]
+fn a_contract_has_the_types_of_a_crate_that_was_not_built_yet() {
+    // Attack round 41: `hex api` did not know `Native` before a first build,
+    // and read the old types after a change.
+    runtime();
+    let root = TempDir::new("native-api");
+    let app = root.path();
+    let crate_of = |field: &str| {
+        let point = format!(
+            "#[hex_ffi::record]\npub struct Point {{ pub x: f64, pub {field}: String }}\n\
+             #[hex_ffi::export]\npub fn at(p: Point) -> f64 {{ p.x }}\n"
+        );
+        write_native_crate(&app.join("native"), "native", &point);
+    };
+    crate_of("label");
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[
+            (
+                "src/Routes.hex",
+                "@deriving(Http.Route)\npub type t = | @Http.Route.get(\"/points\") List\n",
+            ),
+            (
+                "src/Api.hex",
+                "@deriving(Json, Http.Schema)\n\
+                 pub type point = {...Native.point, tag: string}\n\
+                 @deriving(Http.Contract)\n@routes(Routes.t)\n\
+                 pub type t = {list: array<point>}\n",
+            ),
+        ],
+    );
+    for field in ["label", "other"] {
+        crate_of(field);
+        let (status, stdout, stderr) = hex_in(app, &["api", "openapi"]);
+        assert_eq!(status, Some(0), "{stderr}");
+        assert!(stdout.contains(&format!("\"{field}\"")), "{stdout}");
+    }
+}
+
+#[test]
+fn what_a_crate_does_before_main_is_left_as_it_is() {
+    // Attack round 39 (D498). A constructor that forks, and goes on to `main`
+    // in the child, makes a daemon of the program. It was taken for a child of
+    // the program, which SIGTERM ended at once, with what it had printed. And
+    // a signal that is blocked in every thread is for the one that waits for
+    // it: `Process.run` let it through, and it ended the program.
+    runtime();
+    let root = TempDir::new("native-before");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::ffi::{c_int, c_void};
+use std::sync::atomic::{AtomicI64, Ordering};
+extern "C" {
+    fn fork() -> c_int;
+    fn getpid() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn _exit(status: c_int) -> !;
+    fn sigemptyset(set: *mut c_void) -> c_int;
+    fn sigaddset(set: *mut c_void, signal: c_int) -> c_int;
+    fn sigprocmask(how: c_int, set: *const c_void, before: *mut c_void) -> c_int;
+    fn sigwait(set: *const c_void, signal: *mut c_int) -> c_int;
+}
+const SIGUSR1: c_int = if cfg!(target_os = "macos") { 30 } else { 10 };
+const SIG_BLOCK: c_int = if cfg!(target_os = "macos") { 1 } else { 0 };
+static WAITED: AtomicI64 = AtomicI64::new(0);
+
+fn usr1() -> [u64; 16] {
+    let mut set = [0; 16];
+    unsafe {
+        sigemptyset(set.as_mut_ptr().cast());
+        sigaddset(set.as_mut_ptr().cast(), SIGUSR1);
+    }
+    set
+}
+
+extern "C" fn before_main() {
+    unsafe { sigprocmask(SIG_BLOCK, usr1().as_ptr().cast(), std::ptr::null_mut()) };
+    if std::env::var_os("DAEMON").is_some() {
+        let pid = unsafe { fork() };
+        if pid != 0 {
+            let mut status = 0;
+            unsafe { waitpid(pid, &mut status, 0) };
+            unsafe { _exit(if status & 127 == 0 { status >> 8 } else { 99 }) };
+        }
+    }
+}
+#[used]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(not(target_os = "macos"), link_section = ".init_array")]
+static BEFORE_MAIN: extern "C" fn() = before_main;
+
+/// Sends the program `n` signals that one thread waits for.
+#[hex_ffi::export(blocking)]
+pub fn signals(n: i64) -> i64 {
+    std::thread::spawn(|| loop {
+        let mut which = 0;
+        unsafe { sigwait(usr1().as_ptr().cast(), &mut which) };
+        WAITED.fetch_add(1, Ordering::SeqCst);
+    });
+    for _ in 0..n {
+        unsafe { kill(getpid(), SIGUSR1) };
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+    i64::from(WAITED.load(Ordering::SeqCst) > 0)
+}
+
+#[hex_ffi::export(blocking)]
+pub fn term() -> i32 {
+    unsafe { kill(getpid(), 15) }
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(arg => Int.parse(arg))->Option.getOr(0)
+  let bad = Shared.make(0)
+  Task.scope(s => {
+    for _ in 1 to 3 { Task.spawn(s, () => for _ in 1 to 60 {
+      if Process.run("true", [])->Result.map(r => r.status) != Ok(Some(0)) {
+        let _ = Shared.update(bad, n => n + 1)
+      }
+    }) }
+    Console.log(`signals: ${Native.signals(1500i64)}`)
+  })
+  Console.log(`failed: ${Shared.get(bad)}`)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => {
+    let _ = Native.term()
+    Task.sleep(~ms=100)
+    Ok(Http.text("served"))
+  })
+  Task.scope(s => {
+    Task.spawn(s, () => {
+      let _ = Http.serve(app, ~port)
+      Console.log("the server has ended")
+    })
+    let ask = () => Http.fetch(`http://127.0.0.1:${port}/`)->Result.map(r => Http.Response.text(r))
+    let mut answer = ask()
+    for _ in 1 to 200 { if Result.isError(answer) {
+      Task.sleep(~ms=20)
+      answer = ask()
+    } }
+    Console.log(`${answer}`)
+  })
+  Ok()
+}
+"#,
+        )],
+    );
+    let (code, stderr) = build_in(app);
+    assert_eq!(code, Some(0), "{stderr}");
+    for daemon in [false, true] {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port().to_string();
+        drop(free);
+        let mut program = Command::new(app.join("app"));
+        if daemon {
+            program.env("DAEMON", "1");
+        }
+        let out = program.arg(port).output().unwrap();
+        assert!(out.status.success(), "{daemon}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        let mut said: Vec<&str> = said.lines().collect();
+        said[2..].sort_unstable();
+        let whole = [
+            "signals: 1",
+            "failed: 0",
+            "Ok(\"served\")",
+            "the server has ended",
+        ];
+        assert_eq!(said, whole, "{daemon}");
+    }
+}
+
+#[test]
+fn a_blocking_call_keeps_nothing_of_its_thread() {
+    // Attack round 35 (D491): the task may go on in another thread after a
+    // blocking call. Its entry allocated before the call and freed after it,
+    // and the allocator of the crate, which has a list for each thread, was
+    // put in there by the compiler with the address of the first thread's.
+    // Two threads had one list then, and the program crashed.
+    runtime();
+    let root = TempDir::new("native-thread");
+    let app = root.path();
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::ptr::null_mut;
+
+/// Keeps the small blocks that a thread frees for that thread.
+struct Kept;
+const SMALL: Layout = unsafe { Layout::from_size_align_unchecked(64, 16) };
+thread_local! { static FREE: Cell<*mut u8> = const { Cell::new(null_mut()) }; }
+
+unsafe impl GlobalAlloc for Kept {
+    #[inline]
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.size() > SMALL.size() || l.align() > SMALL.align() {
+            return System.alloc(l);
+        }
+        FREE.with(|free| {
+            let first = free.get();
+            if first.is_null() {
+                return System.alloc(SMALL);
+            }
+            free.set(*first.cast::<*mut u8>());
+            first
+        })
+    }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if l.size() > SMALL.size() || l.align() > SMALL.align() {
+            return System.dealloc(p, l);
+        }
+        FREE.with(|free| {
+            *p.cast::<*mut u8>() = free.get();
+            free.set(p);
+        })
+    }
+}
+
+#[global_allocator]
+static KEPT: Kept = Kept;
+
+/// How many of its own words are another's.
+#[hex_ffi::export(blocking)]
+pub fn words(n: i64) -> i64 {
+    if n % 8 == 0 {
+        std::thread::sleep(std::time::Duration::from_micros(300));
+    }
+    if n % 1000 == 999 {
+        panic!("{n}");
+    }
+    let all: Vec<Box<[i64; 3]>> = (0..40).map(|i| Box::new([n, i, n + i])).collect();
+    (0..40).zip(&all).filter(|(i, w)| ***w != [n, *i, n + i]).count() as i64
+}
+"#,
+    );
+    write_pkg(
+        app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let calls = Array.fromInitializer(40000, i => I64.fromInt(i))
+  let wrong = calls->Task.map(n => switch Task.isolate(() => Native.words(n)) {
+  | Ok(wrong) => wrong
+  | Error(_) => 1000000i64
+  })
+  Console.log(wrong->Array.reduce(0i64, (a, b) => a + b))
+  Ok()
+}
+"#,
+        )],
+    );
+    for args in [&["build"][..], &["build", "--release"]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{stderr}");
+        for _ in 0..3 {
+            let ran = Command::new(app.join("app")).output().unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+            let stdout = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(stdout, "40000000\n", "{args:?}");
+        }
+    }
 }
 
 #[test]
@@ -3444,6 +5563,624 @@ fn run_app_with(root: &Path, main: &str, files: &[(&str, &str)], args: &[String]
 }
 
 #[test]
+fn postgres_statements_follow_what_changed() {
+    // Attack round 24 (D480): a statement kept from before gave the rows of
+    // a cursor the columns of an earlier one with its name, and wrote with
+    // the type a column had; and tasks that took a job from a table each,
+    // by `take(1)` and `update`, got the same one.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-changed");
+    let main = r#"type state = New | Taken
+
+@deriving(Query.Table)
+@name("changed_jobs")
+type job = {@primary id: int, state: state, owner: int}
+
+@deriving(Query.Table)
+@name("changed_pairs")
+@unique(["a", "b"])
+type pair = {a: int, b: string, n: int}
+
+let rowsOf = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.columns} ${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Postgres.connect(`${url}?max=1`)
+  let other = try Postgres.connect(`${url}?max=1`)
+
+  // `fetch`, in a query and from the same connection.
+  for of in ["select 'Ada' as first, 1 as n", "select '007' as code, 'Ada' as first, true as ok"] {
+    let ran = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(`declare p cursor for ${of}`, [])
+      Ok(rowsOf(tx->Sql.execute("fetch 10 from p", [])))
+    })
+    Console.log(ran)
+  }
+
+  // Another connection changes the types of the columns.
+  try db->Sql.executeMultiple("drop table if exists changed; create table changed (k int, n int, v int)")
+  let insert = (k: int, n: Sql.value): string =>
+    rowsOf(db->Sql.execute("insert into changed (k, n) values ($1, $2) returning n", [Sql.Int(k), n]))
+  let find = (n: Sql.value): string =>
+    rowsOf(db->Sql.execute("select k, n from changed where n = $1", [n]))
+  let star = (): string => rowsOf(db->Sql.execute("select * from changed where k = 1", []))
+  Console.log(`${insert(1, Sql.Int(5))}, ${find(Sql.Int(5))}, ${star()}`)
+  try other->Sql.executeMultiple("alter table changed alter column n type bigint, drop column v")
+  Console.log(`${insert(2, Sql.Int(3000000000))}, ${find(Sql.Int(3000000000))}, ${star()}`)
+  try other->Sql.executeMultiple("alter table changed alter column n type text")
+  Console.log(`${insert(3, Sql.Text("c"))}, ${find(Sql.Text("c"))}, ${star()}`)
+  // In a transaction it is an error once, and the next one is right.
+  try other->Sql.executeMultiple("alter table changed alter column n type jsonb using to_jsonb(n)")
+  let inside = () => db->Sql.transaction(tx =>
+    Ok(rowsOf(tx->Sql.execute("select k, n from changed where n = $1", [Sql.Text("\"c\"")])))
+  )
+  Console.log(inside()->Result.isOk)
+  Console.log(inside())
+  // One that always fails goes on to say so, and the others work.
+  for _ in 1 to 300 { let _ = insert(4, Sql.Text("{")) }
+  Console.log(insert(4, Sql.Text("{")))
+  Console.log(insert(4, Sql.Text("4")))
+  let prepared = "select count(*) <= 256 as few from pg_prepared_statements"
+  Console.log(rowsOf(db->Sql.execute(prepared, [])))
+  try db->Sql.executeMultiple("drop table changed")
+
+  // One job for each who takes one.
+  try db->Sql.executeMultiple(`drop table if exists changed_jobs, changed_pairs;
+    create table changed_jobs (id bigint primary key, state text not null, owner bigint not null);
+    create table changed_pairs (a bigint, b text collate "C", n bigint not null, primary key (a, b));
+    insert into changed_jobs select i, 'New', 0 from generate_series(1, 60) as i;
+    insert into changed_pairs select i, 'b', 0 from generate_series(1, 60) as i`)
+  let many = try Postgres.connect(`${url}?max=6`)
+  let given = Shared.make([])
+  Task.scope(s => for me in 1 to 6 {
+    s->Task.spawn(() => {
+      let next = changed_jobs
+        ->Query.filter(j => j.state == New)
+        ->Query.sortBy(j => j.id, Query.Asc)
+        ->Query.take(1)
+        ->Query.update(j => {...j, state: Taken, owner: me})
+      let pair = changed_pairs
+        ->Query.filter(p => p.n == 0)
+        ->Query.take(2)
+        ->Query.update(p => {...p, n: p.n + 1})
+      while true {
+        let job = many->Query.first(next)->Result.getOr(None)
+        let pairs = many->Query.all(pair)->Result.getOr([])
+        given->Shared.modify((mut g) => switch job {
+        | Some(j) => g->Array.push(j.id)
+        | None => ()
+        })
+        if job == None && Array.length(pairs) == 0 { break }
+      }
+    })
+  })
+  Console.log(`${given->Shared.get->Array.length} ${given->Shared.get->Set.fromArray->Set.size}`)
+  Console.log(rowsOf(db->Sql.execute("select min(n), max(n), count(*) from changed_pairs", [])))
+  let last = changed_pairs
+    ->Query.sortBy(p => p.a, Query.Asc)
+    ->Query.take(10)
+    ->Query.filter(p => p.a > 7)
+    ->Query.delete
+  Console.log(try many->Query.run(last))
+  db->Sql.executeMultiple("drop table changed_jobs, changed_pairs")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_writes_wait_for_no_twin() {
+    // Attack round 25 (D481): writes with a limit locked rows that their
+    // sort left equal in two orders, and waited for each other; a text that
+    // had committed and then met a conflict ran again; a statement kept from
+    // before an enum was made again failed for a minute; and two
+    // connections gave their statements the same names, which a pooler
+    // between them and the server mixes up.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-twins");
+    let main = r#"type state = New | Taken
+
+@deriving(Query.Table)
+@name("twin_jobs")
+type job = {@primary id: int, state: state, prio: int}
+
+let rowsOf = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+let drained = (db: Postgres.t, next: Query.query<job>): result<unit, Sql.sqlError> => {
+  try db->Sql.executeMultiple(`drop table if exists twin_jobs;
+    create table twin_jobs (id bigint primary key, state text collate "C" not null, prio bigint not null);
+    insert into twin_jobs select i, 'New', i % 7 from generate_series(1, 800) as i`)
+  let given = Shared.make([])
+  let failed = Shared.make([])
+  Task.scope(s => for _ in 1 to 8 {
+    s->Task.spawn(() => {
+      let mut more = true
+      while more {
+        switch db->Query.all(next) {
+        | Ok([]) => more = false
+        | Ok(jobs) => {
+          let _ = given->Shared.update(g => Array.concat(g, jobs->Array.map(j => j.id)))
+        }
+        | Error(e) => {
+          let _ = failed->Shared.update(f => Array.concat(f, [Sql.message(e)]))
+        }
+        }
+      }
+    })
+  })
+  let all = given->Shared.get
+  Console.log(`${Array.length(all)} ${all->Set.fromArray->Set.size} ${failed->Shared.get}`)
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Postgres.connect(`${url}?max=8`)
+  try db->drained(
+    twin_jobs
+    ->Query.filter(j => j.state == New)
+    ->Query.sortBy(j => j.prio, Query.Asc)
+    ->Query.take(3)
+    ->Query.update(j => {...j, state: Taken}),
+  )
+  try db->drained(
+    twin_jobs
+    ->Query.filter(j => j.state == New)
+    ->Query.sortBy(j => j.prio, Query.Asc)
+    ->Query.take(3)
+    ->Query.delete,
+  )
+
+  try db->Sql.executeMultiple("drop table twin_jobs; create table if not exists twins (n int); truncate twins")
+  let conflict = "do $$ begin raise exception 'late' using errcode = '40001'; end $$"
+  let runs = Shared.make(0)
+  let ran = db->Sql.transaction(tx => {
+    let _ = runs->Shared.update(n => n + 1)
+    let _ = try tx->Sql.execute("insert into twins values (1)", [])
+    tx->Sql.executeMultiple(`insert into twins values (2); commit; ${conflict}`)
+  }, ~retries=3)
+  Console.log(`${runs->Shared.get} ${ran}`)
+  Console.log(rowsOf(db->Sql.execute("select n from twins order by n", [])))
+  // One without a `commit` runs again.
+  let ran = db->Sql.transaction(tx => {
+    if runs->Shared.update(n => n + 1) < 4 { tx->Sql.executeMultiple(conflict) } else { Ok() }
+  }, ~retries=3)
+  Console.log(`${runs->Shared.get} ${ran}`)
+
+  let one = try Postgres.connect(`${url}?max=1`)
+  let enums = "drop type if exists twin cascade; create type twin as enum ('a', 'b')"
+  try db->Sql.executeMultiple(`drop table twins; ${enums}; create table twins (n int, m twin); insert into twins values (1, 'a')`)
+  let find = () => rowsOf(one->Sql.execute("select n from twins where m = $1", [Sql.Text("a")]))
+  Console.log(find())
+  try db->Sql.executeMultiple(`alter type twin rename to twin_old; create type twin as enum ('a');
+    alter table twins alter column m type twin using m::text::twin; drop type twin_old`)
+  Console.log(find())
+
+  let other = try Postgres.connect(`${url}?max=1`)
+  let names = (of: Postgres.t): string => {
+    let _ = of->Sql.execute("select 1 where $1", [Sql.Bool(true)])
+    rowsOf(of->Sql.execute("select min(name) from pg_prepared_statements", []))
+  }
+  Console.log(names(one) != names(other))
+  db->Sql.executeMultiple("drop table twins; drop type twin")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_statements_end_with_their_task() {
+    // Attack round 27 (D483): a statement whose task ran out of time went on
+    // at the server, on a connection that the pool no longer counted: the
+    // server had more of them than `max`, and what they wrote came later.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-stopped");
+    let main = r#"let numbers = (db: Postgres.t, sql: string): result<array<array<Sql.value>>, Sql.sqlError> =>
+  db->Sql.execute(sql, [])->Result.map(rs => rs.rows)
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let url = args->Array.unsafeGet(0)
+  let side = try Postgres.connect(`${url}?max=1`)
+  let db = try Postgres.connect(`${url}?max=3`)
+  try side->Sql.executeMultiple(`drop table if exists stopped;
+    create table stopped (id bigint primary key, n bigint not null);
+    insert into stopped values (1, 0), (2, 0), (3, 0)`)
+  let busy = `select count(*) from pg_stat_activity where datname = current_database()
+    and state = 'active' and query like 'update stopped%'`
+  // What still runs at the server a moment later.
+  let left = (): result<int, Sql.sqlError> => {
+    let mut n = 1
+    let mut tries = 0
+    while n > 0 && tries < 50 {
+      if tries > 0 { Task.sleep(~ms=20) }
+      n = switch try side->numbers(busy) {
+      | [[Sql.Int(n)]] => n
+      | _ => -1
+      }
+      tries = tries + 1
+    }
+    Ok(n)
+  }
+  let add = (id: int) => `update stopped set n = n + 1 where id = ${id}`
+  let held = db->Sql.transaction(tx => {
+    let _ = try tx->Sql.execute("update stopped set n = 100 where id = 1", [])
+    // Each waits for the row, alone, then as the second of a transaction.
+    let late = Array.fromInitializer(8, _ =>
+      Task.timeout(~ms=40, () => db->Sql.execute(add(1), []))->Result.isError
+    )
+    let inOne = Array.fromInitializer(4, _ =>
+      Task.timeout(~ms=40, () => db->Sql.transaction(tx => {
+        let _ = try tx->Sql.execute(add(2), [])
+        tx->Sql.execute(add(1), [])
+      }))->Result.isError
+    )
+    // Stopped inside one, which then cannot go on.
+    let after = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(add(3), [])
+      let stopped = Task.timeout(~ms=40, () => tx->Sql.execute(add(1), []))->Result.isError
+      Console.log(stopped)
+      tx->Sql.execute(add(3), [])
+    })
+    Console.log(after)
+    Console.log(`${late->Array.every(l => l)} ${inOne->Array.every(l => l)}`)
+    Console.log(`${try left()} at the server`)
+    Ok()
+  })
+  Console.log(held)
+  Task.sleep(~ms=100)
+  Console.log(try side->numbers("select id, n from stopped order by id"))
+  // The pool has all its places again.
+  Console.log([1, 2, 3]->Task.map(i => db->numbers(`select ${i}::int from pg_sleep(0.05)`)))
+  side->Sql.executeMultiple("drop table stopped")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_updates_miss_no_row_whose_key_changes() {
+    // Attack round 28 (D484): an `update` by filters was written as one of
+    // the rows that a select had found by their key, and passed over each
+    // that had got another key by the time it was free.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-renamed");
+    let main = r#"@deriving(Query.Table)
+@name("renamed")
+type item = {@primary id: int, kind: string, n: int}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  try db->Sql.executeMultiple(`drop table if exists renamed;
+    create table renamed (id bigint primary key, kind text collate "C" not null, n bigint not null);
+    insert into renamed select i, 'a', 0 from generate_series(1, 50) as i`)
+  let add = renamed->Query.filter(r => r.kind == "a")->Query.update(r => {...r, n: r.n + 1})
+  let added = Shared.make("")
+  Task.scope(s => {
+    let held = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute("update renamed set id = id + 1000 where id <= 20", [])
+      s->Task.spawn(() => {
+        let all = `${db->Query.run(add)}`
+        let _ = added->Shared.update(_ => all)
+      })
+      Task.sleep(~ms=300)
+      Ok()
+    })
+    Console.log(held)
+  })
+  Console.log(added->Shared.get)
+  let sums = try db->Sql.execute("select n, count(*) from renamed group by n order by n", [])
+  Console.log(sums.rows)
+  db->Sql.executeMultiple("drop table renamed")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_finds_options_by_their_index() {
+    // Attack round 29 (D485): `==` on an optional column was written `is not
+    // distinct from`, which no index of Postgres serves, and an index on one
+    // had NULL last, where `Query.sortBy` has `None` first: each read the
+    // whole table.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-options");
+    let main = r#"@deriving(Query.Table)
+@name("sites")
+@index(["rank", "id"])
+type site = {
+  @primary id: int,
+  @index owner?: string,
+  @uuid @index token?: string,
+  @index checked?: Date.t,
+  rank?: int,
+}
+
+// How many times `f` read the whole table, and what it gave.
+let scans = (db: Postgres.t, f: Postgres.t => result<'a, Sql.sqlError>): result<(int, 'a), Sql.sqlError> =>
+  db->Sql.transaction(tx => {
+    let count = () => {
+      let read = try tx->Sql.execute("select seq_scan from pg_stat_xact_user_tables where relname = 'sites'", [])
+      switch read.rows {
+      | [[Sql.Int(n)]] => Ok(n)
+      | rows => Error(Sql.Decode(`${rows}`))
+      }
+    }
+    let before = try count()
+    let given = try f(tx)
+    Ok(((try count()) - before, given))
+  })->Result.flatMap(r => r)
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  // As `hex db generate` writes them.
+  try db->Sql.executeMultiple(`drop table if exists sites;
+    create table sites (id bigint not null primary key, owner text collate "C", token uuid,
+      checked timestamptz(3), rank bigint);
+    create index sites_owner_idx on sites (owner nulls first);
+    create index sites_token_idx on sites (token nulls first);
+    create index sites_checked_idx on sites (checked nulls first);
+    create index sites_rank_id_idx on sites (rank nulls first, id)`)
+  let _ = try db->Sql.execute(`insert into sites select i,
+    case when i % 2 = 0 then 'o' || i end,
+    case when i % 2 = 0 then ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid end,
+    case when i % 2 = 0 then timestamptz '2027-01-01' + i * interval '1 second' end,
+    case when i % 2 = 0 then i end from generate_series(1, 20000) as i`, [])
+  let _ = try db->Sql.execute("analyze sites", [])
+  let ids = (q: Query.query<site>) => db->scans(tx => tx->Query.all(q->Query.map(s => s.id)))
+  let who = Some("o8")
+  let none: option<string> = None
+  Console.log(ids(sites->Query.filter(s => s.owner == Some("o6"))))
+  Console.log(ids(sites->Query.filter(s => s.owner == who && s.rank == Some(8))))
+  Console.log(ids(sites->Query.filter(s => s.token == Some("00000000-0000-4000-8000-000000000010"))))
+  let token = Some("00000000-0000-4000-8000-000000000012")
+  Console.log(ids(sites->Query.filter(s => s.token == token)))
+  let wrong = Some("none")
+  Console.log(ids(sites->Query.filter(s => s.token == wrong)))
+  Console.log(ids(sites->Query.filter(s => s.owner == none && s.id < 6)->Query.sortBy(s => s.id, Query.Asc)))
+  Console.log(ids(sites->Query.sortBy(s => s.checked, Query.Desc)->Query.take(2)))
+  Console.log(ids(sites->Query.sortBy(s => s.checked, Query.Asc)->Query.take(2))->Result.map(((n, got)) => (n, Array.length(got))))
+  // An index that ends with the key serves a write too, both ways.
+  Console.log(db->scans(tx => tx->Query.run(
+    sites->Query.sortBy(s => s.rank, Query.Asc)->Query.take(3)->Query.update(s => {...s, owner: "ranked"}),
+  )))
+  Console.log(db->scans(tx => tx->Query.run(
+    sites->Query.sortBy(s => s.rank, Query.Desc)->Query.take(3)->Query.update(s => {...s, owner: "ranked"}),
+  )))
+  Console.log(ids(sites->Query.filter(s => s.owner == Some("ranked"))->Query.sortBy(s => s.id, Query.Asc)))
+  db->Sql.executeMultiple("drop table sites")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
+fn postgres_runs_queries_in_steps() {
+    // Attack round 30 (D486): a query put together in steps read, numbered
+    // and sorted the whole table in each, compared a UUID as text, and a
+    // comparison with an `option` from outside, or `<` on an optional column,
+    // used no index once Postgres kept one plan for every value. The rows are
+    // those of an array (`query_cases/steps.hex`), and nothing of it reads
+    // the whole table.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-steps");
+    let app = root.path().join("app");
+    let main = r#"@deriving(Query.Table)
+@name("step_orders")
+type order = {
+  @primary @uuid id: string,
+  @references(order) buyer?: string,
+  region?: string,
+  paid?: Date.t,
+  total: int,
+}
+
+let uuid = (n: int): string => `00000000-0000-4000-8000-${Int.toString(n)->String.padStart(12, "0")}`
+
+// How many times `f` read the whole table, and how many rows it gave, the
+// last of eight times: from the sixth on, Postgres may keep one plan.
+let scans = (db: Postgres.t, what: string, f: (Postgres.t, int) => result<array<'a>, Sql.sqlError>): result<unit, Sql.sqlError> =>
+  db->Sql.transaction(tx => {
+    let count = () => {
+      let read = try tx->Sql.execute("select seq_scan from pg_stat_xact_user_tables where relname = 'step_orders'", [])
+      switch read.rows {
+      | [[Sql.Int(n)]] => Ok(n)
+      | rows => Error(Sql.Decode(`${rows}`))
+      }
+    }
+    let before = try count()
+    let mut rows = 0
+    for i in 1 to 8 { rows = Array.length(try f(tx, i * 1000)) }
+    Console.log(`${what}: ${(try count()) - before} scans, ${rows} rows`)
+    Ok()
+  })->Result.flatMap(r => r)
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
+  for line in try Steps.steps(db, true) { Console.log(line) }
+  for line in try Steps.ties(db) { Console.log(line) }
+  for line in try Steps.names(db) { Console.log(line) }
+  // As `hex db generate` writes them.
+  try db->Sql.executeMultiple(`drop table if exists step_orders;
+    create table step_orders (id uuid not null primary key, buyer uuid, region text collate "C",
+      paid timestamptz(3), total bigint not null);
+    create index step_orders_buyer_idx on step_orders (buyer nulls first);
+    create index step_orders_region_idx on step_orders (region nulls first);
+    create index step_orders_paid_idx on step_orders (paid nulls first)`)
+  let _ = try db->Sql.execute(`insert into step_orders select
+    ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid,
+    case when i % 2 = 0 then ('00000000-0000-4000-8000-' || lpad((i / 10)::text, 12, '0'))::uuid end,
+    case when i % 2 = 0 then 'r' || i / 10 end,
+    case when i % 2 = 0 then timestamptz '2027-01-01' + i * interval '1 minute' end,
+    i from generate_series(1, 20000) as i`, [])
+  let _ = try db->Sql.execute("analyze step_orders", [])
+  let all = step_orders->Query.filter(o => o.total >= 0)
+  let newest = step_orders->Query.sortBy(o => o.paid, Query.Desc)
+  let some = (i: int): option<string> => Some(`r${i}`)
+  let day = (i: int): Date.t => Date.fromTime(1798761600000 + i * 60000)
+  try db->scans("newest of the rest", (tx, _) => {
+    let rest = newest->Query.filter(o => o.total >= 0)
+    tx->Query.all(rest->Query.take(20))
+  })
+  try db->scans("by the key", (tx, i) => tx->Query.all(all->Query.filter(o => o.id == uuid(i))))
+  try db->scans("by a UUID", (tx, i) => tx->Query.all(all->Query.filter(o => o.buyer == Some(uuid(i / 10)))))
+  try db->scans("after a UUID", (tx, i) => tx->Query.all(all->Query.filter(o => o.id > uuid(i + 11990))->Query.sortBy(o => o.id, Query.Asc)->Query.take(5)))
+  try db->scans("by an option", (tx, i) => tx->Query.all(all->Query.filter(o => o.region == some(i / 10))))
+  try db->scans("in a range", (tx, i) => tx->Query.all(step_orders->Query.filter(o => o.paid >= Some(day(i)) && o.paid < Some(day(i + 10)))))
+  try db->scans("before a date", (tx, i) => tx->Query.all(step_orders->Query.filter(o => o.paid != None && o.paid < Some(day(i)))->Query.sortBy(o => o.paid, Query.Desc)->Query.take(5)))
+  db->Sql.executeMultiple("drop table step_orders")
+}
+"#;
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/steps.hex", include_str!("query_cases/steps.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    insta::assert_snapshot!(String::from_utf8_lossy(&ran.stdout), @r#"
+1008 queries, 2890 rows
+ties looked at
+light [3], low [3]
+marks ["\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "given"]
+newest of the rest: 0 scans, 20 rows
+by the key: 0 scans, 1 rows
+by a UUID: 0 scans, 5 rows
+after a UUID: 0 scans, 5 rows
+by an option: 0 scans, 5 rows
+in a range: 0 scans, 5 rows
+before a date: 0 scans, 5 rows
+"#);
+}
+
+#[test]
+fn postgres_writes_alone_run_again() {
+    // Attack round 26 (D482): Postgres ended one of two writes that waited
+    // for each other, and a program that ran it alone, outside a
+    // transaction, got the `Error`, though nothing of it was kept; and an
+    // `update` after `take` locked its rows also against rows that refer to
+    // them, for which they waited.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-alone");
+    let main = r#"@deriving(Query.Table)
+@name("owners")
+type owner = {@primary id: int, @unique code: int, n: int}
+
+let shown = (r: result<'a, Sql.sqlError>): string where 'a: Show =>
+  switch r {
+  | Ok(a) => `Ok(${a})`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(args->Array.unsafeGet(0))
+  try db->Sql.executeMultiple(`drop table if exists owned; drop table if exists owners;
+    create table owners (id bigint primary key, code bigint not null unique, n bigint not null);
+    create table owned (owner bigint not null references owners (id));
+    insert into owners values (1, 1, 0), (2, 2, 0)`)
+  let both = "update owners set n = n + 1 where id in (1, 2)"
+  let one = (id: int) => `update owners set n = n + 10 where id = ${id}`
+  let alone = Shared.make("")
+  Task.scope(s => {
+    let inOne = db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute(one(2), [])
+      s->Task.spawn(() => {
+        // It has the first row and waits for the second.
+        let ran = shown(db->Sql.execute(both, [])->Result.map(rs => rs.rowsAffected))
+        let _ = alone->Shared.update(_ => ran)
+      })
+      Task.sleep(~ms=300)
+      let _ = try tx->Sql.execute(one(1), [])
+      Ok()
+    })
+    Console.log(shown(inOne))
+  })
+  Console.log(alone->Shared.get)
+  let rows = db->Sql.execute("select id, n from owners order by id", [])
+  Console.log(shown(rows->Result.map(rs => rs.rows)))
+
+  let beside = (write: () => result<int, Sql.sqlError>) =>
+    db->Sql.transaction(tx => {
+      let _ = try tx->Sql.execute("insert into owned values (1)", [])
+      Ok(Task.timeout(~ms=1000, write)->Result.map(shown))
+    })
+  Console.log(beside(() => db->Query.run(
+    owners->Query.sortBy(o => o.id, Query.Asc)->Query.take(1)->Query.update(o => {...o, n: 5}),
+  )))
+  // The new row refers to the key, so this one waits for it.
+  Console.log(beside(() => db->Query.run(
+    owners->Query.sortBy(o => o.id, Query.Asc)->Query.take(1)->Query.update(o => {...o, code: 7}),
+  )))
+  db->Sql.executeMultiple("drop table owned; drop table owners")
+}
+"#;
+    let out = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn postgres_conflicts_run_again() {
     // T247 (D201 (c)): the Postgres driver remembers a conflict (`40001`)
     // a transaction got, refuses its next statements as Postgres does, and
@@ -3521,6 +6258,153 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     assert_eq!(ran, "40001 true\n40001\n40001\n40001\n[[Int(406)]]\n");
 }
 
+#[test]
+fn postgres_answers_go_to_who_asked() {
+    // A statement that a `Task.timeout` stopped inside a transaction left
+    // its answer on the connection, where the next statement read it as its
+    // own, and each one after that the answer of the one before: once the
+    // connection was back in the pool, in other tasks too. Two tasks of one
+    // transaction read each other's answers, a `tx` kept after its
+    // transaction ran in someone else's, a cancelled one took its place in
+    // the pool with it, and `COMMIT` after a failed statement, which
+    // Postgres answers with `ROLLBACK`, was told as committed. It runs when
+    // `HEX_TEST_POSTGRES` is the URL of a server, as `scripts/postgres.sh`
+    // sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-answers");
+    let main = r#"let ask = (db: Postgres.t, i: int): string =>
+  switch db->Sql.execute("select $1::int as n", [Sql.Int(i)]) {
+  | Ok({rows: [[Sql.Int(n)]]}) => if n == i { "its own" } else { `the answer of ${n}` }
+  | Ok(rs) => `${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+let slow = (db: Postgres.t): string =>
+  switch Task.timeout(~ms=30, () => db->Sql.execute("select 'late', pg_sleep(0.2)", [])) {
+  | Ok(_) => "in time"
+  | Error(Timeout) => "late"
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
+  let cut = db->Sql.transaction(tx => {
+    Console.log(slow(tx))
+    Console.log(ask(tx, 1))
+    Ok()
+  })
+  Console.log(cut->Result.mapError(Sql.message))
+  Console.log(`${ask(db, 2)}, ${ask(db, 3)}`)
+  Console.log(`${slow(db)}, ${ask(db, 4)}`)
+  let kept: Shared.t<array<Postgres.t>> = Shared.make([])
+  let own = db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    let answers = Array.fromInitializer(100, i => i)->Task.map(i => ask(tx, i))
+    Ok(answers->Array.filter(a => a == "its own")->Array.length)
+  })
+  Console.log(own)
+  let gone = Task.timeout(~ms=30, () => db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    Task.sleep(~ms=60000)
+    Ok()
+  }))
+  Console.log(gone)
+  for tx in kept->Shared.get { Console.log(ask(tx, 5) != "its own") }
+  let failed = db->Sql.transaction(tx => {
+    let _ = tx->Sql.execute("select nothing", [])
+    Ok("done")
+  })
+  Console.log(failed->Result.mapError(Sql.message))
+  Console.log(ask(db, 6))
+
+  // D430: a transaction that a statement opened went back to the pool.
+  let told = (r: result<unit, Sql.sqlError>): string =>
+    switch r {
+    | Ok() => "ok"
+    | Error(e) => Sql.message(e)
+    }
+  let insert = (db: Postgres.t, n: int): string =>
+    told(db->Sql.execute(`insert into left_open values (${n})`, [])->Result.map(_ => ()))
+  try db->Sql.executeMultiple("drop table if exists left_open; create table left_open (k int)")
+  Console.log(told(db->Sql.execute("begin", [])->Result.map(_ => ())))
+  Console.log(told(db->Sql.executeMultiple("begin; insert into left_open values (1)")))
+  Console.log(told(db->Sql.executeMultiple("begin; insert into left_open values (1); select nothing")))
+  Console.log(insert(db, 2))
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(insert(tx, 3))
+    Console.log(told(tx->Sql.execute("rollback", [])->Result.map(_ => ())))
+    Console.log(insert(tx, 4))
+    Ok()
+  })->Result.flatMap(r => r)))
+
+  // One that begins another: what ran before it and after it was told as
+  // one transaction (attack round 23, D479).
+  let gone = [
+    "rollback; begin",
+    "commit; start transaction",
+    "rollback /* a */ and\nchain",
+    "COMMIT WORK AND CHAIN",
+    "select nothing; select 1",
+    // What is in quotes starts no comment (attack round 24, D480).
+    "insert into left_open values (length('a -- b')); rollback and chain",
+    "select 'a /* b', $q$ -- $q$, E'\\' /* '; abort transaction and chain",
+  ]
+  for sql in gone {
+    Console.log(sql)
+    Console.log(told(db->Sql.transaction(tx => {
+      Console.log(insert(tx, 5))
+      Console.log(told(tx->Sql.executeMultiple(sql)))
+      Console.log(told(tx->Sql.execute("commit and chain", [])->Result.map(_ => ())))
+      Console.log(insert(tx, 6))
+      Ok()
+    })->Result.flatMap(r => r)))
+    try db->Sql.executeMultiple("delete from left_open where k = 5")
+  }
+  let quoted = `savepoint "rollback and chain"; select 'x; commit and chain';
+    rollback to "rollback and chain" -- commit and chain
+    ; select 1 as end, 2 as chain`
+  Console.log(told(db->Sql.transaction(tx => tx->Sql.executeMultiple(quoted))->Result.flatMap(r => r)))
+  let savepoints = `savepoint chain; insert into left_open values (7);
+    rollback to savepoint chain; insert into left_open values (8); release chain`
+  Console.log(told(db->Sql.transaction(tx => {
+    try tx->Sql.executeMultiple(savepoints)
+    let _ = try tx->Sql.execute("savepoint a", [])
+    let _ = try tx->Sql.execute("rollback to a", [])
+    let _ = try tx->Sql.execute("insert into left_open values (9)", [])
+    Ok()
+  })->Result.flatMap(r => r)))
+  Sql.close(db)
+  let again = try Postgres.connect(`${args->Array.unsafeGet(0)}?max=1`)
+  Console.log((try again->Sql.execute("select k from left_open order by k", [])).rows)
+
+  // `COPY ... FROM STDIN` waited for data for ever, and more than 32767
+  // arguments were a panic.
+  let copy = "copy left_open from stdin"
+  Console.log(told(again->Sql.execute(copy, [])->Result.map(_ => ())))
+  Console.log(told(again->Sql.executeMultiple(`${copy}; select 1`)))
+  let many = (n: int): string => {
+    let places = Array.fromInitializer(n, i => `$${i + 1}::int`)->Array.join(", ")
+    let args = Array.fromInitializer(n, i => Sql.Int(i))
+    switch again->Sql.execute(`select max(v) from unnest(array[${places}]) as t(v)`, args) {
+    | Ok(rs) => `${rs.rows}`
+    | Error(e) => Sql.message(e)
+    }
+  }
+  Console.log(many(65535))
+  Console.log(many(65536))
+  Console.log(ask(again, 7))
+  let _ = try again->Sql.execute("drop table left_open", [])
+  Sql.close(again)
+  Ok()
+}
+"#;
+    let ran = run_app_with(root.path(), main, &[], &[url]);
+    insta::assert_snapshot!(ran);
+}
+
 const POSTGRES_APP: &str = r##"@deriving(Sql)
 type user = {id: int, name: string, email: string, admin: bool, avatar: option<bytes>, score: option<float>}
 
@@ -3561,7 +6445,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let url = Env.get("TEST_DB")->Option.getOr("")
   let db = try Postgres.connect(`${url}?application_name=hextest&max=4`)
   Console.log(db.dialect)
-  try db->Sql.executeMultiple("drop table if exists users; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")
+  try db->Sql.executeMultiple("drop table if exists users cascade; create table users (id serial primary key, name text not null, email text unique not null, admin boolean not null, avatar bytea, score float8, made timestamptz not null default now());")
   let ann = {id: 0, name: "Ann", email: "ann@example.com", admin: true, avatar: Some(Bytes.fromString("png")), score: Some(1.5)}
   let made = try db->Sql.execute("insert into users (name, email, admin, avatar, score) values (:name, :email, :admin, :avatar, :score) returning id", [], ~named=userToSql(ann))
   Console.log((made.rows, made.rowsAffected, made.lastInsertRowid))
@@ -3643,11 +6527,89 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log((try secure->Sql.execute("select ssl from pg_stat_ssl where pid = pg_backend_pid()", [])).rows)
   secure->Sql.close
   Console.log(code(Postgres.connect(`${url}?sslmode=require`)))
+  // A file of authorities asks for TLS too, and none of them signed it.
+  switch Postgres.connect(`${url}?sslrootcert=${Env.get("TEST_CA")->Option.getOr("")}`) {
+  | Ok(_) => Console.log("connected")
+  | Error(e) => Console.log(Sql.message(e)->String.startsWith("TLS with "))
+  }
   Console.log(code(Postgres.connect(url->String.replace(":secret@", ":wrong@"))))
   Console.log(code(Postgres.connect("postgres://postgres@localhost:1/x")))
   try db->Sql.executeMultiple("drop table users; drop table hits")
   db->Sql.close
   Console.log(code(db->Sql.execute("select 1", [])))
+
+  // What is no `:name`: in a text with escapes, over a second line too, in
+  // a comment inside another, in a dollar quote with any letters.
+  let db = try Postgres.connect(`${url}?application_name=hexclose&max=3`)
+  let named = (sql: string) =>
+    Console.log(db->Sql.execute(sql, [], ~named=[("id", Sql.Int(1))])->Result.map(rs => rs.rows))
+  named("select E'a\\'b :id' as a, e'\\\\' as b, :id::int as c")
+  named("select E'a\\'b'\n  -- :id '\n  '\\':id' as a, :id::int as b, 'c\\' as c, :id::int as d")
+  named("select E'a' -- b\n '\\' :id' as a, :id::int as b")
+  named("select /* a /* b */ :id */ $é$ :id $é$ as a, $$:id$$ as b, :id::int as c")
+  named("select 1 as a$b$, :id::int as \"c:id\", $b$ :id $b$ as d")
+
+  // A transaction ends once: the connection may be another's by then.
+  let (tx, finish) = try db.begin()
+  let _ = try tx->Sql.execute("select 1", [])
+  Console.log(code(finish(true)))
+  Console.log((code(finish(true)), code(finish(false)), code(tx->Sql.execute("select 1", []))))
+
+  // Closed: the idle connections at once, the others as they come back.
+  let watch = try Postgres.connect(url)
+  let left = (): int => {
+    let rs = watch->Sql.execute("select count(*) as n from pg_stat_activity where application_name = 'hexclose'", [])
+    switch rs->Result.map(rs => rs->Sql.get(0, "n")) {
+    | Ok(Some(Sql.Int(n))) => n
+    | _ => -1
+    }
+  }
+  let until = (n: int): bool => {
+    let mut tries = 0
+    while left() != n && tries < 500 {
+      Task.sleep(~ms=10)
+      tries = tries + 1
+    }
+    left() == n
+  }
+  Task.scope(s => {
+    for _ in 1 to 3 { s->Task.spawn(() => {
+      let _ = db->Sql.execute("select pg_sleep(0.2)", [])
+    }) }
+  })
+  Console.log(until(3))
+  let (tx, finish) = try db.begin()
+  db->Sql.close
+  Console.log(until(1))
+  Console.log((code(tx->Sql.execute("select 1", [])), code(db->Sql.execute("select 1", [])), code(finish(true))))
+  Console.log(until(0))
+  Console.log(code(db.begin()->Result.map(_ => ())))
+
+  // A transaction whose task is cancelled gives its connection back, and so
+  // does a statement, whatever holds the connection still.
+  let one = try Postgres.connect(`${url}?application_name=hexclose&max=1`)
+  let kept: Shared.t<array<Postgres.t>> = Shared.make([])
+  let cut = (f: Postgres.t => result<unit, Sql.sqlError>): string => {
+    let late = Task.timeout(~ms=20, () => one->Sql.transaction(tx => {
+      kept->Shared.modify((mut k) => k->Array.push(tx))
+      f(tx)
+    }))
+    let next = Task.timeout(~ms=20_000, () => one->Sql.execute("select 1", []))
+    `${late->Result.isError} ${next->Result.map(code)}`
+  }
+  Console.log(cut(_ => {
+    Task.sleep(~ms=60_000)
+    Ok()
+  }))
+  Console.log(cut(tx => tx->Sql.execute("select pg_sleep(1)", [])->Result.map(_ => ())))
+  Console.log(until(1))
+  Console.log(one->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    tx->Sql.execute("select 1", [])
+  })->Result.isOk)
+  Console.log(Task.timeout(~ms=20, () => one->Sql.execute("select pg_sleep(1)", []))->Result.isError)
+  Console.log((until(0), kept->Shared.get->Array.length))
+  watch->Sql.close
   Ok()
 }
 "##;
@@ -3677,9 +6639,28 @@ connection
 true
 [[Bool(true)]]
 connection
+true
 28P01
 connection
 connection
+Ok([[Text(\"a'b :id\"), Text(\"\\\\\"), Int(1)]])
+Ok([[Text(\"a'b':id\"), Int(1), Text(\"c\\\\\"), Int(1)]])
+Ok([[Text(\"a' :id\"), Int(1)]])
+Ok([[Text(\" :id \"), Text(\":id\"), Int(1)]])
+Ok([[Int(1), Int(1), Text(\" :id \")]])
+ok
+(\"connection\", \"connection\", \"connection\")
+true
+true
+(\"ok\", \"connection\", \"ok\")
+true
+connection
+true Ok(\"ok\")
+true Ok(\"ok\")
+true
+true
+true
+(true, 3)
 ";
 
 #[test]
@@ -3711,6 +6692,10 @@ fn postgres_driver_runs_statements() {
     let ran = Command::new(app.join("app"))
         .env("HEX_LEAK_CHECK", "1")
         .env("TEST_DB", &url)
+        .env(
+            "TEST_CA",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tls/ca.pem"),
+        )
         .output()
         .unwrap();
     assert!(
@@ -3893,6 +6878,90 @@ fn postgres_and_sqlite_write_the_same_limited_rows() {
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
         include_str!("query_cases/limited.expected")
+    );
+}
+
+#[test]
+fn postgres_and_sqlite_read_what_a_query_writes() {
+    // `query_cases/alone.hex` by one program on PostgreSQL and on SQLite,
+    // the same lines, which `queries_read_what_they_write_themselves` in
+    // `e2e.rs` checks on SQLite alone, and the conditions on a UUID of
+    // `query_cases/uuids.hex`. Then what only PostgreSQL has: a
+    // `bytea` written with `bytea_output = 'escape'`, and a time further
+    // than a `Date.t` goes. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-alone");
+    let app = root.path().join("app");
+    let main = r#"@deriving(Query.Table)
+@name("bodies")
+type body = {@primary id: int, raw: bytes, at: Date.t}
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let pg = try Postgres.connect(Env.get("TEST_DB")->Option.getOr(""))
+  let lite = try Sqlite.connect("sqlite::memory:")
+  let a = try Alone.alone(pg, Alone.postgresTables)
+  let b = try Alone.alone(lite, Alone.sqliteTables)
+  if a != b {
+    Console.log(`SQLite: ${b}`)
+  }
+  for line in a { Console.log(line) }
+  for line in try Uuids.differences(pg, Uuids.postgresTables) { Console.log(line) }
+  try pg->Sql.executeMultiple("drop table if exists bodies; create table bodies (id bigint primary key, raw bytea not null, at timestamptz(3) not null)")
+  let raw = Bytes.fromString("\\x41 \u{0}\u{1f}~é")
+  let _ = try pg->Query.run(Query.insert(bodies, {id: 1, raw, at: Date.fromTime(0)}))
+  let read: result<array<body>, Sql.sqlError> = try Sql.transaction(pg, tx => {
+    let _ = try tx->Sql.execute("set local bytea_output = 'escape'", [])
+    tx->Query.all(bodies)
+  })
+  Console.log(`${read->Result.map(l => l->Array.map(row => row.raw == raw))}`)
+  try pg->Sql.executeMultiple("update bodies set at = '290000-01-01 00:00:00+00'")
+  Console.log(`${pg->Query.all(bodies)}`)
+  Sql.close(pg)
+  Ok()
+}
+"#;
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[
+            ("src/main.hex", main),
+            ("src/alone.hex", include_str!("query_cases/alone.hex")),
+            ("src/uuids.hex", include_str!("query_cases/uuids.hex")),
+        ],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .env("TEST_DB", &url)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        format!(
+            "{}270 conditions on a UUID\nOk([true])\nError(column at holds a time 9089348860800000 ms from 1970, \
+             further than a date goes)\n",
+            include_str!("query_cases/alone.expected")
+        )
     );
 }
 
@@ -4148,6 +7217,84 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         stderr.contains("has no prebuilt libraries, and `cargo` is not installed"),
         "{stderr}"
     );
+
+    // Attack round 17: unpacked and its source changed, the bindings were of
+    // the new source and the library of the old one, which read a number as
+    // a text.
+    let copy = root.path().join("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    let unpacked = Command::new("tar")
+        .arg("-xzf")
+        .arg(registry.join("test/greet/0.1.0.tar.gz"))
+        .arg("-C")
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(unpacked.success());
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ngreet = { path = \"../copy\" }\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Greet.Hello.hello(4096))\n  Ok()\n}\n",
+        )],
+    );
+    let _ = std::fs::remove_file(app.join("hex.lock"));
+    let build = |path: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hex"));
+        command.arg("build").current_dir(&app);
+        if !path.is_empty() {
+            command.env("PATH", path);
+        }
+        let built = command.env("CARGO_TARGET_DIR", &cargo_target).output();
+        let built = built.unwrap();
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.code(), stderr)
+    };
+    let changed = || {
+        let (status, stderr) = build("/usr/bin:/bin");
+        assert_eq!(status, Some(1), "{stderr}");
+        assert!(
+            stderr.contains("has prebuilt libraries of other source than it has now"),
+            "{stderr}"
+        );
+    };
+    let hello = copy.join("src/hello.hex");
+    let number = "pub let hello = (_: int): string => Native.greet(4096i64)\n";
+    let text = std::fs::read_to_string(&hello).unwrap();
+    std::fs::write(
+        &hello,
+        text.replace("name: string", "_: int")
+            .replace("(name)", "(\"Hex\")"),
+    )
+    .unwrap();
+    let (status, stderr) = build("/usr/bin:/bin");
+    assert_eq!(status, Some(0), "{stderr}");
+    // Attack round 20: what is not Rust makes the library too, and so does
+    // where a line ends, which only ends a comment.
+    let lock = copy.join("native/Cargo.lock");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, format!("{text}\n")).unwrap();
+    changed();
+    std::fs::write(&lock, text).unwrap();
+    std::fs::write(copy.join("native/word.c"), "int word;\n").unwrap();
+    changed();
+    std::fs::remove_file(copy.join("native/word.c")).unwrap();
+    let (status, stderr) = build("/usr/bin:/bin");
+    assert_eq!(status, Some(0), "{stderr}");
+    let library = copy.join("native/src/lib.rs");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(&library, text.replacen('\n', " ", 1)).unwrap();
+    changed();
+    std::fs::write(&library, text.replace("name: String", "name: i64")).unwrap();
+    std::fs::write(&hello, number).unwrap();
+    changed();
+    let (status, stderr) = build("");
+    assert_eq!(status, Some(0), "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello, 4096\n");
 }
 
 /// The name of this machine's prebuilt library (D128).
@@ -4273,7 +7420,7 @@ fn native_crates_from_a_registry_build_locked() {
     assert_eq!(refused.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("the native crate `native` has no `Cargo.lock`"),
+        stderr.contains("the native crate `native` has no `Cargo.lock`; run `hex test` once"),
         "{stderr}"
     );
     // Built once as path dependencies, which writes each crate's lock.
@@ -5167,6 +8314,85 @@ fn words_pkg(dir: &std::path::Path) {
 }
 
 #[test]
+fn types_of_two_packages_with_one_module_name_have_two_names() {
+    // Attack round 15: `self.moduleName` was `Kinds` for a type of the
+    // package's `Kinds` and for one of the dependency's, so the OpenAPI
+    // document gave both types the schema of the first. Built twice, before
+    // and after the package has a `Kinds` of its own.
+    runtime();
+    let root = TempDir::new("two-kinds");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("utils"),
+        "utils",
+        "",
+        &[
+            ("src/utils.hex", "pub let one = 1\n"),
+            (
+                "src/kinds.hex",
+                "@deriving(Json, Http.Schema)\npub type t = {b: string}\n\
+                 @deriving(Json, Http.Schema)\npub type page<'a> = {items: array<'a>}\n",
+            ),
+        ],
+    );
+    let main = |own: &str| {
+        format!(
+            "let keys = (w: Type.t<'a>): string where 'a: Http.Schema => {{\n  \
+             let text = Json.print(Json.object(Http.Schema.schema(w).members))\n  \
+             text\n}}\n\
+             pub let main = (_: array<string>): result<unit, Error.t> => {{\n  \
+             let theirs: Type.t<Utils.Kinds.t> = Type.make()\n  \
+             let paged: Type.t<Utils.Kinds.page<Utils.Kinds.t>> = Type.make()\n  \
+             Console.log(keys(theirs))\n  Console.log(keys(paged))\n{own}  Ok()\n}}\n"
+        )
+    };
+    let toml = "\n[dependencies]\nutils = { path = \"../utils\" }\n";
+    write_pkg(&app, "app", toml, &[("src/main.hex", &main(""))]);
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    let alone = r##"{"$ref":"#/components/schemas/Kinds.t"}
+{"$ref":"#/components/schemas/Kinds.page<Kinds.t>"}
+"##;
+    assert_eq!(stdout, alone);
+    let own = "  let ours: Type.t<Kinds.t> = Type.make()\n  Console.log(keys(ours))\n";
+    let kinds = "@deriving(Json, Http.Schema)\npub type t = {a: int}\n";
+    write_pkg(
+        &app,
+        "app",
+        toml,
+        &[("src/main.hex", &main(own)), ("src/kinds.hex", kinds)],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    let both = r##"{"$ref":"#/components/schemas/Utils.Kinds.t"}
+{"$ref":"#/components/schemas/Utils.Kinds.page<Utils.Kinds.t>"}
+{"$ref":"#/components/schemas/Kinds.t"}
+"##;
+    assert_eq!(stdout, both);
+
+    // Attack round 17: a `Kinds` inside `src/utils.hex` as well, whose types
+    // are of `Utils.Kinds` too.
+    let nested = "pub module Kinds = {\n  @deriving(Json, Http.Schema)\n  \
+                  pub type t = {c: bool}\n}\npub type inner = Kinds.t\n";
+    let filed = "pub type filed = Kinds.t\n";
+    std::fs::write(root.path().join("utils/src/utils.hex"), nested).unwrap();
+    std::fs::write(root.path().join("utils/src/other.hex"), filed).unwrap();
+    let main = "let name = (w: Type.t<'a>): string where 'a: Http.Schema =>\n  \
+         Json.print(Json.object(Http.Schema.schema(w).members))\n\
+         pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         let a: Type.t<Utils.inner> = Type.make()\n  \
+         let b: Type.t<Utils.Other.filed> = Type.make()\n  \
+         let c: Type.t<Kinds.t> = Type.make()\n  \
+         Console.log(name(a) == name(b))\n  \
+         Console.log(name(a) == name(c))\n  \
+         Console.log(name(b) == name(c))\n  Ok()\n}\n";
+    std::fs::write(app.join("src/main.hex"), main).unwrap();
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout, "false\nfalse\nfalse\n");
+}
+
+#[test]
 fn a_module_named_like_its_package_is_the_package() {
     // D382: `Words.make` is `make` of `src/words.hex` in `words`: a value,
     // a type, a constructor, a nested module, a derive and `open`. The
@@ -5740,4 +8966,348 @@ fn files_read_when_building_go_with_the_package() {
         String::from_utf8_lossy(&ran.stdout),
         "hi from a file of greet 3\n"
     );
+}
+
+#[test]
+fn only_rust_makes_what_rust_reads() {
+    // Attack round 17: the test file of `native.hex` built a handle from a
+    // number; a native crate named `hex-runtime` took the place of the
+    // runtime's functions; and a type whose attribute `hex build` did not
+    // read passed for another of its name, so Rust read a number as a text.
+    runtime();
+    let root = TempDir::new("only-rust");
+    let app = root.path().join("app");
+    let library = r#"
+use hex_ffi::{export, opaque};
+
+#[opaque]
+pub struct Res { n: i64 }
+
+impl Drop for Res {
+    fn drop(&mut self) {
+        if self.n < 0 { panic!("drop of {}", self.n) }
+    }
+}
+
+#[export]
+pub fn res_new(n: i64) -> Res { Res { n } }
+
+#[export]
+pub fn res_n(r: &Res) -> i64 { r.n }
+
+#[export]
+pub fn give_up() -> i64 { std::process::abort() }
+"#;
+    write_native_crate(&app.join("native"), "native", library);
+    let native = "\n[native]\ncrate = \"native\"\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"before\")\n  \
+         let r = Native.resNew(-5i64)\n  \
+         Console.log(Native.resN(r))\n  Ok()\n}\n";
+    write_pkg(&app, "app", native, &[("src/main.hex", main)]);
+    let hex = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // What was printed before a panic in a `Drop` is not lost.
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let ran = Command::new(app.join("app")).output().unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(101), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "before\n");
+    let said = "panic: drop of -5 (in the `Drop` of `Res`)\n";
+    assert!(stderr.contains(said), "{stderr}");
+
+    // Nobody builds a handle in Hex, and a test program that Rust ends
+    // says so.
+    let tests = app.join("src/native.test.hex");
+    std::fs::write(
+        &tests,
+        "let testForged = () => {\n  let r: Native.res = {handle: 4096}\n  \
+         Test.equal(Native.resN(r), 5i64)\n}\n",
+    )
+    .unwrap();
+    let (status, _, stderr) = hex(&["test"]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("src/native.test.hex:2:23"), "{stderr}");
+    std::fs::write(
+        &tests,
+        "let testEnds = () => Test.equal(Native.giveUp(), 1i64)\n",
+    )
+    .unwrap();
+    let (status, _, stderr) = hex(&["test"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        stderr.contains("hex: the test program did not end by itself: signal: 6"),
+        "{stderr}"
+    );
+    std::fs::remove_file(&tests).unwrap();
+
+    // `#[ record ]` is no attribute that `hex build` reads.
+    let twice = format!(
+        "{library}\nmod a {{\n    #[hex_ffi::record]\n    pub struct Config {{ pub x: i64 }}\n}}\n\
+         mod b {{\n    use hex_ffi::{{export, record}};\n    #[ record ]\n    \
+         pub struct Config {{ pub x: String }}\n    \
+         #[export]\n    pub fn len_x(c: Config) -> i64 {{ c.x.len() as i64 }}\n}}\n"
+    );
+    std::fs::write(app.join("native/src/lib.rs"), twice).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+
+    // Attack round 18: a macro makes two types of one text, which mean two
+    // things, and a record outside `src` has the text of an opaque one in it.
+    let twice = r#"
+macro_rules! store {
+    ($name:ident, $item:ty) => {
+        pub mod $name {
+            type Item = $item;
+            #[hex_ffi::opaque]
+            pub struct Store { pub items: Vec<Item> }
+        }
+    };
+}
+store!(numbers, i64);
+store!(texts, String);
+mod make {
+    use crate::numbers::Store;
+    #[hex_ffi::export]
+    pub fn numbers_of(n: i64) -> Store { Store { items: vec![n] } }
+}
+mod read {
+    use crate::texts::Store;
+    #[hex_ffi::export]
+    pub fn text_length(store: &Store) -> i64 { store.items.concat().len() as i64 }
+}
+"#;
+    std::fs::write(app.join("native/src/lib.rs"), twice).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    let said = "symbol `hex_type_native_Store` is already defined";
+    assert!(stderr.contains(said), "{stderr}");
+    let other = r#"
+#[path = "../more/point.rs"]
+pub mod held;
+#[hex_ffi::record]
+pub struct Point { pub x: i64 }
+mod read {
+    use crate::held::Point;
+    #[hex_ffi::export]
+    pub fn look(p: &Point) -> i64 { p.x }
+}
+"#;
+    std::fs::create_dir_all(app.join("native/more")).unwrap();
+    std::fs::write(
+        app.join("native/more/point.rs"),
+        "#[hex_ffi::opaque]\npub struct Point { pub x: i64 }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("native/src/lib.rs"), other).unwrap();
+    let (status, _, stderr) = hex(&["build"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+
+    // Attack round 22: nor is a struct without named fields, which had no
+    // text to hold against that. Hex took the first for its own bytes, and
+    // the second for the record of its name in a file that is no module.
+    std::fs::write(
+        app.join("native/more/point.rs"),
+        "#[hex_ffi::opaque]\npub struct Bytes(pub Vec<u8>);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("native/src/old.rs"),
+        "#[hex_ffi::record]\npub struct Texts { pub n: i64 }\n",
+    )
+    .unwrap();
+    for (item, made) in [
+        (
+            "#[path = \"../more/point.rs\"]\nmod held;\nuse held::Bytes;\n",
+            "Bytes(vec![7])",
+        ),
+        (
+            "use hex_ffi::opaque as handle;\n#[handle]\npub struct Texts(Vec<String>);\n",
+            "Texts(Vec::new())",
+        ),
+    ] {
+        let of = made.split('(').next().unwrap();
+        let export = format!("#[hex_ffi::export]\npub fn make() -> {of} {{ {made} }}\n");
+        std::fs::write(app.join("native/src/lib.rs"), format!("{item}{export}")).unwrap();
+        let (status, _, stderr) = hex(&["build"]);
+        assert_eq!(status, Some(1), "{stderr}");
+        assert!(stderr.contains("`hex build` did not read"), "{stderr}");
+    }
+    std::fs::remove_file(app.join("native/src/old.rs")).unwrap();
+
+    // No crate is the runtime.
+    for name in ["hex-runtime", "hex-runtime-core"] {
+        write_native_crate(&app.join("native"), name, library);
+        let (status, _, stderr) = hex(&["build"]);
+        assert_eq!(status, Some(1));
+        let said = format!("has the name `{name}`, which is that of Hex's own runtime");
+        assert!(stderr.contains(&said), "{stderr}");
+    }
+}
+
+#[test]
+fn a_file_named_native_is_not_the_bindings() {
+    // Attack round 17: a `native.hex` that somebody wrote, with the first
+    // line of the generated one, called a function of the runtime at any type.
+    runtime();
+    let root = TempDir::new("handwritten-native");
+    let app = root.path().join("app");
+    let bindings = "// hex-native: hex_runtime\npub let regexNames: int => int\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Native.regexNames(4096))\n  Ok()\n}\n";
+    write_pkg(
+        &app,
+        "app",
+        "",
+        &[("src/main.hex", main), ("src/net/native.hex", bindings)],
+    );
+    let build = |dir: &std::path::Path, file: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(file)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (status, stderr) = build(&app, &[]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("src/net/native.hex:2:9"), "{stderr}");
+    // And beside a program that is one file.
+    let (status, stderr) = build(&app.join("src/net"), &["native.hex"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    std::fs::write(root.path().join("native.hex"), bindings).unwrap();
+    std::fs::write(root.path().join("alone.hex"), main).unwrap();
+    let (status, stderr) = build(root.path(), &["alone.hex"]);
+    assert_eq!(status, Some(1));
+    assert!(stderr.contains("native.hex:2:9"), "{stderr}");
+}
+
+#[test]
+fn tests_that_nothing_would_run_are_an_error() {
+    // Attack round 17: `src/utils.test.hex` in a package that depends on
+    // `utils` and has no `Utils` of its own was not read, and `hex test` said
+    // ok.
+    runtime();
+    let root = TempDir::new("hidden-tests");
+    let app = root.path().join("app");
+    write_pkg(
+        &root.path().join("utils"),
+        "utils",
+        "",
+        &[("src/utils.hex", "pub let one = 1\n")],
+    );
+    let test = "let testOne = () => Test.equal(1, 2)\n";
+    let main = "pub let main = (_: array<string>): result<unit, Error.t> => Ok()\n";
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nutils = { path = \"../utils\" }\n",
+        &[("src/main.hex", main), ("src/utils.test.hex", test)],
+    );
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("test")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    assert_eq!(
+        run(),
+        (
+            Some(1),
+            String::new(),
+            "hex: the tests in `src/utils.test.hex` do not run: `Utils` is the dependency \
+             `utils`; give the file another name, such as `utils_use.test.hex`\n"
+                .to_string()
+        )
+    );
+    let named = |file: &str| app.join("src").join(file);
+    std::fs::rename(named("utils.test.hex"), named("utils_use.test.hex")).unwrap();
+    let (status, stdout, stderr) = run();
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stdout.contains("testOne"), "{stdout}{stderr}");
+}
+
+#[test]
+fn a_native_crate_is_read_however_it_is_written() {
+    // Attack round 17: the macros hold what Rust has against what `hex build`
+    // read in the text, and must not refuse what is only written another way.
+    runtime();
+    let root = TempDir::new("native-ways");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r##"//! Many ways to write one thing.
+use hex_ffi::{export, opaque, record, variant, Bytes};
+mod inner;
+/// A record.
+#[record]
+#[derive(Clone, Debug)]
+pub struct Point { pub x: f64, y : f64, z: Option< Vec < i32 > >, r#match: String, /* a note, with a comma */ }
+#[derive(Clone)] #[record] pub struct Unite { only: i16 }
+#[variant] #[derive(Clone)] #[repr(u8)]
+pub enum Level { Low, High, #[allow(dead_code)] Mid(i64,), Named { a: i32, r#type2: String , }, Two(String, Vec<u8>) }
+#[opaque] pub struct Held { n: std::sync::Mutex<i64>, f: fn(i64) -> i64, m: std::collections::HashMap<String, Vec<(i64, [u8; 4])>> }
+#[opaque] pub struct Text { s: &'static str, }
+#[export] pub fn point(p : Point) -> Point { p }
+#[export]
+/// Said after it.
+#[inline(never)]
+#[must_use] pub fn level(#[allow(unused)] mut l: Level, _n: i64) -> Level { l = l.clone(); l }
+#[export(blocking)] pub fn held(n: i64,) -> Held { fn d(x: i64) -> i64 { x * 2 } Held { n: std::sync::Mutex::new(n), f: d, m: Default::default() } }
+#[export] pub fn held_n(h: & Held) -> i64 { (h.f)(*h.n.lock().unwrap()) + h.m.len() as i64 }
+#[export] pub fn text() -> Text { Text { s: "x" } }
+#[export] pub fn text_s(t: &Text, more: &str) -> String { format!("{}{more}", t.s) }
+#[export] pub fn ends(r: Result<Option<i64>, String>) -> Result<Vec<Option<String>>, String> { r.map(|n| vec![n.map(|n| n.to_string())]) }
+#[export] pub fn unit(u: Unite) -> Unite { u }
+#[export] pub fn bytes(b: Bytes, c: Vec<u8>, d: f32, e: u128) -> String { format!("{} {} {d} {e}", b.as_slice().len(), c.len()) }
+#[export] pub fn hidden(r#fn: Vec<Vec<f32>>) -> i64 { r#fn.len() as i64 }
+"##,
+    );
+    std::fs::write(
+        app.join("native/src/inner.rs"),
+        r#"use hex_ffi::export;
+#[export] pub fn deep(p: crate::Unite, q: super::Unite) -> i64 { p.clone().only_of() + q.only_of() }
+impl crate::Unite { fn only_of(&self) -> i64 { self.only as i64 } }
+"#,
+    )
+    .unwrap();
+    let main = r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let h = Native.held(4i64)
+  Console.log(Native.heldN(h))
+  Console.log(Native.textS(Native.text(), "y"))
+  Console.log(Native.ends(Ok(Some(5i64))))
+  Ok()
+}
+"#;
+    let native = "\n[native]\ncrate = \"native\"\n";
+    write_pkg(&app, "app", native, &[("src/main.hex", main)]);
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stderr.as_str()), (Some(0), ""));
+    assert_eq!(stdout, "8\nxy\nOk([Some(\"5\")])\n");
 }

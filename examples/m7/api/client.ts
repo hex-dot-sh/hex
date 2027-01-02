@@ -42,18 +42,6 @@ export type Client = {
   create(body: Create): Promise<Result<Result<Expense, Error[]>, CallError>>;
 };
 
-type Scalar = string | number | boolean | undefined;
-
-/** The query string of `pairs`, without those that are `undefined`. */
-function query(pairs: [string, Scalar][]): string {
-  const search = new URLSearchParams();
-  for (const [key, value] of pairs) {
-    if (value !== undefined) search.append(key, String(value));
-  }
-  const text = search.toString();
-  return text === "" ? "" : `?${text}`;
-}
-
 /**
  * The client of the service at `baseUrl`: one function per route of the
  * contract, which takes the route's parameters, then its body, and sends
@@ -67,7 +55,7 @@ export function createClient(
   const base = baseUrl.replace(/\/+$/, "");
   async function call<T>(
     method: string,
-    path: string,
+    path: () => string,
     body: unknown,
     refusable: boolean,
   ): Promise<Result<T, CallError>> {
@@ -75,7 +63,7 @@ export function createClient(
     let text: string;
     try {
       const response = await fetchFn(
-        base + path,
+        base + path(),
         body === undefined
           ? { method }
           : {
@@ -109,8 +97,8 @@ export function createClient(
   }
   return {
     list: () =>
-      call<Expense[]>("GET", "/api/expenses", undefined, false),
+      call<Expense[]>("GET", () => "/api/expenses", undefined, false),
     create: (body) =>
-      call<Result<Expense, Error[]>>("POST", "/api/expenses", body, true),
+      call<Result<Expense, Error[]>>("POST", () => "/api/expenses", body, true),
   };
 }

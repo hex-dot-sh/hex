@@ -55,14 +55,14 @@ let postgresTables = [
   "  \"id\" bigint not null primary key generated always as identity,\n",
   "  \"code\" text collate \"C\" not null unique,\n",
   "  \"percent\" bigint not null,\n",
-  "  \"expires\" timestamptz not null\n",
+  "  \"expires\" timestamptz(3) not null\n",
   ");\n",
   "create table \"sales\" (\n",
   "  \"id\" bigint not null primary key generated always as identity,\n",
   "  \"buyer\" uuid not null references \"people\" (\"id\") on delete cascade,\n",
   "  \"coupon_id\" bigint references \"coupons\" (\"id\"),\n",
   "  \"total\" bigint not null,\n",
-  "  \"at\" timestamptz not null\n",
+  "  \"at\" timestamptz(3) not null\n",
   ");",
 ]->Array.join("")
 

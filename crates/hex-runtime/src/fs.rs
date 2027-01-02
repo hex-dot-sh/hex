@@ -6,13 +6,18 @@
 //! values other than strings.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::blocking::blocking;
+use crate::blocking::blocking_io;
 use std::io::ErrorKind;
+use std::ops::Bound;
+use std::sync::Arc;
 
 use crate::file::{failure, Failure};
-use crate::object::Header;
-use crate::string::{bytes, hex_string_new};
+use crate::value::{
+    abi, array, holding, or_failed, text, texts, Any, Array, Borrowed, Call, Func, Holding, Items,
+    Own, Text,
+};
 
 /// Worked.
 const OK: i64 = 0;
@@ -63,97 +68,69 @@ pub(crate) fn describe(e: &std::io::Error) -> String {
     }
 }
 
-unsafe fn text<V: crate::string::Value>(object: &V) -> &str {
-    std::str::from_utf8_unchecked(bytes(object))
-}
-
-fn string(text: &str) -> *mut Header {
-    unsafe { hex_string_new(text.as_ptr(), text.len() as u64) }
-}
-
 /// The text of the file at `path`, or `""` when it cannot be read; the
 /// outcome goes to [`hex_fs_status`]. A file that is not UTF-8 is `Other`
 /// (D13). The file is read as a blocking call, which holds up no other
 /// task (T66).
-///
-/// # Safety
-///
-/// `path` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_read(path: *const Header) -> *mut Header {
-    let path = text(&path).to_string();
-    if let Some(memory) = crate::scope::context::<Memory>() {
-        let found = memory.lock().files.get(&key(&path)).cloned();
-        let (last, content) = match found.map(String::from_utf8) {
-            Some(Ok(content)) => ((OK, String::new()), content),
-            Some(Err(_)) => ((OTHER, not_utf8(&path)), String::new()),
-            None => ((NOT_FOUND, String::new()), String::new()),
-        };
-        set_last(last);
-        return string(&content);
-    }
-    let read = {
-        let path = path.clone();
-        blocking(move || std::fs::read(path))
+#[abi]
+pub fn hex_fs_read(path: &str) -> Own<Text> {
+    let read = match crate::scope::context::<Memory>() {
+        Some(memory) => memory.read(path),
+        None => {
+            let path = path.to_string();
+            blocking_io(move || crate::dir::past_links(|| crate::held::read(path.as_ref())))
+        }
     };
     // After the wait the task may be on another thread; the outcome is
     // recorded on the one it returns on, where `hex_fs_status` runs.
     match read {
         Ok(content) => match String::from_utf8(content) {
             Ok(content) => {
-                record(&path, Ok(()));
-                string(&content)
+                record(path, Ok(()));
+                text(&content)
             }
             Err(_) => {
-                set_last((OTHER, not_utf8(&path)));
-                string("")
+                set_last((OTHER, not_utf8(path)));
+                text("")
             }
         },
         Err(e) => {
-            record(&path, Err(e));
-            string("")
+            record(path, Err(e));
+            text("")
         }
     }
 }
 
+fn write(path: &str, content: &[u8]) -> std::io::Result<()> {
+    let mut file = crate::held::File::writing(std::fs::File::create(path)?);
+    crate::system::will_write(&file);
+    std::io::Write::write_all(&mut *file, content)
+}
+
 /// Writes `content` to the file at `path`, created or replaced; the
 /// outcome goes to [`hex_fs_status`]. The write is a blocking call.
-///
-/// # Safety
-///
-/// Both must be live strings.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_write(path: *const Header, content: *const Header) {
-    let path = text(&path).to_string();
-    if let Some(memory) = crate::scope::context::<Memory>() {
-        memory
-            .lock()
-            .files
-            .insert(key(&path), bytes(&content).to_vec());
-        set_last((OK, String::new()));
-        return;
-    }
-    let content = bytes(&content).to_vec();
-    let written = {
-        let path = path.clone();
-        blocking(move || std::fs::write(path, content))
+#[abi]
+pub fn hex_fs_write(path: &str, content: &str) {
+    let written = match crate::scope::context::<Memory>() {
+        Some(memory) => memory.write(path, content.as_bytes()),
+        None => {
+            let (path, content) = (path.to_string(), content.as_bytes().to_vec());
+            blocking_io(move || crate::dir::past_links(|| write(&path, &content)))
+        }
     };
-    record(&path, written);
+    record(path, written);
 }
 
 /// The bytes of the file at `path` (`Fs.readBytes`, T204a, D123), read as
 /// a blocking call.
 #[hex_ffi::export]
 pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
-    if let Some(memory) = crate::scope::context::<Memory>() {
-        return match memory.lock().files.get(&key(path)) {
-            Some(content) => Ok(content.clone().into()),
-            None => Err(failure(path, &ErrorKind::NotFound.into())),
-        };
-    }
-    let read = {
-        let path = path.to_string();
-        blocking(move || std::fs::read(path))
+    let read = match crate::scope::context::<Memory>() {
+        Some(memory) => memory.read(path),
+        None => {
+            let path = path.to_string();
+            blocking_io(move || crate::dir::past_links(|| crate::held::read(path.as_ref())))
+        }
     };
     read.map(Into::into).map_err(|e| failure(path, &e))
 }
@@ -163,29 +140,28 @@ pub fn fs_read_bytes(path: &str) -> Result<hex_ffi::Bytes, Failure> {
 #[hex_ffi::export]
 pub fn fs_write_bytes(path: &str, content: &[u8]) -> Result<i64, Failure> {
     let len = content.len() as i64;
-    if let Some(memory) = crate::scope::context::<Memory>() {
-        memory.lock().files.insert(key(path), content.to_vec());
-        return Ok(len);
-    }
-    let written = {
-        let (path, content) = (path.to_string(), content.to_vec());
-        blocking(move || std::fs::write(path, content))
+    let written = match crate::scope::context::<Memory>() {
+        Some(memory) => memory.write(path, content),
+        None => {
+            let (path, content) = (path.to_string(), content.to_vec());
+            blocking_io(move || crate::dir::past_links(|| write(&path, &content)))
+        }
     };
     written.map(|()| len).map_err(|e| failure(path, &e))
 }
 
 /// How the last call went: 0 when it worked, then 1 for `NotFound`, 2 for
 /// `PermissionDenied` and 3 for `Other`.
-#[no_mangle]
-pub extern "C" fn hex_fs_status() -> i64 {
+#[abi]
+pub fn hex_fs_status() -> i64 {
     LAST.with(|l| l.borrow().0)
 }
 
 /// What went wrong in the last call, for `Other`: the path and the
 /// system's description.
-#[no_mangle]
-pub extern "C" fn hex_fs_problem() -> *mut Header {
-    LAST.with(|l| string(&l.borrow().1))
+#[abi]
+pub fn hex_fs_problem() -> Own<Text> {
+    LAST.with(|l| text(&l.borrow().1))
 }
 
 /// The files of `Fs.withMemory` (stdlib §7, D49, T77): bytes by path,
@@ -195,19 +171,38 @@ pub extern "C" fn hex_fs_problem() -> *mut Header {
 /// it instead of the disk; other tasks never see it.
 pub struct Memory(std::sync::Mutex<Tree>);
 
-/// The memory files and folders, by [`key`].
+/// The bytes of a memory file. An open file holds them, and not the path, as
+/// on the disk: once the file is removed, what it still reads and writes is
+/// no longer in the tree.
+#[derive(Clone, Default)]
+pub struct Content(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Content {
+    pub(crate) fn new(bytes: Vec<u8>) -> Content {
+        Content(Arc::new(std::sync::Mutex::new(bytes)))
+    }
+
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The memory files and folders, by [`key`]. No file is where a folder is,
+/// or below another file.
 #[derive(Default)]
 pub struct Tree {
-    pub files: std::collections::BTreeMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Content>,
     /// Folders made with `mkdir`. A folder also exists while a file or
     /// folder is below it (see [`Tree::is_dir`]).
-    pub dirs: std::collections::BTreeSet<String>,
+    pub dirs: BTreeSet<String>,
 }
 
 impl Memory {
     /// Memory files with these paths and bytes.
     pub(crate) fn from_files(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Memory {
-        let files = files.into_iter().map(|(p, b)| (key(&p), b)).collect();
+        let files = (files.into_iter())
+            .map(|(p, b)| (key(&p), Content::new(b)))
+            .collect();
         Memory(std::sync::Mutex::new(Tree {
             files,
             dirs: Default::default(),
@@ -217,18 +212,39 @@ impl Memory {
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Tree> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// The bytes of the file at `path`.
+    fn read(&self, path: &str) -> std::io::Result<Vec<u8>> {
+        let content = self.lock().file(&key(path))?;
+        let bytes = content.lock().clone();
+        Ok(bytes)
+    }
+
+    /// Makes or replaces the file at `path`.
+    fn write(&self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let content = self.lock().file_to_write(key(path))?;
+        *content.lock() = bytes.to_vec();
+        Ok(())
+    }
 }
 
 /// `path` as the memory file system names it, tidied without the disk
-/// (D162): no `.` parts, doubled `/` or `/` at the end. The root is `""`,
-/// or `"/"` for absolute paths. `..` is kept as it is.
+/// (D162): no `.` parts, doubled `/` or `/` at the end, and `..` takes the
+/// part before it away, whether that is there or not: there are no links here
+/// that it could mean (D500). The root is `""`, or `"/"` for absolute paths.
 pub(crate) fn key(path: &str) -> String {
-    let parts: Vec<&str> = path
-        .split('/')
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
+    let is_whole = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => _ = parts.pop(),
+            ".." if is_whole => {}
+            part => parts.push(part),
+        }
+    }
     let joined = parts.join("/");
-    if path.starts_with('/') {
+    if is_whole {
         format!("/{joined}")
     } else {
         joined
@@ -266,12 +282,19 @@ impl Tree {
     /// The keys of the files and folders below `dir`, at any depth.
     pub(crate) fn below<'a>(&'a self, dir: &str) -> impl Iterator<Item = (&'a String, bool)> {
         let prefix = Self::prefix(dir);
+        // Keys with one start stand together, so no others are looked at.
+        let after = (Bound::Excluded(prefix.clone()), Bound::Unbounded);
         let relative = dir.is_empty();
-        let inside = move |k: &&String| {
-            k.starts_with(&prefix) && k.len() > prefix.len() && !(relative && k.starts_with('/'))
-        };
-        let files = self.files.keys().filter(inside.clone()).map(|k| (k, false));
-        let dirs = self.dirs.iter().filter(inside).map(|k| (k, true));
+        let known = move |k: &&String| !(relative && k.starts_with('/'));
+        let start = prefix.clone();
+        let files = (self.files.range(after.clone()).map(|(k, _)| k))
+            .take_while(move |k| k.starts_with(&start))
+            .filter(known)
+            .map(|k| (k, false));
+        let dirs = (self.dirs.range(after))
+            .take_while(move |k| k.starts_with(&prefix))
+            .filter(known)
+            .map(|k| (k, true));
         files.chain(dirs)
     }
 
@@ -281,11 +304,47 @@ impl Tree {
         key.is_empty() || key == "/" || self.dirs.contains(key) || self.below(key).next().is_some()
     }
 
+    /// Whether a file is where a folder on the way to `key` would be, which
+    /// the disk answers with "Not a directory".
+    pub(crate) fn is_below_file(&self, key: &str) -> bool {
+        std::iter::successors(parent(key), |dir| parent(dir))
+            .any(|dir| self.files.contains_key(&dir))
+    }
+
+    /// The error of the disk for `key`, where nothing is.
+    pub(crate) fn absent(&self, key: &str) -> std::io::Error {
+        crate::dir::os(if self.is_below_file(key) {
+            libc::ENOTDIR
+        } else {
+            libc::ENOENT
+        })
+    }
+
+    /// The file at `key`, or the error the disk gives for reading it.
+    pub(crate) fn file(&self, key: &str) -> std::io::Result<Content> {
+        match self.files.get(key) {
+            Some(content) => Ok(content.clone()),
+            None if self.is_dir(key) => Err(crate::dir::os(libc::EISDIR)),
+            None => Err(self.absent(key)),
+        }
+    }
+
+    /// The file at `key`, made empty when it is not there: with no folder
+    /// around it either (D162), but not where a folder is, or below a file.
+    pub(crate) fn file_to_write(&mut self, key: String) -> std::io::Result<Content> {
+        match self.file(&key) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                Ok(self.files.entry(key).or_default().clone())
+            }
+            found => found,
+        }
+    }
+
     /// The names in the folder `dir`, with whether each is a folder, in
     /// order.
-    pub(crate) fn children(&self, dir: &str) -> std::collections::BTreeMap<String, bool> {
+    pub(crate) fn children(&self, dir: &str) -> BTreeMap<String, bool> {
         let skip = Self::prefix(dir).len();
-        let mut names = std::collections::BTreeMap::new();
+        let mut names = BTreeMap::new();
         for (k, is_dir) in self.below(dir) {
             let rest = &k[skip..];
             let (name, deeper) = match rest.split_once('/') {
@@ -299,135 +358,70 @@ impl Tree {
     }
 }
 
-/// A memory file system, as a Hex object.
-#[repr(C)]
-struct MemoryObject {
-    header: Header,
-    memory: *const Memory,
-}
-
-unsafe extern "C" fn drop_memory(object: *mut Header, mode: u64) {
-    if mode == crate::object::RELEASE {
-        // SAFETY: the reference `hex_fs_memory_new` gave the object.
-        unsafe {
-            drop(std::sync::Arc::from_raw(
-                (*object.cast::<MemoryObject>()).memory,
-            ))
-        };
-    }
-}
-
-/// # Safety
-///
-/// `object` must be a live memory object.
-unsafe fn memory_of(object: *mut Header) -> std::sync::Arc<Memory> {
-    unsafe {
-        let raw = (*object.cast::<MemoryObject>()).memory;
-        std::sync::Arc::increment_strong_count(raw);
-        std::sync::Arc::from_raw(raw)
-    }
-}
-
 /// A memory file system holding `texts[i]` at `paths[i]`.
-///
-/// # Safety
-///
-/// Both must be live arrays of strings, of the same length.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_memory_new(
-    paths: *const Header,
-    texts: *const Header,
-) -> *mut Header {
-    use crate::array::{len, object_at};
-    let mut files = std::collections::BTreeMap::new();
-    unsafe {
-        for i in 0..len(paths).min(len(texts)) {
-            let path = text(&object_at(paths, i)).to_string();
-            files.insert(path, bytes(&object_at(texts, i)).to_vec());
-        }
-    }
-    let memory = std::sync::Arc::new(Memory::from_files(files));
-    // SAFETY: the size of a `MemoryObject`, whose drop function is
-    // `drop_memory`.
-    unsafe {
-        let object = crate::object::alloc_heap(
-            std::mem::size_of::<MemoryObject>() as u64,
-            Some(drop_memory),
-        );
-        (&raw mut (*object.cast::<MemoryObject>()).memory).write(std::sync::Arc::into_raw(memory));
-        object
-    }
+#[abi]
+pub fn hex_fs_memory_new(paths: Items<'_, Text>, texts: Items<'_, Text>) -> Own<Holding<Memory>> {
+    // Of a path given twice, the last text.
+    let files: BTreeMap<String, Vec<u8>> = (paths.iter().zip(texts.iter()))
+        .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
+        .collect();
+    holding(Arc::new(Memory::from_files(files)))
 }
 
 /// Runs `closure`, through `call`, with `memory` as the files of the
 /// running code; gives what the closure gives, or `Failed` when it
 /// unwound, after which the stdlib unwinds on.
-///
-/// # Safety
-///
-/// `memory` must be a live memory object, and `closure` a live closure
-/// that `call` runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_memory_run(
-    memory: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: crate::unwind::Entry =
-        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
-    let scope = crate::scope::Cancel::with_context(unsafe { memory_of(memory) });
-    // SAFETY: the call takes over a reference to the closure.
-    let result = scope.run(|| unsafe {
-        crate::object::hex_inc(closure);
-        crate::unwind::enter(call, closure as usize, 0)
-    });
-    match result {
-        Some(object) => object as *mut Header,
-        None => crate::scope::failed(),
-    }
+#[abi]
+pub fn hex_fs_memory_run(
+    memory: &Arc<Memory>,
+    closure: Borrowed<'_, Func>,
+    call: Call,
+) -> Own<Any> {
+    let scope = crate::scope::Cancel::with_context(memory.clone());
+    or_failed(call.run_in(&scope, closure))
 }
 
 /// The paths of `memory`, in order.
-///
-/// # Safety
-///
-/// `memory` must be a live memory object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_memory_paths(memory: *mut Header) -> *mut Header {
-    let memory = unsafe { memory_of(memory) };
-    let paths: Vec<*mut Header> = memory.lock().files.keys().map(|p| string(p)).collect();
-    crate::array::of_objects(&paths)
+#[abi]
+pub fn hex_fs_memory_paths(memory: &Arc<Memory>) -> Own<Array<Text>> {
+    texts(memory.lock().files.keys().map(String::as_str))
 }
 
 /// The texts of `memory`, in the order of its paths; bytes that are not
 /// UTF-8 become U+FFFD.
-///
-/// # Safety
-///
-/// `memory` must be a live memory object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_fs_memory_texts(memory: *mut Header) -> *mut Header {
-    let memory = unsafe { memory_of(memory) };
-    let texts: Vec<*mut Header> = memory
-        .lock()
-        .files
-        .values()
-        .map(|t| string(&String::from_utf8_lossy(t)))
-        .collect();
-    crate::array::of_objects(&texts)
+#[abi]
+pub fn hex_fs_memory_texts(memory: &Arc<Memory>) -> Own<Array<Text>> {
+    let memory = memory.lock();
+    let texts = memory.files.values();
+    array(
+        texts
+            .map(|t| text(&String::from_utf8_lossy(&t.lock())))
+            .collect(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{hex_dec, live_objects, test_lock};
+    use crate::object::{live_objects, test_lock};
 
-    fn owned(object: *mut Header) -> String {
-        let s = unsafe { text(&object) }.to_string();
-        unsafe { hex_dec(object) };
-        s
+    #[test]
+    fn a_path_in_memory_is_that_of_its_file() {
+        for (path, name) in [
+            ("a/b", "a/b"),
+            ("./a//b/", "a/b"),
+            ("bin/../a/b", "a/b"),
+            ("bin/x/../../a/./b", "a/b"),
+            ("../a/../b", "../b"),
+            ("../../a", "../../a"),
+            ("a/..", ""),
+            ("/a/../b", "/b"),
+            ("/../b", "/b"),
+            ("/a/..", "/"),
+            ("a/...", "a/..."),
+        ] {
+            assert_eq!(key(path), name, "{path}");
+        }
     }
 
     #[test]
@@ -438,33 +432,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.txt");
-        let path = string(file.to_str().unwrap());
-        unsafe {
-            let content = string("héllo\n");
+        let path = file.to_str().unwrap();
+        {
+            let content = "héllo\n";
             hex_fs_write(path, content);
-            hex_dec(content);
             assert_eq!(hex_fs_status(), OK);
-            assert_eq!(owned(hex_fs_read(path)), "héllo\n");
+            assert_eq!(&*hex_fs_read(path), "héllo\n");
             assert_eq!(hex_fs_status(), OK);
 
-            let missing = string(dir.join("none.txt").to_str().unwrap());
-            assert_eq!(owned(hex_fs_read(missing)), "");
+            let missing = &dir.join("none.txt");
+            let missing = missing.to_str().unwrap();
+            assert_eq!(&*hex_fs_read(missing), "");
             assert_eq!(hex_fs_status(), NOT_FOUND);
-            hex_dec(missing);
 
-            let folder = string(dir.to_str().unwrap());
-            hex_dec(hex_fs_read(folder));
+            let folder = dir.to_str().unwrap();
+            drop(hex_fs_read(folder));
             assert_eq!(hex_fs_status(), OTHER);
-            let problem = owned(hex_fs_problem());
+            let problem = hex_fs_problem();
             assert!(problem.starts_with(dir.to_str().unwrap()), "{problem}");
             assert!(!problem.contains("os error"), "{problem}");
-            hex_dec(folder);
 
             std::fs::write(&file, [0xff, 0xfe]).unwrap();
-            hex_dec(hex_fs_read(path));
+            drop(hex_fs_read(path));
             assert_eq!(hex_fs_status(), OTHER);
-            assert!(owned(hex_fs_problem()).ends_with(": the file is not UTF-8 text"));
-            hex_dec(path);
+            assert!(hex_fs_problem().ends_with(": the file is not UTF-8 text"));
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(live_objects(), live);

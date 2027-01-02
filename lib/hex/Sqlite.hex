@@ -1,7 +1,7 @@
 // Sqlite (stdlib §6, T134, T226, D136, D140, D147): SQLite as a
 // `Sql.t<dialect>`. SQLite itself is in the runtime
 // (`crates/hex-runtime/src/sqlite.rs`, `rusqlite` with SQLite bundled),
-// and each call runs off the scheduler. Here the values are turned into
+// and what SQLite does runs off the scheduler. Here the values are turned into
 // `Sql`'s. A program that does not name `Sqlite` carries no SQLite.
 
 /***
@@ -48,6 +48,18 @@ module Native = {
   pub let finish: (transaction, i64) => result<i64, failure>
   pub let txExecute: (transaction, string, values, names, values) => found
   pub let txExecuteMultiple: (transaction, string) => result<i64, failure>
+}
+
+// Whether the task was cancelled (reference §12), and the unwinding it
+// then does (T69).
+let cancelled: () => bool
+let stop: () => unit
+
+// What a call that may wait for others gave: a task cancelled while it
+// waited stops here.
+let waited = (r: result<'a, Native.failure>): result<'a, Native.failure> => {
+  if Result.isError(r) && cancelled() { stop() }
+  r
 }
 
 // A failure with no code is one of reaching the database.
@@ -120,12 +132,14 @@ let begun = (
 let database = (db: Native.database): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
-    answered(Native.execute(db, sql, given, names(named), values(named))),
-  executeMultiple: sql => done(Native.executeMultiple(db, sql)),
-  begin: () => begun(Native.begin(db)),
+    answered(
+      waited(Native.execute(db, sql, given, names(named), values(named))),
+    ),
+  executeMultiple: sql => done(waited(Native.executeMultiple(db, sql))),
+  begin: () => begun(waited(Native.begin(db))),
   // Foreign keys off on the transaction's connection, and checked before
   // it commits, for a migration that builds a table again (T228).
-  beginMigration: () => begun(Native.beginMigration(db)),
+  beginMigration: () => begun(waited(Native.beginMigration(db))),
   close: () => {
     let _ = Native.close(db)
   },
@@ -135,6 +149,10 @@ let database = (db: Native.database): t => {
 `connect(url)` opens the SQLite database at `url`, creating its file: `sqlite:app.db`, `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one in memory, as Turso's client takes them. Each connection checks foreign keys (`pragma foreign_keys = on`), so `references` and `on delete` hold as in Postgres (D181).
 
 A database in a file has several connections, opened as tasks need them, and a `PRAGMA` is a setting of one connection. `~setup` is SQL that runs on each of them as it opens, so that what it sets holds for every statement. An error in it is an error of `connect`.
+
+Close the database before its file is moved or replaced by another one. After that a call is an error (`SQLITE_READONLY_DBMOVED`) when it has to look for a file beside the database, and goes on in what it has open otherwise (D500). Also close it before a backup is copied over its files: SQLite has the file with the end `-shm` of a database with a log in memory, and with `pragma mmap_size` the database too. When one of them is cut, or its disk is gone, the program ends with a message (D505).
+
+Options after a `?` are SQLite's own, as in `file:app.db?mode=ro`. With `vfs=` a database can have another way to lock its file; those that lock by its name (`unix-dotfile`, `unix-afp`, `unix-proxy`) are not there (D501), nor is `pragma lock_proxy_file` of macOS (D504).
 
 ## Examples
 

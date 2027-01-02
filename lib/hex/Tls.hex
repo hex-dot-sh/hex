@@ -15,6 +15,10 @@ TLS 1.2 and 1.3, as Node's `tls`, over the sockets of `Net`. `connect` checks
 the server's certificate against the system's authorities. `serve` answers
 with a certificate from `createSecureContext`.
 
+With TLS 1.3 the key exchange is X25519MLKEM768 when both sides have it, so
+that a quantum computer cannot later read traffic recorded today. A side
+without it gets a classical curve. Certificates are still classical.
+
 ## Examples
 
 ```hex ignore
@@ -46,7 +50,12 @@ the standard's name and the protocol.
 */
 pub type cipher = {name: string, standardName: string, version: string}
 
-/** The other side's certificate, as Node's `getPeerCertificate` gives it. */
+/**
+The other side's certificate, as Node's `getPeerCertificate` gives it. A name
+keeps the last of two parts with one key, such as two `OU`, where Node has a
+list of them; `subjectAltName` has the names of the kinds `DNS`, `email`, `URI`
+and `IP Address`; `raw` has all of it.
+*/
 pub type peerCertificate = {
   subject: Map.t<string, string>,
   issuer: Map.t<string, string>,
@@ -107,6 +116,7 @@ let netOf: socket => Net.socket
 let alpnRaw: socket => string
 let certificateRaw: socket => bytes
 let certificateField: (bytes, int) => string
+let certificateName: (bytes, int) => array<string>
 let contextRaw: (string, string, string) => context
 let accepted: (Net.socket, context) => socket
 let chosen: (socket, int) => string
@@ -238,23 +248,13 @@ pub let accept = (
   if code == 0 { Ok(s) } else { Error(failure(code, problem())) }
 }
 
-// The `key=value` lines of a name as a map.
-let nameOf = (lines: string): Map.t<string, string> => {
-  let mut pairs = []
-  for line in lines->String.split("\n") {
-    switch line->String.indexOf("=") {
-    | Some(i) =>
-      pairs
-      ->Array.push(
-        (
-          line->String.unsafeSlice(0, i),
-          line->String.unsafeSlice(i + 1, String.length(line)),
-        ),
-      )
-    | None => ()
-    }
+// The keys of a name and their values, one after the other, as a map.
+let nameOf = (parts: array<string>): Map.t<string, string> => {
+  let mut name = Map.make()
+  for i in 0 to Array.length(parts) / 2 - 1 {
+    name->Map.set(parts->Array.unsafeGet(2 * i), parts->Array.unsafeGet(2 * i + 1))
   }
-  Map.fromEntries(pairs)
+  name
 }
 
 /** The functions on a TLS connection: reading, writing and settings. */
@@ -274,7 +274,8 @@ pub module Socket = {
   pub let read = (s: socket): result<option<bytes>, tlsError> => {
     let b = readRaw(s)
     let code = status()
-    if cancelled() { stop() }
+    // Not with bytes, which nothing would give again.
+    if code != 0 && cancelled() { stop() }
     switch code {
     | 0 => Ok(Some(b))
     | 10 => Ok(None)
@@ -283,7 +284,7 @@ pub module Socket = {
   }
 
   /**
-  `write(s, data)` sends all of `data`, encrypted.
+  `write(s, data)` sends all of `data`, encrypted. One task at a time may write, as with `Net.Socket.write`.
 
   ## Examples
 
@@ -365,8 +366,8 @@ pub module Socket = {
     } else {
       Some(
         {
-          subject: nameOf(certificateField(der, 0)),
-          issuer: nameOf(certificateField(der, 1)),
+          subject: nameOf(certificateName(der, 0)),
+          issuer: nameOf(certificateName(der, 1)),
           subjectAltName: certificateField(der, 2),
           validFrom: certificateField(der, 3),
           validTo: certificateField(der, 4),

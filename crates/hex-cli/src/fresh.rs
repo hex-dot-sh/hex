@@ -22,12 +22,15 @@ use hex_types::loader::{Modules, Mounts};
 use hex_types::registry::{hex_encode, sha256};
 use serde_json::{json, Value};
 
+use crate::native::Library;
 use crate::{link, migrations, native};
 
 /// What the linker reads from the environment, besides `PATH`, and what
-/// changes the code of a build.
-const ENVIRONMENT: [&str; 12] = [
+/// changes the code of a build or asks for it to be checked again.
+const ENVIRONMENT: [&str; 14] = [
     "HEX_RELEASE_UNIT",
+    "HEX_KEEP_CHECKS",
+    "HEX_RECHECK",
     "SDKROOT",
     "DEVELOPER_DIR",
     "TOOLCHAINS",
@@ -88,7 +91,7 @@ impl Fresh {
         target: Target,
         output: &Path,
         mounts: &Mounts,
-        natives: &[PathBuf],
+        natives: &[Library],
     ) -> Option<Fresh> {
         let root = path.parent()?;
         let root = match root.as_os_str().is_empty() {
@@ -113,7 +116,7 @@ impl Fresh {
         };
         let tool = native::in_path(tool)?;
         let natives = (natives.iter())
-            .map(|lib| Some((lib, identity(lib)?)))
+            .map(|lib| Some((lib.path(), identity_of(&lib.metadata().ok()?)?)))
             .collect::<Option<Vec<_>>>()?;
         let hex = std::env::current_exe().ok()?;
         let runtime = link::runtime_lib(target).ok()?;
@@ -214,7 +217,10 @@ fn hash_migrations(files: &[(String, String)]) -> String {
 /// reading it: its size, when it was written, and on Unix its number and
 /// its permissions.
 pub(crate) fn identity(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
+    identity_of(&std::fs::metadata(path).ok()?)
+}
+
+fn identity_of(meta: &std::fs::Metadata) -> Option<String> {
     let written = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     #[cfg(unix)]
     let file = {

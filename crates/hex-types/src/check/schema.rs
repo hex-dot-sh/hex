@@ -12,10 +12,15 @@
 //!   name a literal and its tables written out, and a name used once in a
 //!   package ([`SchemaInfo`]).
 
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
-use super::Checker;
+use super::{named_in, Checker, CtorPayload, DeclBody};
+use crate::query::dialect::{self, Dialect};
+use crate::query::table::{Column, ColumnKind, Generated, Table};
 use crate::resolve::DefId;
 use crate::types::{TyCon, Type};
 
@@ -27,6 +32,14 @@ pub enum SchemaDialect {
 }
 
 impl SchemaDialect {
+    /// The function that makes a schema of it.
+    pub(super) fn function(self) -> &'static str {
+        match self {
+            SchemaDialect::Postgres => "Postgres.schema",
+            SchemaDialect::Sqlite => "Sqlite.schema",
+        }
+    }
+
     /// As messages and `snapshot.json` name it.
     pub fn name(self) -> &'static str {
         match self {
@@ -34,6 +47,93 @@ impl SchemaDialect {
             SchemaDialect::Sqlite => "SQLite",
         }
     }
+
+    fn dialect(self) -> &'static dyn Dialect {
+        match self {
+            SchemaDialect::Postgres => &dialect::Postgres,
+            SchemaDialect::Sqlite => &dialect::Sqlite,
+        }
+    }
+}
+
+/// A name that a table's `create table` and `create index` take in the
+/// database.
+struct Taken {
+    name: String,
+    /// What has it, as `an index` or `the unique constraint of `email``.
+    what: String,
+    table: String,
+    span: Span,
+    index: bool,
+    /// Whether it is among the names of tables and indexes, and among those
+    /// of constraints. The index of a unique constraint is in both.
+    relation: bool,
+    constraint: bool,
+}
+
+/// Whose the name `name` of a table or an index, or of a column, is in every
+/// database of `dialect`: a migration that takes it is refused.
+fn keeper(name: &str, column: bool, dialect: SchemaDialect) -> Option<&'static str> {
+    let name = &name.to_ascii_lowercase();
+    // Its two tables, and the names it uses while a migration runs.
+    if name.starts_with("__hex_") || !column && (name == "hex_migrations" || name == "hex_push") {
+        return Some("`hex db`");
+    }
+    let system = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
+    match dialect {
+        SchemaDialect::Postgres if column && system.contains(&name.as_str()) => Some("Postgres"),
+        SchemaDialect::Sqlite if !column && name.starts_with("sqlite_") => Some("SQLite"),
+        _ => None,
+    }
+}
+
+/// The names that `t`, listed at `span`, takes in a database of `d` beside
+/// its own. SQLite gives a constraint none.
+fn names_of(t: &Table, span: Span, d: &dyn Dialect) -> Vec<Taken> {
+    let taken = |name: String, what: String, (relation, constraint)| Taken {
+        name,
+        what,
+        table: t.name.clone(),
+        span,
+        index: false,
+        relation,
+        constraint,
+    };
+    let mut out: Vec<Taken> = (t.indexes.iter().chain(&t.unique_keys))
+        .map(|i| Taken {
+            index: true,
+            ..taken(i.name.clone(), "an index".into(), (true, false))
+        })
+        .collect();
+    if !d.alters_columns() {
+        return out;
+    }
+    for c in &t.columns {
+        let mut constraint = |what: &str, suffix: &str, kinds| {
+            let name = format!("{}_{}_{suffix}", t.name, c.name);
+            out.push(taken(name, format!("the {what} of `{}`", c.field), kinds));
+        };
+        if c.unique && !c.primary {
+            constraint("unique constraint", "key", (true, true));
+        }
+        if c.references.is_some() {
+            constraint("reference", "fkey", (false, true));
+        }
+        if matches!(c.kind, ColumnKind::Enum(_)) {
+            constraint("check", "check", (false, true));
+        }
+        if c.generated == Some(Generated::Identity) {
+            constraint("counter", "seq", (true, false));
+        }
+        if c.primary {
+            out.push(taken(
+                format!("{}_pkey", t.name),
+                "the primary key".into(),
+                (true, true),
+            ));
+        }
+    }
+    out
 }
 
 /// A schema of the program (D140 point 6).
@@ -81,41 +181,135 @@ struct Edge {
     span: Span,
 }
 
+/// Where `body` names a type.
+fn types_named(body: &TypeBody, out: &mut Vec<Span>) {
+    let entries = |entries: &[RecordEntry], out: &mut Vec<Span>| {
+        for entry in entries {
+            match entry {
+                RecordEntry::Field(field) => named_in(&field.ty, out),
+                RecordEntry::Spread(spread) => named_in(&spread.ty, out),
+            }
+        }
+    };
+    match body {
+        TypeBody::Alias(ty) => named_in(ty, out),
+        TypeBody::Record(fields) => entries(fields, out),
+        TypeBody::Variant(ctors) => {
+            for ctor in ctors {
+                match &ctor.payload {
+                    None => {}
+                    Some(Payload::Tuple(types)) => types.iter().for_each(|ty| named_in(ty, out)),
+                    Some(Payload::Record(fields)) => entries(fields, out),
+                }
+            }
+        }
+    }
+}
+
 impl Checker<'_> {
-    /// Remembers the type items of `items`, so a table above one of them
-    /// reads it (D186).
+    /// Remembers the type items of `items`, and of the modules in it, so a
+    /// table above one of them reads it (D186).
     pub(super) fn note_later_types(&mut self, items: &[Item]) {
         for item in items {
-            let ItemKind::Type(type_item) = &item.kind else {
-                continue;
+            let type_item = match &item.kind {
+                ItemKind::Type(type_item) => type_item,
+                ItemKind::Module { items, .. } => {
+                    self.note_later_types(items);
+                    continue;
+                }
+                _ => continue,
             };
-            if type_item.each(&item.decorators).all(|(_, d)| d.is_empty()) {
-                continue;
-            }
+            let entry = Rc::new((type_item.clone(), item.decorators.clone()));
             for def in &type_item.defs {
                 if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                    let entry = (type_item.clone(), item.decorators.clone());
-                    self.later_types.insert(id, entry);
+                    self.later_types.insert(id, entry.clone());
                 }
             }
         }
     }
 
-    /// The type `target`, declared below the item being checked, declared
-    /// now so a derive can read it; its own item declares it again, with
-    /// its reports (D186).
-    pub(super) fn declare_later(&mut self, target: DefId) -> Option<(TypeDef, Vec<Decorator>)> {
-        let (type_item, decorators) = self.later_types.get(&target).cloned()?;
-        let reported = self.out.diagnostics.len();
-        self.type_item(&type_item, &decorators);
-        self.out.diagnostics.truncate(reported);
-        for (def, decorators) in type_item.each(&decorators) {
-            if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                let entry = (def.clone(), decorators.to_vec());
-                self.type_items.insert(id, entry);
-            }
+    /// The type `target` with its decorators, for a derive to read: when it
+    /// is declared below the item being checked, it is declared now, with
+    /// the types it names, until [`Checker::undeclare`] (D186). Their own
+    /// items declare them for good, with their reports: what was worked out
+    /// here knows nothing of the types and the names between them.
+    pub(super) fn declared_or_later(&mut self, target: DefId) -> Option<(TypeDef, Vec<Decorator>)> {
+        if let Some(found) = self.type_items.get(&target) {
+            return Some(found.clone());
         }
-        self.type_items.get(&target).cloned()
+        let item = self.later_types.get(&target).cloned()?;
+        let reported = self.out.diagnostics.len();
+        self.declare_early(target);
+        self.out.diagnostics.truncate(reported);
+        let (type_item, decorators) = &*item;
+        let found = (type_item.each(decorators))
+            .find(|(def, _)| self.res.bindings.get(&def.name.span) == Some(&target))
+            .map(|(def, decorators)| (def.clone(), decorators.to_vec()));
+        found
+    }
+
+    /// Declares the item of `target` after those of the types it names, if
+    /// they are not declared yet.
+    fn declare_early(&mut self, target: DefId) {
+        // An item, and whether what it names was looked at.
+        let mut next = vec![(target, false)];
+        let mut begun = HashSet::new();
+        while let Some((id, ready)) = next.pop() {
+            if self.out.types.contains_key(&id) {
+                continue;
+            }
+            let Some(item) = self.later_types.get(&id).cloned() else {
+                continue;
+            };
+            let (type_item, decorators) = &*item;
+            if ready {
+                self.type_item(type_item, decorators);
+                for def in &type_item.defs {
+                    let Some(&id) = self.res.bindings.get(&def.name.span) else {
+                        continue;
+                    };
+                    self.early.push(id);
+                    if let Some(DeclBody::Variant(ctors)) =
+                        self.out.types.get(&id).map(|decl| &decl.body)
+                    {
+                        let records = (ctors.iter())
+                            .filter(|ctor| matches!(ctor.payload, CtorPayload::Record))
+                            .map(|ctor| ctor.id);
+                        self.early.extend(records);
+                    }
+                }
+                continue;
+            }
+            if !begun.insert(id) {
+                continue;
+            }
+            next.push((id, true));
+            let mut names = Vec::new();
+            for def in &type_item.defs {
+                types_named(&def.body, &mut names);
+            }
+            let named = (names.iter()).filter_map(|span| self.res.uses.get(span));
+            next.extend(named.map(|id| (*id, false)));
+        }
+    }
+
+    /// Takes back the types declared early after the first `kept`.
+    pub(super) fn undeclare(&mut self, kept: usize) {
+        for id in self.early.split_off(kept) {
+            let Some(decl) = self.out.types.remove(&id) else {
+                continue;
+            };
+            if let DeclBody::Record(fields) = &decl.body {
+                for field in fields {
+                    if let Some(owners) = self.fields.get_mut(&field.name) {
+                        owners.retain(|owner| *owner != id);
+                    }
+                }
+            }
+            self.inline_records.remove(&id);
+            self.subst.transparent.remove(&TyCon::Named(id));
+            self.unmark(id);
+        }
     }
 
     /// The cycles of references among the tables of `items`, each of which
@@ -266,11 +460,15 @@ impl Checker<'_> {
 
     /// Checks a call of `Postgres.schema` or `Sqlite.schema` at `span`,
     /// with its arguments, and records the schema (D140 point 6).
-    pub(super) fn schema_call(&mut self, span: Span, dialect: SchemaDialect, args: &[&Expr]) {
-        let function = match dialect {
-            SchemaDialect::Postgres => "Postgres.schema",
-            SchemaDialect::Sqlite => "Sqlite.schema",
-        };
+    /// `left_out` is the first `_` or `...` among them.
+    pub(super) fn schema_call(
+        &mut self,
+        span: Span,
+        dialect: SchemaDialect,
+        args: &[&Expr],
+        left_out: Option<Span>,
+    ) {
+        let function = dialect.function();
         let example = format!("pub let schema = {function}(\"main\", [users, orders])");
         if self.top_let != Some(span) {
             self.report(
@@ -287,6 +485,18 @@ impl Checker<'_> {
             return;
         }
         let [name_arg, tables_arg] = args else {
+            // Only here are the tables looked at one by one. A call that
+            // gives too few or too many is reported as any other.
+            if let Some(at) = left_out {
+                self.report(
+                    Diagnostic::error("a schema is made with its name and its tables", at)
+                        .with_label("left out")
+                        .with_help(format!(
+                            "write both, as in `{example}`: `hex db` reads them without running \
+                             the program"
+                        )),
+                );
+            }
             return;
         };
         let name = match &name_arg.kind {
@@ -376,7 +586,7 @@ impl Checker<'_> {
         if !ok {
             return;
         }
-        if !self.schema_names_once(&name, &tables) {
+        if !self.schema_names_once(&name, dialect, &tables) {
             return;
         }
         let package = self.package_key(self.file);
@@ -413,16 +623,23 @@ impl Checker<'_> {
 
     /// Whether the tables of the schema `name` have names of their own, and
     /// so do their indexes, which a database keeps one of per schema (D187
-    /// point 2).
-    fn schema_names_once(&mut self, name: &str, tables: &[(DefId, Span)]) -> bool {
-        let mut seen_tables: Vec<(&str, Span)> = Vec::new();
-        let mut seen_indexes: Vec<(&str, &str, Span)> = Vec::new();
+    /// point 2), and their constraints. Postgres names a constraint after
+    /// its table and column, which two may share (`a.b_c` and `a_b.c`): it
+    /// then gives the second another name, which no migration would find.
+    fn schema_names_once(
+        &mut self,
+        name: &str,
+        dialect: SchemaDialect,
+        tables: &[(DefId, Span)],
+    ) -> bool {
+        let d = dialect.dialect();
+        let mut listed: Vec<(&Table, Span)> = Vec::new();
         let mut reports = Vec::new();
         for (table, span) in tables {
             let Some(t) = self.out.tables.get(table) else {
                 continue;
             };
-            if let Some((_, first)) = seen_tables.iter().find(|(n, _)| *n == t.name) {
+            if let Some((_, first)) = listed.iter().find(|(o, _)| d.same_name(&o.name, &t.name)) {
                 reports.push(
                     Diagnostic::error(
                         format!("the schema \"{name}\" has two tables named \"{}\"", t.name),
@@ -434,29 +651,70 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            seen_tables.push((&t.name, *span));
-            for index in t.indexes.iter().chain(&t.unique_keys) {
-                if let Some((_, other, first)) =
-                    seen_indexes.iter().find(|(n, _, _)| *n == index.name)
-                {
+            let kept = |what: &str, name: &str, column: bool, help: &str| {
+                let by = keeper(name, column, dialect)?;
+                let message = format!("the name \"{name}\" of {what} is {by}'s own");
+                Some(
+                    Diagnostic::error(message, *span)
+                        .with_label("this table")
+                        .with_help(help),
+                )
+            };
+            let help = "give the table another with `@name(\"...\")`";
+            reports.extend(kept("a table", &t.name, false, help));
+            for i in t.indexes.iter().chain(&t.unique_keys) {
+                let help = "write another as the last argument of `@index` or `@unique`";
+                reports.extend(kept("an index", &i.name, false, help));
+            }
+            for c in &t.columns {
+                let help = "give the column another with `@column(\"...\")`";
+                reports.extend(kept("a column", &c.name, true, help));
+            }
+            // Two of one name are an error of the derive; a database may
+            // take more names for one.
+            for (i, c) in t.columns.iter().enumerate() {
+                let same = |o: &&Column| o.name != c.name && d.same_name(&o.name, &c.name);
+                if let Some(other) = t.columns[..i].iter().find(same) {
                     reports.push(
                         Diagnostic::error(
                             format!(
-                                "the index \"{}\" of \"{}\" has the name of one of \"{other}\"",
-                                index.name, t.name
+                                "`{}` and `{}` of \"{}\" are one column in {}",
+                                other.field,
+                                c.field,
+                                t.name,
+                                dialect.name()
                             ),
                             *span,
                         )
-                        .with_label("an index of this table")
-                        .with_secondary(*first, "the table with the first")
-                        .with_help(
-                            "an index's name is used once in a database: write another as the \
-                             last argument of `@index` or `@unique`",
-                        ),
+                        .with_label(format!("\"{}\" and \"{}\"", other.name, c.name))
+                        .with_help("name one of them with `@column(\"...\")`"),
                     );
+                }
+            }
+            listed.push((t, *span));
+        }
+        let mut seen: Vec<Taken> = (listed.iter())
+            .map(|(t, span)| Taken {
+                name: t.name.clone(),
+                what: "the table".into(),
+                table: t.name.clone(),
+                span: *span,
+                index: false,
+                relation: true,
+                constraint: false,
+            })
+            .collect();
+        for (t, span) in &listed {
+            for taken in names_of(t, *span, d) {
+                let clash = seen.iter().find(|o| {
+                    d.same_name(&o.name, &taken.name)
+                        && (o.relation && taken.relation || o.constraint && taken.constraint)
+                });
+                if let Some(first) = clash {
+                    reports.push(clash_report(&taken, first));
                     continue;
                 }
-                seen_indexes.push((&index.name, &t.name, *span));
+                seen.push(taken);
             }
         }
         let ok = reports.is_empty();
@@ -494,6 +752,50 @@ impl Checker<'_> {
             _ => String::new(),
         }
     }
+}
+
+/// The report of `taken`, whose name `first` has.
+fn clash_report(taken: &Taken, first: &Taken) -> Diagnostic {
+    let (name, table, other) = (&taken.name, &taken.table, &first.table);
+    let message = if taken.index && first.index {
+        format!("the index \"{name}\" of \"{table}\" has the name of one of \"{other}\"")
+    } else if first.what == "the table" {
+        format!(
+            "{} in \"{table}\" has the name of a table, \"{name}\"",
+            taken.what
+        )
+    } else {
+        format!(
+            "{} in \"{table}\" and {} in \"{other}\" are both named \"{name}\"",
+            taken.what, first.what
+        )
+    };
+    let help = if taken.index {
+        "an index's name is used once in a database: write another as the last argument of \
+         `@index` or `@unique`"
+    } else if first.index {
+        "the database makes this name from the table and the column: write another for the \
+         index, as the last argument of `@index` or `@unique`"
+    } else {
+        "Postgres makes this name from the table and the column: name one of the tables with \
+         `@name(\"...\")`, or one of the columns with `@column(\"...\")`"
+    };
+    let report = Diagnostic::error(message, taken.span)
+        .with_label(if taken.index {
+            "an index of this table"
+        } else {
+            "in this table"
+        })
+        .with_help(help);
+    if taken.span == first.span {
+        return report;
+    }
+    let label = if taken.index && first.index {
+        "the table with the first"
+    } else {
+        "the first"
+    };
+    report.with_secondary(first.span, label)
 }
 
 /// A cycle of `edges` through `start`, in order, if there is one.

@@ -1,0 +1,63 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let closure = () => {\n  let s = Shared.make([])\n  let get = () => s->Shared.get\n  let _ = s->Shared.update(_ => [7])\n  let n: array<string> = get()\n  n\n}\nlet alias = () => {\n  let s = Shared.make([])\n  let t = s\n  let _ = t->Shared.update(_ => [\"a\"])\n  let n: array<int> = t->Shared.get\n  n\n}\nlet channel = () => {\n  let (tx, rx) = Channel.bounded(4)\n  let receive = () => rx->Channel.receive\n  tx->Channel.send(7)\n  let n: option<string> = receive()\n  n\n}\nlet mutable = () => {\n  let mut xs = []\n  let ys = xs\n  xs->Array.push(\"a\")\n  let n: array<int> = ys\n  n\n}\nlet recursive = () => {\n  let rec s = Shared.make([])\n  let get = () => s->Shared.get\n  let _ = s->Shared.update(_ => [7])\n  let n: array<string> = get()\n  n\n}\nlet top = Shared.make([])\nlet getTop = () => top->Shared.get\nlet putTop = () => top->Shared.update(_ => [7])\nlet wrongTop = (): array<string> => getTop()\n\"#)"
+---
+closure: () => array<string>
+alias: () => array<int>
+channel: () => option<string>
+mutable: () => array<int>
+recursive: () => array<string>
+top: Shared.t<array<int>>
+getTop: () => array<int>
+putTop: () => array<int>
+wrongTop: () => array<string>
+
+error: mismatched types
+ --> test.hex:5:26
+  |
+5 |   let n: array<string> = get()
+  |          ------------- expected because of this annotation
+  |                          ^^^^^ expected `array<string>`, found `array<int>`
+
+error: mismatched types
+  --> test.hex:12:23
+   |
+12 |   let n: array<int> = t->Shared.get
+   |          ---------- expected because of this annotation
+   |                       ^^^^^^^^^^^^^ expected `array<int>`, found `array<string>`
+
+error: mismatched types
+  --> test.hex:19:27
+   |
+19 |   let n: option<string> = receive()
+   |          -------------- expected because of this annotation
+   |                           ^^^^^^^^^ expected `option<string>`, found `option<int>`
+
+error: mismatched types
+  --> test.hex:26:23
+   |
+26 |   let n: array<int> = ys
+   |          ---------- expected because of this annotation
+   |                       ^^ expected `array<int>`, found `array<string>`
+
+error: `s` is not written as a function
+  --> test.hex:30:15
+   |
+30 |   let rec s = Shared.make([])
+   |               ^^^^^^^^^^^^^^^ `let rec` and its `and` define functions
+   |
+   = help: write a function, as in `let rec s = n => ...`, or use `let` for a value that does not need itself
+
+error: mismatched types
+  --> test.hex:33:26
+   |
+33 |   let n: array<string> = get()
+   |          ------------- expected because of this annotation
+   |                          ^^^^^ expected `array<string>`, found `array<int>`
+
+error: mismatched types
+  --> test.hex:39:37
+   |
+39 | let wrongTop = (): array<string> => getTop()
+   |                    ------------- the return type is declared here
+   |                                     ^^^^^^^^ expected `array<string>`, found `array<int>`

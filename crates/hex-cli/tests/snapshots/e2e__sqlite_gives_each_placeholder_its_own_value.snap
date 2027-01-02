@@ -1,0 +1,18 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+insert into t values (?, :title, ?) returning *: 1 [[Int(1), Text("milk"), Int(0)]]
+insert into t values (2, @title, ?) returning *: 1 [[Int(2), Text("milk"), Int(0)]]
+update t set title = 'x' || :title, done = :done where id = ? returning *: 1 [[Int(1), Text("xmilk"), Int(1)]]
+select :title, ?, $title, ?, :title: 0 [[Text("milk"), Int(1), Text("milk"), Int(2), Text("milk")]]
+select ?1, ?2, :title, ?1: 0 [[Int(1), Int(2), Text("milk"), Int(1)]]
+select ?2, :title: 0 [[Int(2), Text("milk")]]
+select :title, ?2: `?2` stands after a placeholder with a name, which SQLite counts too; write `?` (SQLITE_RANGE)
+select :title, ?: the statement takes 1 argument, and 0 were given (SQLITE_RANGE)
+select :title: the statement takes 0 arguments, and 1 was given (SQLITE_RANGE)
+select :title, :missing: no value was given for `:missing` (SQLITE_RANGE)
+select ?: 0 [[Int(1)]]
+select ?2: 0 [[Int(2)]]
+select ?, ?: the statement takes 2 arguments, and 1 was given (SQLITE_RANGE)
+select :title: 0 [[Int(1)]]

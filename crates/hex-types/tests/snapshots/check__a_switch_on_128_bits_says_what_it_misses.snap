@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let a = (n: i128) => switch n {\n| 0i128 => 0\n}\nlet b = (n: u128) => switch n {\n| 0u128..5u128 => 0\n}\n\")"
+---
+a: i128 => int
+b: u128 => int
+
+error: `switch` does not handle every case
+ --> test.hex:1:29
+  |
+1 | let a = (n: i128) => switch n {
+  |                             ^ missing case: `_`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:4:29
+  |
+4 | let b = (n: u128) => switch n {
+  |                             ^ missing case: `_`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else

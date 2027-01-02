@@ -155,6 +155,15 @@ const cases = [
   ["^*", "", "", R, "invalid"],
   ["\\b+", "", "", R, "invalid"],
   ["\\", "", "", R, "invalid"],
+  // Groups that can never take part in a match, also the last ones
+  ["(b)(a){0}", "", "xbby", R],
+  ["(b)(?<y>a){0}", "", "xbby", R],
+  ["(a){0}(b)", "", "xbby", R],
+  ["(c)?b(a){0}", "", "bbb", R],
+  ["(c)?(\\w)(a){0}", "", "wxyz", R],
+  ["x(?:(a)|c){0}", "", "x-x", R],
+  ["(b)(a[])?", "", "xbby", R],
+  ["(b)|(a)[]", "", "xbby", R],
 ];
 
 // UTF-16 index in `s` to UTF-8 byte offset.

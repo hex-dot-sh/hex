@@ -88,6 +88,21 @@ Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
   sebelum rilis, atau kalau tugasnya bisa mengubah kecepatan: `gh workflow
   run bench.yml --ref <branch> -f base=<commit>`, yang membandingkan dua
   commit di mesin yang sama. Di laptop cukup A/B kecil saat mengerjakan.
+- Program acak dijalankan CI (`.github/workflows/fuzz.yml`): seed tetap di
+  `main` dan pull request, seed baru tiap malam. `scripts/fuzz/fuzz.py`
+  juga jalan di laptop: seed yang gagal diulang dengan perintah yang
+  dicetaknya.
+- AddressSanitizer dijalankan CI (`.github/workflows/asan.yml`, D421):
+  test runtime, test e2e dan program acak. `scripts/asan.sh <bagian>
+  [nama test]` juga jalan di laptop.
+- Kode antar-task di runtime dijalankan `loom` dalam setiap urutan thread di
+  CI (`.github/workflows/loom.yml`, D425). `scripts/loom.py [nama]` juga
+  jalan di laptop. Kode baru yang memakai atomik, kunci atau `park`
+  mengambilnya dari `crate::sync` dan mendapat model di `src/models/`.
+- Compiler memeriksa hasilnya sendiri di build debug, atau dengan
+  `HEX_RECHECK=1`: tipe (`recheck.rs`, `spot.rs`, D424) dan hitungan
+  referensi (`recount.rs`, D423). `HEX_KEEP_CHECKS=1` menahan pemeriksaan
+  batas array yang dihapus build rilis.
 - Linux di Docker (`scripts/linux.sh --quick`, D47) hanya untuk mengulang
   kegagalan CI atau mengerjakan kode khusus Linux.
 - Tidak ada di CI, jadi tetap dicek lokal: `scripts/cross.sh`,
@@ -101,7 +116,8 @@ Cargo workspace di `crates/`:
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`, SQLite untuk `hex/sqlite`
   (D147); Turso dan htmx adalah paket sendiri di luar repo ini (D371,
-  D387). Package
+  D387). `unsafe` hanya boleh di modul yang disebut di `lib.rs`; fungsi
+  yang dipanggil kode Hex ditulis aman dengan `#[abi]` (D422). Package
   kodenya `hex-runtime-core` (rlib, dipakai compiler); package
   `hex-runtime` di `crates/hex-runtime/archive` membungkusnya menjadi
   `libhex_runtime.a` dengan mimalloc untuk alokasi Rust (T459, D365)
@@ -109,6 +125,10 @@ Cargo workspace di `crates/`:
 - `hex-lsp`      language server untuk `hex lsp` (D53)
 - `hex-ffi`      jembatan Rust untuk pengguna: `#[export]`, `#[record]`,
   `#[variant]`, `#[opaque]` (D74); proc macro di `hex-ffi-macros`
+
+Aturan tipe dan hitungan referensi inti Hex dibuktikan di Lean di `proof/`
+(D426). Kalau aturan di `recheck.rs`, `escape.rs` atau `rc.rs` berubah,
+periksa `proof/` juga (`proof/check.sh`, CI `proof.yml`).
 
 Situs hex.sh ada di `site/` (`docs/plan-web.md`): `site/web` (paket `web`:
 landing page, dokumentasi, `/install`, `/design`) dan `site/aurelle`

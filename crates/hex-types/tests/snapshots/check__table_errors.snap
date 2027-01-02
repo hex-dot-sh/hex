@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"type shape = Circle(float) | Square(float)\ntype point = {x: int, y: int}\ntype plain = {id: int}\ntype color = Red | Green\n@deriving(Query.Table)\ntype keyless = {id: int}\n@deriving(Query.Table)\n@name(\"Bad Name\")\ntype thing = {\n  @primary @primary id: int,\n  @primary other: int,\n  shape: shape,\n  at: point,\n  tags: array<string>,\n  small: i32,\n  @uuid count: int,\n  @maxLength(0) title: string,\n  @maxLength(5) flag: bool,\n  @default(\"x\") n: int,\n  @default(Blue) c: color,\n  @default(1) maybe?: int,\n  @default(0) when: Date.t,\n  @column(\"\") empty: string,\n  @references(plain) plainId: int,\n  @references(nowhere) lost: int,\n  @references(keyless) keyId: int,\n  @references(\"x\") text: int,\n  @default(1) @uuid both: string,\n  @primary opt?: int,\n  @name(\"x\") field: int,\n  @unique(true) u: int,\n}\n@deriving(Query.Table)\ntype pair = {\n  a: int,\n  @column(\"a\") b: int,\n  @references(pair) c: string,\n  @primary id: int,\n}\n@deriving(Query.Table)\ntype v = A | B\n@deriving(Query.Table)\ntype g<'a> = {x: 'a}\n\"#)"
+expression: "dump(r#\"type shape = Circle(float) | Square(float)\ntype point = {x: int, y: int}\ntype plain = {id: int}\ntype color = Red | Green\n@deriving(Query.Table)\ntype keyless = {id: int}\n@deriving(Query.Table)\n@name(\"Bad Name\")\ntype thing = {\n  @primary @primary id: int,\n  @primary other: int,\n  shape: shape,\n  at: point,\n  tags: array<string>,\n  small: i32,\n  @uuid count: int,\n  @maxLength(0) title: string,\n  @maxLength(5) flag: bool,\n  @default(\"x\") n: int,\n  @default(Blue) c: color,\n  @default(1) maybe?: int,\n  @default(0) when: Date.t,\n  @column(\"\") empty: string,\n  @references(plain) plainId: int,\n  @references(nowhere) lost: int,\n  @references(keyless) keyId: int,\n  @references(\"x\") text: int,\n  @default(1) @uuid both: string,\n  @primary opt?: int,\n  @name(\"x\") field: int,\n  @unique(true) u: int,\n  @column(\"a\\u{2}z\") control: int,\n}\n@deriving(Query.Table)\ntype pair = {\n  a: int,\n  @column(\"a\") b: int,\n  @references(pair) c: string,\n  @primary id: int,\n}\n@deriving(Query.Table)\ntype v = A | B\n@deriving(Query.Table)\ntype g<'a> = {x: 'a}\n\"#)"
 ---
 
 error: cannot find type `nowhere`
@@ -162,6 +162,14 @@ error: the primary key `opt` cannot be optional
    |
    = help: write `opt: int`: a primary key is never NULL
 
+error: a column's name cannot have a control character
+  --> test.hex:32:11
+   |
+32 |   @column("a\u{2}z") control: int,
+   |           ^^^^^^^^^ has one
+   |
+   = help: write `@column("control")`
+
 error: a table has one primary key
   --> test.hex:11:3
    |
@@ -189,36 +197,36 @@ error: `keyless` has no primary key to reference
    = help: mark the field of `keyless` that names a row `@primary`
 
 error: `c` is a `string`, and the key `id` of `pair` is an `int`
-  --> test.hex:37:21
+  --> test.hex:38:21
    |
-37 |   @references(pair) c: string,
+38 |   @references(pair) c: string,
    |               ---- references `pair`
    |                     ^ not the key's type
    |
    = help: write `c: int`
 
 error: `a` and `b` are both the column `a`
-  --> test.hex:36:16
+  --> test.hex:37:16
    |
-35 |   a: int,
+36 |   a: int,
    |   - the first
-36 |   @column("a") b: int,
+37 |   @column("a") b: int,
    |                ^ the same column
    |
    = help: name one of them with `@column(...)`
 
 error: `@deriving(Query.Table)` needs a record, and `v` is a variant
-  --> test.hex:41:6
+  --> test.hex:42:6
    |
-41 | type v = A | B
+42 | type v = A | B
    |      ^ not a record
    |
    = help: a table is a record of its columns, as in `type user = {id: string, name: string}`
 
 error: the table `g` has type parameters
-  --> test.hex:43:6
+  --> test.hex:44:6
    |
-43 | type g<'a> = {x: 'a}
+44 | type g<'a> = {x: 'a}
    |      ^ a table takes none
    |
    = help: give each column its type in the record

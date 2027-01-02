@@ -62,11 +62,11 @@ let holds: guard => bool
 let put: (guard, 'a) => unit
 // The unwinding a cancelled task does (T69).
 let stop: () => unit
-// Whether the `lock` just made was refused because this task holds the
-// cell's lock already: an `update` or `modify` inside its own (R21).
-let reentered: () => bool
-let again = (): unit =>
-  if reentered() {
+// Whether a guard holds nothing because this task holds the cell's lock
+// already: an `update` or `modify` inside its own (R21).
+let reentered: guard => bool
+let again = (held: guard): unit =>
+  if reentered(held) {
     panic(
       "Shared.update is already running on this value in this task: an update or modify inside its own would wait for itself; use the value its function is given",
     )
@@ -91,7 +91,7 @@ Shared.get(s) == 2
 pub let update = (s: t<'a>, f: 'a => 'a): 'a => {
   let held = lock(s)
   if !holds(held) {
-    again()
+    again(held)
     stop()
   }
   let value = f(get(s))
@@ -118,7 +118,7 @@ pub let modify = (s: t<'a>, f: 'a => 'b): 'b => {
   let change = givesBack(f)
   let held = lock(s)
   if !holds(held) {
-    again()
+    again(held)
     stop()
   }
   let (result, value) = change(get(s))

@@ -1,0 +1,9 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: out
+---
+Ok(Ok())
+Ok(2)
+Ok([[Int(1), Int(11)], [Int(2), Int(11)]])
+Ok(Ok(Ok("Ok(1)")))
+Ok(Ok(Error(Timeout)))

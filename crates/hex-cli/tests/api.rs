@@ -389,3 +389,139 @@ fn every_schema_has_its_typescript_type() {
         assert_eq!(typescript_problems(&tsc, dir, &["client.ts"]), None);
     }
 }
+
+#[test]
+fn a_client_has_only_what_its_routes_use() {
+    // TypeScript may be told to refuse a function that nothing calls.
+    runtime();
+    let temp = TempDir::new("uses");
+    let dir = temp.path();
+    write(
+        &dir.join("hex.toml"),
+        "[package]\nname = \"uses\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    );
+    for (path, payload, uses) in [
+        ("/all", "", [false, false]),
+        ("/all/:name", "({name: string})", [true, false]),
+        ("/all", "({q?: string})", [false, true]),
+        ("/all/:name", "({name: string, q?: string})", [true, true]),
+    ] {
+        write(
+            &dir.join("src/uses.hex"),
+            &format!(
+                "@deriving(Http.Route)\npub type route = | @Http.Route.get(\"{path}\") All{payload}\n\n\
+                 @deriving(Http.Contract)\n@routes(route)\npub type api = {{all: array<string>}}\n"
+            ),
+        );
+        let out = hex(&["api", "ts", "-o", "client.ts"], dir);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let client = std::fs::read_to_string(dir.join("client.ts")).unwrap();
+        let has = ["function segment(", "function query("].map(|f| client.contains(f));
+        assert_eq!(has, uses, "{client}");
+        if let Some(tsc) = tsc() {
+            assert_eq!(typescript_problems(&tsc, dir, &["client.ts"]), None);
+        }
+    }
+}
+
+#[test]
+fn a_body_after_parameters_that_may_be_left_out() {
+    // `add(params?: {...}, body: string)` is no TypeScript: an argument with
+    // one after it has no `?`. The schema of `name` had `minLength` twice,
+    // and a bound of an `i128` or of a number in a string was a text.
+    runtime();
+    let temp = TempDir::new("optional");
+    let dir = temp.path();
+    write(&dir.join("hex.toml"), PACKAGE);
+    write(
+        &dir.join("src/main.hex"),
+        "@deriving(Json, Validate, Http.Schema)\n\
+         pub type user = {\n\
+         \x20 @nonEmpty @minLength(3) name: string,\n\
+         \x20 @minLength(0) @nonEmpty tags: array<string>,\n\
+         \x20 @min(5i128) big: i128,\n\
+         \x20 @min(1u8) small: u8,\n\
+         \x20 @min(1) @oneOf([1, 2]) @Json.string id: int,\n\
+         \x20 @min(\"b\") word: string,\n\
+         }\n\n\
+         @deriving(Http.Route)\npub type route = | @post(\"/users\") Add({draft?: string})\n\n\
+         @deriving(Http.Contract)\n@routes(route)\npub type api = {add: user => int}\n\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    );
+    let out = hex(&["api", "openapi"], dir);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let document = text(&out.stdout);
+    let read: Value = serde_json::from_str(&document).unwrap();
+    assert_eq!(problems(&openapi_validator(), &read), Vec::<String>::new());
+    let schema = &document[document.find("\"user\": {").unwrap()..];
+    insta::assert_snapshot!(schema, @r#"
+"user": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 3
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "big": {
+            "type": "string",
+            "pattern": "^-?[0-9]+$"
+          },
+          "small": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 255
+          },
+          "id": {
+            "type": "string",
+            "enum": [
+              "1",
+              "2"
+            ]
+          },
+          "word": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tags",
+          "big",
+          "small",
+          "id",
+          "word"
+        ]
+      }
+    }
+  }
+}
+"#);
+
+    let out = hex(&["api", "ts", "-o", "client.ts"], dir);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let client = std::fs::read_to_string(dir.join("client.ts")).unwrap();
+    let signature = client.lines().find(|l| l.starts_with("  add(")).unwrap();
+    insta::assert_snapshot!(signature, @"  add(params: { draft?: string } | undefined, body: User): Promise<Result<number, CallError>>;");
+    write(
+        &dir.join("use.ts"),
+        "import { createClient, type User } from \"./client\";\n\
+         export const use = (u: User) => {\n\
+         \x20 const api = createClient(\"http://localhost\");\n\
+         \x20 return [api.add(undefined, u), api.add({}, u), api.add({ draft: \"x\" }, u)];\n\
+         };\n",
+    );
+    let Some(tsc) = tsc() else {
+        eprintln!("skipped: no `tsc` to check the client with");
+        return;
+    };
+    assert_eq!(
+        typescript_problems(&tsc, dir, &["client.ts", "use.ts"]),
+        None
+    );
+}

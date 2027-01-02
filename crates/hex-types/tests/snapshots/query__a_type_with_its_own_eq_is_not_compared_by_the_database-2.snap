@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: queries(program)
+---
+alerts->Query.filter(a => a.level == None || a.level != None)
+  Postgres: select "id", "level", "size" from "alerts" where ("level" is null) or ("level" is not null)
+  SQLite:   select "id", "level", "size" from "alerts" where ("level" is null) or ("level" is not null)
+
+alerts->Query.filter((a: row) => a.size == Small)
+  Postgres: select "id", "level", "size" from "alerts" where "size" = 'Small'
+  SQLite:   select "id", "level", "size" from "alerts" where "size" = 'Small'
+
+q->Query.map(a => a.level)
+  on:       q
+  Postgres: select "level" from (<inner>) as "q1"{order| order by |0|"q1"."#order.}
+  SQLite:   select "level" from (<inner>) as "q1"{order| order by |0|"q1"."#order.}

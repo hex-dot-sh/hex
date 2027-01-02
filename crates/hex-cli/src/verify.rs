@@ -282,6 +282,7 @@ fn run_here(args: &[String], strict: bool) -> Run {
     let listed = Modules::read(&src);
     let mut misnamed = listed.old_test_errors(&src);
     misnamed.extend(listed.twice_errors(&src));
+    misnamed.extend(listed.hidden_test_errors(&src, &pkg.mounts));
     if !misnamed.is_empty() {
         for error in &misnamed {
             eprintln!("hex: {error}");
@@ -454,40 +455,21 @@ fn keep_model_checks(res: &mut hex_types::Resolution, wanted: &[String]) -> Foun
 /// the document.
 fn run_checks(binary: &Path, name: &str, json: bool) -> ExitCode {
     let mode = if json { "json" } else { "page" };
-    let status = Command::new(binary)
-        .args(["-package", name, "-verify", mode])
-        .status();
-    match status {
-        Ok(status) => match status.code() {
-            Some(0) => ExitCode::SUCCESS,
-            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
-            None => ExitCode::from(FAILED),
-        },
-        Err(e) => {
-            eprintln!("hex: cannot run the model checks: {}", cli::io_text(&e));
-            ExitCode::from(FAILED)
-        }
-    }
+    let mut command = Command::new(binary);
+    command.args(["-package", name, "-verify", mode]);
+    let temp = binary.parent().unwrap_or(Path::new("."));
+    crate::test::run_program(command, temp, "run the model checks")
 }
 
 /// Runs the program `binary` so it writes HTML pages into `dir`.
 fn run_html(binary: &Path, name: &str, dir: &str) -> ExitCode {
-    let status = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(["-package", name, "-verify", "html"])
         .env("HEX_VERIFY_HTML", dir)
-        .env("HEX_VERIFY_HTML_NAME", name)
-        .status();
-    match status {
-        Ok(status) => match status.code() {
-            Some(0) => ExitCode::SUCCESS,
-            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
-            None => ExitCode::from(FAILED),
-        },
-        Err(e) => {
-            eprintln!("hex: cannot write the pages: {}", cli::io_text(&e));
-            ExitCode::from(FAILED)
-        }
-    }
+        .env("HEX_VERIFY_HTML_NAME", name);
+    let temp = binary.parent().unwrap_or(Path::new("."));
+    crate::test::run_program(command, temp, "write the pages")
 }
 
 /// Runs the player of the program `binary` on `port` until it is

@@ -1,0 +1,34 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json, Http.Schema)\ntype user = {id: int}\n@deriving(Http.Route)\ntype route = | @Http.Route.get(\"/users/:id\") User({id: int})\n@deriving(Http.Contract)\n@routes(route)\ntype api = {user: user}\nlet handlers: apiHandlers<int> = {user: (_req, _) => Error(4096)}\n\nlet fine = Http.router()->Http.contract(handlers)\nlet mount = Http.contract(_, handlers)\nlet app: Http.router<string> = mount(Http.router())\nlet serve = Http.contract\nlet answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)\n\"#)"
+---
+handlers: apiHandlers<int>
+fine: Http.router<int>
+mount: Http.router<string> => Http.router<string>
+app: Http.router<string>
+serve: (Http.router<'a>, 'b) => Http.router<'a>
+answer: Http.request => 'a => result<Http.response, 'b>
+
+error: `Http.contract` must be called directly
+  --> test.hex:11:13
+   |
+11 | let mount = Http.contract(_, handlers)
+   |             ^^^^^^^^^^^^^ used here as a value
+   |
+   = help: call it with all its arguments: `router->Http.contract(handlers)`
+
+error: `Http.contract` must be called directly
+  --> test.hex:13:13
+   |
+13 | let serve = Http.contract
+   |             ^^^^^^^^^^^^^ used here as a value
+   |
+   = help: call it with all its arguments: `router->Http.contract(handlers)`
+
+error: `Http.Contract.handle` must be called directly
+  --> test.hex:14:37
+   |
+14 | let answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)
+   |                                     ^^^^^^^^^^^^^^^^^^^^ used here as a value
+   |
+   = help: call it with all its arguments: `Http.Contract.handle(handlers, req, route)`

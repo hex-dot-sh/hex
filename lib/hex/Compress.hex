@@ -402,6 +402,34 @@ let undo = (d: Decompressor.t, data: bytes): result<bytes, compressError> => {
   Ok(Bytes.concat([first, last]))
 }
 
+// As `undo`, with a look whether to go on before each part of `data`: `None`
+// when not. For `Http.fetch`, whose time limit holds here too.
+pub(package) let undoWhile = (
+  d: Decompressor.t,
+  data: bytes,
+  goesOn: () => bool,
+): option<result<bytes, compressError>> => {
+  let (size, most) = (Bytes.length(data), 65536)
+  let mut parts = []
+  let mut at = 0
+  while at < size {
+    if !goesOn() { return None }
+    let next = Math.min(at + most, size)
+    switch d->Decompressor.write(data->Bytes.slice(at, next)) {
+    | Ok(part) => parts->Array.push(part)
+    | Error(e) => return Some(Error(e))
+    }
+    at = next
+  }
+  switch d->Decompressor.end {
+  | Ok(part) => {
+    parts->Array.push(part)
+    Some(Ok(Bytes.concat(parts)))
+  }
+  | Error(e) => Some(Error(e))
+  }
+}
+
 /**
 `gzip(data, ~level=?)` returns `data` compressed into gzip, as Node's
 `zlib.gzipSync`. `~level` is as for `createGzip`.

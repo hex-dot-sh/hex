@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: out
+---
+800 800 []
+800 800 []
+1 Error(a statement ended the transaction, which Sql.transaction does itself (25P01))
+[[Int(1)], [Int(2)]]
+4 Ok(Ok())
+[[Int(1)]]
+[[Int(1)]]
+true

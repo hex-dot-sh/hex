@@ -12,16 +12,16 @@
 //! readiness that came first is remembered, so it is never lost.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use mio::event::Source;
-use mio::{Events, Interest, Poll, Registry, Token};
-
+use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use crate::sync::mio::{self, event::Source, Events, Interest, Poll, Registry, Token};
+use crate::sync::{now, statics, HashMap, Mutex, MutexGuard};
 use crate::task::{self, park, Waker};
+use crate::value::abi;
 
 /// The token of the reactor's own waker, which interrupts its poll when a
 /// timer is added.
@@ -37,6 +37,11 @@ struct Ready {
     closed: bool,
     reader: Option<Waker>,
     writer: Option<Waker>,
+    /// A timer will say that it is writable ([`Registration::writable_soon`]).
+    soon: bool,
+    /// How long that timer took, in milliseconds, since the system itself
+    /// last said so.
+    pause: u8,
 }
 
 /// The action an [`after`] timer runs on the reactor thread.
@@ -66,8 +71,12 @@ struct Reactor {
     epoch: Instant,
 }
 
+/// The longest one poll lasts, after which the reactor looks again: kqueue
+/// refuses a time of hundreds of years, which `Task.timeout` may ask for.
+const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// How many shards the timers are in.
-const SHARDS: usize = 16;
+const SHARDS: usize = if cfg!(feature = "loom") { 2 } else { 16 };
 
 impl Reactor {
     /// The shard of timer `id`.
@@ -88,19 +97,43 @@ struct Timers {
     pending: HashMap<u64, Arc<Timer>>,
 }
 
-static REACTOR: OnceLock<Reactor> = OnceLock::new();
-static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
+statics! {
+    static REACTOR: OnceLock<Reactor> = OnceLock::new();
+    static NEXT_TIMER: AtomicU64 = AtomicU64::new(0);
+}
+
+/// What the reactor takes from the system.
+type Parts = (Poll, Registry, mio::Waker);
+
+fn parts() -> io::Result<Parts> {
+    let poll = Poll::new()?;
+    let registry = poll.registry().try_clone()?;
+    let wake = mio::Waker::new(poll.registry(), WAKE)?;
+    Ok((poll, registry, wake))
+}
+
+/// [`parts`] as [`prepare`] made them, until the reactor starts.
+#[cfg(not(feature = "loom"))]
+static PREPARED: std::sync::Mutex<Option<Parts>> = std::sync::Mutex::new(None);
+
+/// Has what the reactor needs before the program opens anything: one that has
+/// all the files open that it may could else not wait, and `Task.sleep` has
+/// no way to say so. The thread starts when something waits.
+#[cfg(not(feature = "loom"))]
+pub fn prepare() {
+    *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = parts().ok();
+}
 
 /// The reactor, started the first time.
 fn reactor() -> &'static Reactor {
     REACTOR.get_or_init(|| {
-        let poll = Poll::new().expect("the system's poll is available");
-        let registry = poll.registry().try_clone().expect("a poll registry");
-        let wake = mio::Waker::new(poll.registry(), WAKE).expect("a poll waker");
-        std::thread::Builder::new()
-            .name("hex-reactor".to_string())
-            .spawn(move || run(poll))
-            .expect("the reactor thread starts");
+        #[cfg(not(feature = "loom"))]
+        let prepared = PREPARED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        #[cfg(feature = "loom")]
+        let prepared: Option<Parts> = None;
+        let made = prepared.map_or_else(parts, Ok);
+        let (poll, registry, wake) = made.unwrap_or_else(|e| cannot("wait for events", &e));
+        start(poll);
         Reactor {
             registry,
             wake,
@@ -108,19 +141,53 @@ fn reactor() -> &'static Reactor {
             free: Mutex::new(Vec::new()),
             timers: std::array::from_fn(|_| Mutex::new(Timers::default())),
             next: AtomicU64::new(0),
-            epoch: Instant::now(),
+            epoch: now(),
         }
     })
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(not(feature = "loom"))]
+fn start(poll: Poll) {
+    std::thread::Builder::new()
+        .name("hex-reactor".to_string())
+        .spawn(move || run(poll))
+        .unwrap_or_else(|e| cannot("start the thread that waits for events", &e));
+}
+
+/// Ends the program, as when the scheduler cannot start.
+fn cannot<T>(what: &str, e: &io::Error) -> T {
+    crate::io::write_stderr(format!("hex: cannot {what}: {e}\n").as_bytes());
+    std::process::exit(1)
+}
+
+#[cfg(feature = "loom")]
+std::thread_local! {
+    /// The poll of a model's reactor, which the model's threads run.
+    static POLL: std::cell::RefCell<Option<Poll>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "loom")]
+fn start(poll: Poll) {
+    POLL.set(Some(poll));
+}
+
 /// The reactor thread: polls for readiness until the next timer is due.
+#[cfg(not(feature = "loom"))]
 fn run(mut poll: Poll) {
     let mut events = Events::with_capacity(256);
     loop {
+        round(&mut poll, &mut events);
+    }
+}
+
+/// One poll, and what comes of it.
+#[cfg_attr(not(feature = "loom"), inline(always))]
+fn round(poll: &mut Poll, events: &mut Events) {
+    {
         let reactor = reactor();
         // While it looks, `next` is 0, so a timer added meanwhile wakes
         // it: either it is seen here, or it was added after its shard was
@@ -130,13 +197,14 @@ fn run(mut poll: Poll) {
             .timers
             .iter()
             .filter_map(|timers| lock(timers).due.peek().map(|Reverse((at, _))| *at))
-            .min();
+            .min()
+            .map(|at| at.min(now() + LONGEST));
         reactor.next.store(
             first.map_or(u64::MAX, |at| reactor.nanos(at).max(1)),
             Ordering::SeqCst,
         );
-        let timeout = first.map(|at| at.saturating_duration_since(Instant::now()));
-        if let Err(error) = poll.poll(&mut events, timeout) {
+        let timeout = first.map(|at| at.saturating_duration_since(now()));
+        if let Err(error) = poll.poll(events, timeout) {
             if error.kind() != io::ErrorKind::Interrupted {
                 crate::panic::panic_message(&format!("the io poll failed: {error}"), None);
             }
@@ -144,7 +212,7 @@ fn run(mut poll: Poll) {
         // The sources of all the events, under one lock of the table (T89).
         let found: Vec<_> = {
             let sources = lock(&reactor.sources);
-            (&events)
+            (&*events)
                 .into_iter()
                 .filter(|event| event.token() != WAKE)
                 .filter_map(|event| {
@@ -154,19 +222,22 @@ fn run(mut poll: Poll) {
                 .collect()
         };
         for (event, ready) in found {
+            // The tasks are woken under the lock, which each takes before it
+            // goes on: it cannot see that the source is ready, end and be
+            // freed while this still wakes it (D421), as with a timer.
             let mut ready = lock(&ready);
-            let mut woken = Vec::new();
+            let (mut reader, mut writer) = (None, None);
             if event.is_readable() || event.is_read_closed() || event.is_error() {
                 ready.readable = true;
                 ready.closed |= event.is_read_closed() || event.is_error();
-                woken.extend(ready.reader.take());
+                reader = ready.reader.take();
             }
             if event.is_writable() || event.is_write_closed() || event.is_error() {
                 ready.writable = true;
-                woken.extend(ready.writer.take());
+                ready.pause = 0;
+                writer = ready.writer.take();
             }
-            drop(ready);
-            for waker in woken {
+            for waker in [reader, writer].into_iter().flatten() {
                 waker.wake();
             }
         }
@@ -175,7 +246,7 @@ fn run(mut poll: Poll) {
 }
 
 fn fire_due(reactor: &Reactor) {
-    let now = Instant::now();
+    let now = now();
     let mut fired = Vec::new();
     for timers in &reactor.timers {
         let mut timers = lock(timers);
@@ -207,7 +278,7 @@ fn fire_due(reactor: &Reactor) {
     }
 }
 
-/// Adds a timer that fires after `duration`, and wakes the reactor when
+/// Adds a timer that fires at `at`, and wakes the reactor when
 /// its poll may be waiting for a later one.
 fn add_timer(at: Instant, timer: Arc<Timer>) -> u64 {
     let reactor = reactor();
@@ -249,11 +320,7 @@ pub struct Alarm {
 /// Runs `action` on the reactor thread after `duration`, unless the alarm
 /// is stopped first. The action must be short and must not wait.
 pub fn after(duration: Duration, action: impl FnOnce() + Send + 'static) -> Alarm {
-    at(Instant::now() + duration, action)
-}
-
-/// As [`after`], at the time `when`.
-fn at(when: Instant, action: impl FnOnce() + Send + 'static) -> Alarm {
+    let when = now() + duration;
     let timer = Arc::new(Timer {
         fired: AtomicBool::new(false),
         waker: Mutex::new(None),
@@ -289,7 +356,7 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
         waker: Mutex::new(Waker::current()),
         action: Mutex::new(None),
     });
-    let id = add_timer(Instant::now() + duration, timer.clone());
+    let id = add_timer(now() + duration, timer.clone());
     let fired = || timer.fired.load(Ordering::Acquire);
     let stopped = if cancellable {
         !crate::scope::park_until(fired)
@@ -310,8 +377,8 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
 
 /// `Task.sleep(~ms)`, for the stdlib (T69): gives whether the task was
 /// cancelled while it slept, as it then unwinds.
-#[no_mangle]
-pub extern "C" fn hex_task_sleep(ms: i64) -> bool {
+#[abi]
+pub fn hex_task_sleep(ms: i64) -> bool {
     // Under `Time.withFixed` the time passes on the frozen clock (D165).
     if let Some(cancelled) = crate::clock::sleep_fixed(ms) {
         return cancelled;
@@ -375,6 +442,56 @@ fn forget(token: usize) {
     lock(&reactor.free).push(token);
 }
 
+/// Asked by a loop that waits only when there is nothing to do, at each
+/// round: someone who sends without a pause would otherwise keep the worker
+/// for good, and the loop from seeing that it should end. Once the task's
+/// budget is spent ([`task::charge`]) it lets the other tasks run, and gives
+/// what a wait would give then: not `Ready` when the task is cancelled or
+/// `deadline` has passed. Steady code goes on when it is cancelled, as at a
+/// preemption point.
+pub(crate) fn may_go_on(deadline: Option<Instant>) -> Wait {
+    if !task::give_way() {
+        Wait::Ready
+    } else if crate::scope::cancelled() && !task::is_steady() {
+        Wait::Cancelled
+    } else if deadline.is_some_and(|d| now() >= d) {
+        Wait::TimedOut
+    } else {
+        Wait::Ready
+    }
+}
+
+/// Parks the running task until `ready` holds, until `deadline` if there is
+/// one, or until the task is cancelled (T69), whichever comes first. What
+/// makes `ready` hold wakes the task, as for [`crate::scope::park_until`].
+pub(crate) fn park_until(deadline: Option<Instant>, mut ready: impl FnMut() -> bool) -> Wait {
+    let Some(deadline) = deadline else {
+        return match crate::scope::park_until(ready) {
+            true => Wait::Ready,
+            false => Wait::Cancelled,
+        };
+    };
+    let timer = Arc::new(Timer {
+        fired: AtomicBool::new(false),
+        waker: Mutex::new(Waker::current()),
+        action: Mutex::new(None),
+    });
+    let id = add_timer(deadline, timer.clone());
+    let mut is_ready = false;
+    let woken = crate::scope::park_until(|| {
+        is_ready = ready();
+        is_ready || timer.fired.load(Ordering::Acquire)
+    });
+    remove_timer(id);
+    // As in `sleep_unless_cancelled`: no wake once the task goes on.
+    lock(&timer.waker).take();
+    match (woken, is_ready) {
+        (_, true) => Wait::Ready,
+        (true, false) => Wait::TimedOut,
+        (false, false) => Wait::Cancelled,
+    }
+}
+
 impl Registration {
     /// Waits until the source may be readable. Call it after a read said
     /// `WouldBlock`, then read again.
@@ -436,83 +553,44 @@ impl Registration {
     }
 
     fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
-        if deadline <= Instant::now() {
+        if now() >= deadline {
             // The time is up: no timer, and no trip through the reactor.
-            let mut ready = lock(&self.ready);
-            let flag = if read {
-                &mut ready.readable
-            } else {
-                &mut ready.writable
-            };
-            return if std::mem::take(flag) {
-                Wait::Ready
-            } else {
-                Wait::TimedOut
+            let ready = self.poll_ready(read);
+            self.forget_waiter(read);
+            return match ready {
+                true => Wait::Ready,
+                false => Wait::TimedOut,
             };
         }
-        let timed_out = Arc::new(AtomicBool::new(false));
-        let alarm = {
-            let (timed_out, ready) = (timed_out.clone(), self.ready.clone());
-            at(deadline, move || {
-                // Under the lock, as the reactor wakes: the task clears its
-                // waker under it before it goes on.
-                let mut ready = lock(&ready);
-                timed_out.store(true, Ordering::Release);
-                let waker = if read {
-                    ready.reader.take()
-                } else {
-                    ready.writer.take()
-                };
-                if let Some(waker) = waker {
-                    waker.wake();
+        if !task::can_park() {
+            // Not a scheduler's task: nothing would wake this thread.
+            loop {
+                if self.poll_ready(read) {
+                    return Wait::Ready;
                 }
-            })
-        };
-        fn flag(ready: &mut Ready, read: bool) -> &mut bool {
-            if read {
-                &mut ready.readable
-            } else {
-                &mut ready.writable
-            }
-        }
-        let result = loop {
-            {
-                let mut ready = lock(&self.ready);
-                if std::mem::take(flag(&mut ready, read)) {
-                    break Wait::Ready;
+                if now() >= deadline {
+                    return Wait::TimedOut;
                 }
-                if timed_out.load(Ordering::Acquire) {
-                    break Wait::TimedOut;
-                }
-                let waker = Waker::current();
-                if read {
-                    ready.reader = waker;
-                } else {
-                    ready.writer = waker;
-                }
-            }
-            if !task::can_park() {
                 std::thread::sleep(Duration::from_millis(1));
-                continue;
-            }
-            let woken = crate::scope::park_until(|| {
-                *flag(&mut lock(&self.ready), read) || timed_out.load(Ordering::Acquire)
-            });
-            if !woken {
-                break Wait::Cancelled;
-            }
-        };
-        {
-            // Nothing may wake this task once it has gone on.
-            let mut ready = lock(&self.ready);
-            if read {
-                ready.reader = None;
-            } else {
-                ready.writer = None;
             }
         }
-        alarm.stop();
-        result
+        // The timer has a waker of its own. One that took the waker here
+        // could take that of the wait after this one, whose own timer then
+        // finds none: the task would sleep for good.
+        let wait = park_until(Some(deadline), || self.poll_ready(read));
+        self.forget_waiter(read);
+        wait
+    }
+
+    /// Waits until the source may be readable or writable, whichever is
+    /// first, for a task that does both: it tries both before it waits again.
+    pub fn wait_any_until(&self, deadline: Option<Instant>) -> Wait {
+        let wait = park_until(deadline, || {
+            let readable = self.poll_ready(true);
+            self.poll_ready(false) || readable
+        });
+        self.forget_waiters();
+        wait
     }
 
     /// For a future (D84): takes the readiness that came since the last
@@ -537,12 +615,46 @@ impl Registration {
         false
     }
 
+    /// Reports the source as writable after a moment, for a write that
+    /// failed for a reason of which no event tells that it is over: after a
+    /// millisecond, and then twice as long each time up to 32. With many that
+    /// wait, a try of each every millisecond took a core and more (D488).
+    pub(crate) fn writable_soon(&self) {
+        let pause = {
+            let mut ready = lock(&self.ready);
+            if std::mem::replace(&mut ready.soon, true) {
+                return;
+            }
+            ready.pause = (ready.pause * 2).clamp(1, 32);
+            Duration::from_millis(ready.pause.into())
+        };
+        let ready = self.ready.clone();
+        // Left running: it holds no task, only who waits by then.
+        let _alarm = after(pause, move || {
+            // Woken under the lock, as for an event.
+            let mut ready = lock(&ready);
+            ready.soon = false;
+            ready.writable = true;
+            if let Some(waker) = ready.writer.take() {
+                waker.wake();
+            }
+        });
+    }
+
     /// Wakes no task left by [`Registration::poll_ready`] from now on: the
     /// task goes on without this source, and may end.
     pub fn forget_waiters(&self) {
+        self.forget_waiter(true);
+        self.forget_waiter(false);
+    }
+
+    fn forget_waiter(&self, read: bool) {
         let mut ready = lock(&self.ready);
-        ready.reader = None;
-        ready.writer = None;
+        if read {
+            ready.reader = None;
+        } else {
+            ready.writer = None;
+        }
     }
 
     /// Stops reporting `source`, which this registration was made for.
@@ -561,9 +673,41 @@ impl Drop for Registration {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "loom"))]
+#[path = "models/reactor.rs"]
+pub(crate) mod models;
+
+#[cfg(all(test, not(feature = "loom")))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_task_does_not_go_on_while_its_source_wakes_it() {
+        // D421: the reactor took the waker, let the lock go and then woke
+        // the task, which a cancellation could make go on in between: it
+        // ended, and the wake wrote to the freed task.
+        use crate::task::slow_wake;
+        use std::io::Write;
+        let _test = slow_wake::test();
+        let cancel = crate::scope::Cancel::default();
+        let (mut sender, mut receiver) = mio::unix::pipe::new().unwrap();
+        let scope = cancel.clone();
+        crate::sched::run(2, move || {
+            let registration = register(&mut receiver, Interest::READABLE).unwrap();
+            slow_wake::next();
+            std::thread::spawn(move || {
+                sender.write_all(b"x").unwrap();
+                slow_wake::until_waking();
+                cancel.cancel();
+            });
+            let deadline = Instant::now() + Duration::from_secs(60);
+            scope.run(|| registration.wait_readable_until(deadline));
+            slow_wake::over();
+        })
+        .unwrap();
+        assert!(!slow_wake::went_on());
+    }
 
     #[test]
     fn timers_fire_in_time_whether_or_not_they_wake_the_reactor() {
