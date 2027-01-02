@@ -31,6 +31,7 @@ static COVER: Mutex<Option<Registered>> = Mutex::new(None);
 /// blocks, for as long as the program runs; `described` a live string.
 #[no_mangle]
 pub unsafe extern "C" fn hex_test_cover(counters: u64, described: *const Header) {
+    // SAFETY: a live string.
     let described = String::from_utf8_lossy(unsafe { bytes(&described) }).into_owned();
     *COVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Registered {
         counters: counters as usize,

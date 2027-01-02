@@ -50,6 +50,12 @@ let status: () => int
 // Sends the value if there is room, never waiting: 0 when it went in, 1
 // when the channel was full, 2 when the receiver is released.
 let offer: (sender<'a>, 'a) => int
+// The next value, lent, never waiting: `status()` is 1 when there is none.
+let borrowed: receiver<'a> => 'a
+// Notes that the value, which was never in the channel, is lent; gives it.
+let lendTo: (sender<'a>, 'a) => 'a
+// Takes back a value that was lent, to keep it or not; whether it was lent.
+let back: (sender<'a>, bool, 'a) => bool
 // The unwinding a cancelled task does (T69).
 let stop: () => 'b
 
@@ -113,6 +119,20 @@ pub let receive = (rx: receiver<'a>): option<'a> => {
   | _ => stop()
   }
 }
+
+// For `Sql.Pool`, a channel that lends its values and knows which are out.
+// None of these waits, so they run in a cancelled task too. `borrow` gives
+// the next value if there is one now, and `lend` one that is new.
+pub(package) let borrow = (rx: receiver<'a>): option<'a> => {
+  let value = borrowed(rx)
+  if status() == 0 { Some(value) } else { None }
+}
+
+pub(package) let lend = (tx: sender<'a>, value: 'a): 'a => lendTo(tx, value)
+
+// `false` when the value is not lent, or is back already.
+pub(package) let giveBack = (tx: sender<'a>, value: 'a, ~keep: bool): bool =>
+  back(tx, keep, value)
 
 /**
 `trySend(tx, value)` sends `value` if the channel has room and never waits. It returns `Error(Full)` when the channel is full and `Error(Closed)` when its receiver is released, so the value went nowhere; the caller still holds it. A pubsub can drop a message for a subscriber that is behind and forget one that is gone.

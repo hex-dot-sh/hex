@@ -19,11 +19,28 @@
 mod value;
 
 pub use hex_ffi_macros::{export, opaque, record, variant};
+/// What the code of the macros calls, and nothing else should.
+#[doc(hidden)]
 pub use value::{
-    alloc_heap_tagged, alloc_tagged, bytes_of, drop_guarded, field_mode, guard, guard_blocking,
-    placeholder, read_field, read_ptr, release, str_of, tag_of, write_field, write_ptr, Bytes,
-    DropFn, Header, HexOpaque, HexValue,
+    alloc_heap_tagged, alloc_tagged, bytes_of, bytes_shape, came_back, drop_guarded, field_mode,
+    guard, guard_blocking, placeholder, read_field, read_ptr, ready, release, shape, str_of,
+    tag_of, write_field, write_ptr, DropFn, Header,
 };
+pub use value::{Bytes, HexOpaque, HexValue};
+
+/// What the code of the macros takes from Rust's own library. They write it
+/// into the user's crate, where a bare name, and `std` too, may be something
+/// of that crate (D489).
+#[doc(hidden)]
+pub mod rt {
+    pub use std::boxed::Box;
+    pub use std::marker::{Send, Sync};
+    pub use std::mem::{zeroed, MaybeUninit};
+    pub use std::option::Option;
+    pub use std::primitive::{bool, str, u64, u8, usize};
+    pub use std::ptr::{null_mut, read_unaligned, write, write_unaligned};
+    pub use std::{compile_error, panic, unreachable};
+}
 
 /// A function that Hex calls with 128-bit numbers, passed as LLVM and
 /// Cranelift pass them: in pairs of registers. The C convention of Windows

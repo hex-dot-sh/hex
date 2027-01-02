@@ -366,7 +366,7 @@ fn compile(
     dir: &Path,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
     purpose: Purpose,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
@@ -479,7 +479,7 @@ fn compile_file(
     stem: &str,
     name: Option<&str>,
     mounts: &Mounts,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
     purpose: Purpose,
     fresh: Option<Fresh>,
 ) -> Result<(PathBuf, HashMap<String, String>), u8> {
@@ -521,6 +521,7 @@ fn compile_file(
         return Err(failed(path, errors));
     }
     let warned = !diagnostics.is_empty();
+    crate::native::as_read(natives, res.files.iter().map(|f| &f.file)).map_err(fail)?;
 
     // The migrations of each schema (T228): the package's own, from the
     // package of a file given by name too, and its dependencies'.
@@ -746,7 +747,7 @@ pub(crate) fn emit(
     opt: Opt,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
 ) -> Result<(), String> {
     let host = Target::host();
     emit_for(program, stem, opt, host, false, output, root, natives)
@@ -763,7 +764,7 @@ pub(crate) fn emit_for(
     windowed: bool,
     output: &Path,
     root: &Path,
-    natives: &[PathBuf],
+    natives: &[crate::native::Library],
 ) -> Result<(), String> {
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;

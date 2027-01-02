@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"trait Zero = { let zero: self }\ntype page<'a> = {items: array<'a>, n: int}\nlet start = () => 3\nimpl Zero for page<'a> = {\n  let zero: page<'a> = {\n    let n = start()\n    {items: [], n}\n  }\n}\nimpl Zero for int = { let zero = start() }\nderive Zero for record where 'field: Zero = {\n  let zero = Fields.build(_ => Zero.zero)\n}\n\"#)"
+---
+start: () => int
+
+error: this binding cannot be generic over `'a`
+ --> test.hex:5:7
+  |
+5 |   let zero: page<'a> = {
+  |       ^^^^ `'a` would have to be one fixed type
+  |                        - this is computed once, so it has one type
+  |
+  = help: only functions, constructors and literals can be generic; make it a function in the trait, as in `let make: () => self`
+
+error: this binding cannot be generic over `self`
+  --> test.hex:12:7
+   |
+12 |   let zero = Fields.build(_ => Zero.zero)
+   |       ^^^^ `self` would have to be one fixed type
+   |              ---------------------------- this is computed once, so it has one type
+   |
+   = help: only functions, constructors and literals can be generic; make it a function in the trait, as in `let make: () => self`

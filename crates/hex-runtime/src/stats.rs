@@ -60,6 +60,16 @@ thread_local! {
     };
 }
 
+/// This thread's counts. Not inlined: the compiler would take the address of
+/// the thread-local once for a whole function, and the task that runs it may
+/// be in another thread after a wait, as the one that takes the connections
+/// of a server is (D491).
+#[cold]
+#[inline(never)]
+fn mine() -> &'static Counters {
+    MINE.with(|counters| *counters)
+}
+
 /// Whether counting is on.
 pub fn enabled() -> bool {
     HEX_STATS_ON.load(Ordering::Relaxed)
@@ -82,7 +92,7 @@ pub fn enable_quietly() {
 #[inline]
 pub fn count(f: impl FnOnce(&Counters)) {
     if HEX_STATS_ON.load(Ordering::Relaxed) {
-        MINE.with(|counters| f(counters));
+        f(mine());
     }
 }
 

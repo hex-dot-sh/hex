@@ -41,7 +41,7 @@ let postgresTables = [
   "  \"email\" text collate \"C\" not null unique,\n",
   "  \"name\" varchar(12) collate \"C\",\n",
   "  \"status\" text collate \"C\" not null default 'Active' check (\"status\" in ('Active', 'Deleted')),\n",
-  "  \"joined\" timestamptz not null default now()\n",
+  "  \"joined\" timestamptz(3) not null default now()\n",
   ");\n",
   "create table \"posts\" (\n",
   "  \"id\" bigint not null primary key generated always as identity,\n",
@@ -51,7 +51,7 @@ let postgresTables = [
   "  \"score\" double precision not null,\n",
   "  \"draft\" boolean not null,\n",
   "  \"editor\" uuid references \"users\" (\"id\") on delete set null,\n",
-  "  \"seen_at\" timestamptz\n",
+  "  \"seen_at\" timestamptz(3)\n",
   ");",
 ]->Array.join("")
 

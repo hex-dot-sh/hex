@@ -18,9 +18,9 @@ error: cannot tell which record type this is
  --> main.hex:2:21
   |
 2 | let literal = () => {zip: "1", zap: "2"}
-  |                     ^^^^^^^^^^^^^^^^^^^^ this could be `a` or `a`
+  |                     ^^^^^^^^^^^^^^^^^^^^ this could be `Aa.a` or `Bb.a`
   |
-  = help: annotate it, as in `let x: a = {...}`
+  = help: annotate it, as in `let x: Aa.a = {...}`
 
 error: cannot tell which type has this field `zap`
  --> main.hex:3:20

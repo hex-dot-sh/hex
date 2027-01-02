@@ -52,6 +52,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
     // `Regex` (T157): `regex.rs` of the runtime, also with `hex-ffi`.
     ("Regex", "compileRaw", "hex_export_hex_runtime_regexCompile"),
+    ("Regex", "keptRaw", "hex_export_hex_runtime_regexKept"),
     ("Regex", "namesRaw", "hex_export_hex_runtime_regexNames"),
     ("Regex", "testRaw", "hex_export_hex_runtime_regexTest"),
     ("Regex", "execRaw", "hex_export_hex_runtime_regexExec"),
@@ -106,6 +107,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ),
     ("Fs", "fileSeek", "hex_export_hex_runtime_fileSeek"),
     ("Fs", "fileSync", "hex_export_hex_runtime_fileSync"),
+    ("Fs", "fileStat", "hex_export_hex_runtime_fileStat"),
     // `Fs.readBytes` and `Fs.writeBytes` (T204a): `fs.rs`, with `hex-ffi`.
     ("Fs", "readBytesRaw", "hex_export_hex_runtime_fsReadBytes"),
     ("Fs", "writeBytesRaw", "hex_export_hex_runtime_fsWriteBytes"),
@@ -123,6 +125,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Process", "writeRaw", "hex_export_hex_runtime_processWrite"),
     ("Process", "endRaw", "hex_export_hex_runtime_processEnd"),
     ("Process", "readRaw", "hex_export_hex_runtime_processRead"),
+    ("Process", "runRaw", "hex_export_hex_runtime_processRun"),
     ("Process", "waitRaw", "hex_export_hex_runtime_processWait"),
     (
         "Process",
@@ -261,6 +264,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Dgram", "sendRaw", "hex_dgram_send"),
     ("Dgram", "receiveRaw", "hex_dgram_receive"),
     ("Dgram", "senderHost", "hex_dgram_sender_host"),
+    ("Dgram", "senderFamily", "hex_dgram_sender_family"),
     ("Dgram", "senderPort", "hex_dgram_sender_port"),
     ("Dgram", "boundHost", "hex_dgram_host"),
     ("Dgram", "boundPort", "hex_dgram_port"),
@@ -304,10 +308,11 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "formPiece", "hex_http_form_piece"),
     ("Http", "formFailure", "hex_http_form_failure"),
     ("Http", "bodyLoad", "hex_http_body_load"),
-    ("Http", "temps", "hex_http_temps"),
+    ("Http", "keepsTemp", "hex_http_keeps_temp"),
     ("Http", "refusal", "hex_http_refusal"),
     ("Form", "lossy", "hex_http_lossy"),
     ("Http", "streamable", "hex_http_streamable"),
+    ("Http", "framed", "hex_http_framed"),
     ("Http", "streamWrite", "hex_http_stream_write"),
     ("Http", "streamEnd", "hex_http_stream_end"),
     ("Http", "upgradable", "hex_http_upgradable"),
@@ -322,6 +327,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Http", "fetchRaw", "hex_http_fetch"),
     ("Http", "deadlineRaw", "hex_http_deadline"),
     ("Http", "fetchStatus", "hex_net_status"),
+    ("Http", "bodyLimit", "hex_http_body_limit"),
     ("Http", "fetchProblem", "hex_net_problem"),
     ("Http", "answerStatus", "hex_http_answer_status"),
     ("Http", "answerReason", "hex_http_answer_reason"),
@@ -363,6 +369,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Tls", "alpnRaw", "hex_tls_alpn"),
     ("Tls", "certificateRaw", "hex_tls_peer_certificate"),
     ("Tls", "certificateField", "hex_tls_certificate_field"),
+    ("Tls", "certificateName", "hex_tls_certificate_name"),
     ("Tls", "contextRaw", "hex_tls_context"),
     ("Tls", "accepted", "hex_tls_accept"),
     ("Tls", "chosen", "hex_tls_chosen"),
@@ -398,6 +405,9 @@ enum SharedKind {
     Float,
     /// Integers, `bool`, `char` and `unit`, as an `i64`.
     Word,
+    /// `f32` and the 128-bit integers, which fill no word alone: an object
+    /// with the value as its only field.
+    Packed,
 }
 
 const I64: Ty = Ty::Int {
@@ -630,16 +640,27 @@ impl Builder<'_, '_> {
                     "divide" => ArithOp::Div,
                     _ => ArithOp::Rem,
                 };
+                self.only_numbers(stored, &[*a, *b], &types[0], span);
                 let at = self.cx.loc(span);
                 self.let_(stored, Value::Arith(op, *a, *b, at))
             }
             (("", "negate"), [value]) => {
+                self.only_numbers(stored, &[*value], &types[0], span);
                 let at = self.cx.loc(span);
                 self.let_(stored, Value::Neg(*value, at))
             }
             // `Flag.read`, the body of `Flag.parse` (D39, T59).
             (("Flag", "read"), [args, defaults]) => {
                 self.flag_read(*args, *defaults, &types[1], span)
+            }
+            // The keys of a record's fields, for the errors of `Env.load`:
+            // of the `'a` of a `result<'a, _>`.
+            (("Env", "keysOf"), [_]) => {
+                let read = match self.cx.unfold(&types[0]) {
+                    Type::Con(TyCon::Result, args) => args[0].clone(),
+                    other => other,
+                };
+                self.field_keys(&read, span)
             }
             // Conversions are single instructions (§2).
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
@@ -730,13 +751,14 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_task_scope", vec![*closure, call]),
                 )
             }
-            (("Task", "spawnRaw"), [scope, closure]) => {
+            (("Task", name @ ("spawnRaw" | "startRaw")), [scope, closure]) => {
+                let symbol = match name {
+                    "spawnRaw" => "hex_task_spawn",
+                    _ => "hex_task_start",
+                };
                 let call = self.cx.closure_caller(false);
                 let call = self.let_(U64, Value::FuncAddr(call));
-                self.let_(
-                    stored,
-                    Value::Runtime("hex_task_spawn", vec![*scope, *closure, call]),
-                )
+                self.let_(stored, Value::Runtime(symbol, vec![*scope, *closure, call]))
             }
             (("Task", "awaitRaw"), [scope, index]) => self.let_(
                 Ty::Obj,
@@ -750,13 +772,14 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_task_timeout", vec![*closure, call, *ms]),
                 )
             }
-            (("Task", "runCaught"), [closure]) => {
+            (("Task", name @ ("runCaught" | "runSteady")), [closure]) => {
+                let symbol = match name {
+                    "runCaught" => "hex_task_isolate",
+                    _ => "hex_task_steady",
+                };
                 let call = self.cx.closure_caller(false);
                 let call = self.let_(U64, Value::FuncAddr(call));
-                self.let_(
-                    Ty::Obj,
-                    Value::Runtime("hex_task_isolate", vec![*closure, call]),
-                )
+                self.let_(Ty::Obj, Value::Runtime(symbol, vec![*closure, call]))
             }
             (("Task", "sleepRaw"), [ms]) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_task_sleep", vec![*ms]))
@@ -768,22 +791,37 @@ impl Builder<'_, '_> {
                 Ty::Obj,
                 Value::Runtime("hex_task_panic_message", Vec::new()),
             ),
+            (("Task", "panicText"), []) => {
+                self.let_(Ty::Obj, Value::Runtime("hex_task_panic_text", Vec::new()))
+            }
+            (("Task", "panicAgain"), [message, text]) => {
+                let args = vec![*message, *text];
+                self.let_(Ty::Unit, Value::Runtime("hex_task_panic_again", args))
+            }
             // `Shared` (T70): the cell keeps an object, or the bits of
             // anything else as one word.
             (("Shared", "make"), [value]) => {
                 let ty = self.cx.ty(&types[0], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_shared_make_object", *value),
+                    SharedKind::Packed => ("hex_shared_make_object", self.packed(*value)),
                     SharedKind::Float => ("hex_shared_make_float", *value),
                     SharedKind::Word => ("hex_shared_make_word", self.as_word(*value, ty)),
                 };
                 self.let_(Ty::Obj, Value::Runtime(symbol, vec![word]))
             }
-            (("Shared", "get"), [cell]) => match self.shared_kind(stored, span)? {
+            (("Shared", "get"), [cell]) => match self.shared_kind(stored) {
                 SharedKind::Object => self.let_(
                     Ty::Obj,
                     Value::Runtime("hex_shared_get_object", vec![*cell]),
                 ),
+                SharedKind::Packed => {
+                    let object = self.let_(
+                        Ty::Obj,
+                        Value::Runtime("hex_shared_get_object", vec![*cell]),
+                    );
+                    self.let_(stored, Value::Field(object, 0))
+                }
                 SharedKind::Float => {
                     self.let_(Ty::F64, Value::Runtime("hex_shared_get_float", vec![*cell]))
                 }
@@ -804,8 +842,9 @@ impl Builder<'_, '_> {
             }
             (("Shared", "put"), [guard, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_shared_put_object", *value),
+                    SharedKind::Packed => ("hex_shared_put_object", self.packed(*value)),
                     SharedKind::Float => ("hex_shared_put_float", *value),
                     SharedKind::Word => ("hex_shared_put_word", self.as_word(*value, ty)),
                 };
@@ -932,15 +971,12 @@ impl Builder<'_, '_> {
                 args.push(at);
                 self.let_(stored, Value::Call(func, args))
             }
+            // As a part of a larger value shows, so that a string is seen
+            // to be one, by its own `Show` or `<hidden>` if its type is so.
             (("Test", "shown"), [value]) => match self.cx.unfold(&types[0]) {
                 Type::Con(TyCon::String | TyCon::Char, _) => {
                     let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
-                    let symbol = if self.cx.ty(&types[0], span) == Ty::Obj {
-                        "hex_buf_string"
-                    } else {
-                        "hex_buf_char"
-                    };
-                    self.let_(Ty::Unit, Value::Runtime(symbol, vec![buf, *value]));
+                    self.show_into(*value, &types[0], buf, span);
                     self.let_(Ty::Obj, Value::Runtime("hex_buf_finish", vec![buf]))
                 }
                 _ => self.show(*value, &types[0], span)?,
@@ -1053,7 +1089,10 @@ impl Builder<'_, '_> {
                     return None;
                 };
                 let ty = self.cx.ty(args.first()?, span);
-                let objects = self.shared_kind(ty, span)? == SharedKind::Object;
+                let objects = matches!(
+                    self.shared_kind(ty),
+                    SharedKind::Object | SharedKind::Packed
+                );
                 let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(objects)));
                 self.let_(
                     Ty::Obj,
@@ -1066,8 +1105,9 @@ impl Builder<'_, '_> {
             ),
             (("Channel", "put"), [sender, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_channel_send_object", *value),
+                    SharedKind::Packed => ("hex_channel_send_object", self.packed(*value)),
                     SharedKind::Float => ("hex_channel_send_float", *value),
                     SharedKind::Word => ("hex_channel_send_word", self.as_word(*value, ty)),
                 };
@@ -1076,41 +1116,92 @@ impl Builder<'_, '_> {
             // `trySend` (T193, D99): the same, never waiting.
             (("Channel", "offer"), [sender, value]) => {
                 let ty = self.cx.ty(&types[1], span);
-                let (symbol, word) = match self.shared_kind(ty, span)? {
+                let (symbol, word) = match self.shared_kind(ty) {
                     SharedKind::Object => ("hex_channel_try_send_object", *value),
+                    SharedKind::Packed => ("hex_channel_try_send_object", self.packed(*value)),
                     SharedKind::Float => ("hex_channel_try_send_float", *value),
                     SharedKind::Word => ("hex_channel_try_send_word", self.as_word(*value, ty)),
                 };
                 self.let_(I64, Value::Runtime(symbol, vec![*sender, word]))
             }
-            (("Channel", "take"), [receiver]) => match self.shared_kind(stored, span)? {
-                SharedKind::Object => self.let_(
-                    Ty::Obj,
-                    Value::Runtime("hex_channel_take_object", vec![*receiver]),
-                ),
-                SharedKind::Float => self.let_(
-                    Ty::F64,
-                    Value::Runtime("hex_channel_take_float", vec![*receiver]),
-                ),
-                SharedKind::Word => {
-                    let word = self.let_(
-                        I64,
-                        Value::Runtime("hex_channel_take_word", vec![*receiver]),
-                    );
-                    match stored {
-                        I64 => word,
-                        Ty::Unit => self.let_(Ty::Unit, Value::Const(Const::Unit)),
-                        _ => self.let_(stored, Value::IntToInt(word)),
+            (("Channel", name @ ("take" | "borrowed")), [receiver]) => {
+                let waits = name == "take";
+                match self.shared_kind(stored) {
+                    SharedKind::Object => {
+                        let symbol = if waits {
+                            "hex_channel_take_object"
+                        } else {
+                            "hex_channel_borrow_object"
+                        };
+                        self.let_(Ty::Obj, Value::Runtime(symbol, vec![*receiver]))
+                    }
+                    SharedKind::Packed => self.take_packed(*receiver, stored, waits),
+                    SharedKind::Float => {
+                        let symbol = if waits {
+                            "hex_channel_take_float"
+                        } else {
+                            "hex_channel_borrow_float"
+                        };
+                        self.let_(Ty::F64, Value::Runtime(symbol, vec![*receiver]))
+                    }
+                    SharedKind::Word => {
+                        let symbol = if waits {
+                            "hex_channel_take_word"
+                        } else {
+                            "hex_channel_borrow_word"
+                        };
+                        let word = self.let_(I64, Value::Runtime(symbol, vec![*receiver]));
+                        match stored {
+                            I64 => word,
+                            Ty::Unit => self.let_(Ty::Unit, Value::Const(Const::Unit)),
+                            _ => self.let_(stored, Value::IntToInt(word)),
+                        }
                     }
                 }
-            },
+            }
+            // A value lent, and taken back (`Sql.Pool`).
+            (("Channel", "lendTo"), [sender, value]) => {
+                let ty = self.cx.ty(&types[1], span);
+                let args = vec![*sender, *value];
+                match self.shared_kind(ty) {
+                    SharedKind::Object => {
+                        self.let_(ty, Value::Runtime("hex_channel_lend_object", args))
+                    }
+                    SharedKind::Float => {
+                        self.let_(ty, Value::Runtime("hex_channel_lend_float", args))
+                    }
+                    SharedKind::Word => {
+                        let word = self.as_word(*value, ty);
+                        let args = vec![*sender, word];
+                        self.let_(I64, Value::Runtime("hex_channel_lend_word", args));
+                        *value
+                    }
+                    // Another object each time it is packed: counted only.
+                    SharedKind::Packed => {
+                        let args = vec![*sender, self.packed(*value)];
+                        self.let_(Ty::Obj, Value::Runtime("hex_channel_lend_object", args));
+                        *value
+                    }
+                }
+            }
+            (("Channel", "back"), [sender, keep, value]) => {
+                let ty = self.cx.ty(&types[2], span);
+                let (symbol, word) = match self.shared_kind(ty) {
+                    SharedKind::Object => ("hex_channel_give_object", *value),
+                    SharedKind::Packed => ("hex_channel_give_object", self.packed(*value)),
+                    SharedKind::Float => ("hex_channel_give_float", *value),
+                    SharedKind::Word => ("hex_channel_give_word", self.as_word(*value, ty)),
+                };
+                self.let_(Ty::Bool, Value::Runtime(symbol, vec![*sender, *keep, word]))
+            }
             (("Channel", "status"), []) => {
                 self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
             }
-            // Whether the lock just asked for is the task's own (R21).
-            (("Shared", "reentered"), []) => {
-                self.let_(Ty::Bool, Value::Runtime("hex_shared_reentered", Vec::new()))
-            }
+            // Whether the lock a guard was made for is the task's own (R21).
+            (("Shared", "reentered"), [guard]) => self.let_(
+                Ty::Bool,
+                Value::Runtime("hex_shared_reentered", vec![*guard]),
+            ),
             // Whether the guard of `Shared.lock` holds the lock: not when the
             // task was cancelled or holds it already.
             (("Shared", "holds"), [guard]) => {
@@ -1119,9 +1210,13 @@ impl Builder<'_, '_> {
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (("Fs" | "Net" | "Dns" | "Dgram" | "Tls" | "Http" | "Process", "cancelled"), []) => {
-                self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
-            }
+            (
+                (
+                    "Fs" | "Net" | "Dns" | "Dgram" | "Tls" | "Http" | "Process" | "Sqlite",
+                    "cancelled",
+                ),
+                [],
+            ) => self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new())),
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
             (
@@ -1132,11 +1227,15 @@ impl Builder<'_, '_> {
             | (
                 (
                     "Fs" | "Shared" | "Channel" | "Test" | "Net" | "Dns" | "Dgram" | "Tls" | "Http"
-                    | "Process",
+                    | "Process" | "Sqlite",
                     "stop",
                 ),
                 [],
-            ) => self.leave(Stmt::Unwind),
+            ) => {
+                let left = self.leave(Stmt::Unwind);
+                self.vars[left.0 as usize] = stored;
+                left
+            }
             // An empty array with room for `n` elements, for the stdlib.
             (("Array", "withCapacity"), [n]) => {
                 let element = self.cx.element_type(ret)?;
@@ -1191,6 +1290,66 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// `panic` used as a value, as in `r->Result.mapError(panic)`: a
+    /// closure that panics with the message it gets. The panic is where
+    /// `panic` is named, so each use has its own code.
+    pub(super) fn panic_value(&mut self, expr: &Expr) -> VarId {
+        let at = self.cx.loc(expr.span);
+        self.code_value(expr, "panic.value", |inner, params, _| {
+            inner.leave(Stmt::Panic(params[0], at));
+        })
+    }
+
+    /// A function of a native crate used as a value, as in
+    /// `titles->Array.map(Native.slugify)`.
+    pub(super) fn native_value(&mut self, expr: &Expr, symbol: &'static str) -> VarId {
+        self.code_value(expr, symbol, |inner, params, ret| {
+            let result = inner.native_call(symbol, params.to_vec(), ret);
+            inner.leave(Stmt::Return(result));
+        })
+    }
+
+    /// The closure, with nothing in it, of a function named at `expr` that
+    /// has no code of its own: `body` writes it, from the parameters and
+    /// the type of the result.
+    fn code_value(
+        &mut self,
+        expr: &Expr,
+        name: &str,
+        body: impl FnOnce(&mut Builder, &[VarId], Ty),
+    ) -> VarId {
+        let Type::Fun(params, ret) = self.cx.unfold(&self.type_at(expr.span)) else {
+            return self.unit();
+        };
+        let types = self.cx.param_tys(&params, expr.span);
+        // What `panic` gives nothing else may have decided.
+        let ret = match *ret {
+            Type::Var(_) => Ty::Unit,
+            ret => self.cx.ty(&ret, expr.span),
+        };
+        let mut inner = Builder::new(self.cx, name.to_string(), self.subst.clone());
+        inner.file = self.file;
+        let mut params = vec![inner.var(Ty::Obj)];
+        params.extend(types.iter().map(|ty| inner.var(*ty)));
+        body(&mut inner, &params[1..], ret);
+        let (vars, body, boxes) = inner.into_parts_and_boxes();
+        let code = self.cx.add(Function {
+            name: name.to_string(),
+            export: None,
+            conv: Conv::Hex,
+            params,
+            ret,
+            vars,
+            body,
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+            boxes,
+        });
+        let address = self.let_(U64, Value::FuncAddr(code));
+        self.construct_fields(0, vec![address])
+    }
+
     /// The bodiless stdlib declaration `id` used as a value at `expr`: a
     /// constant, or a closure whose code lowers it on its parameters.
     pub(super) fn intrinsic_value(&mut self, expr: &Expr, id: DefId) -> VarId {
@@ -1223,11 +1382,19 @@ impl Builder<'_, '_> {
             );
             return self.unit();
         }
-        let key = format!("intrinsic {} {used:?}", id.0);
+        // An operator of a built-in trait: as a call here would take it
+        // ([`Builder::as_written`]), so other code has a closure of its own.
+        let written = match self.cx.unfold(&self.cx.expr_type(expr.span)) {
+            Type::Fun(params, _) => params.into_iter().next().map(|p| p.ty),
+            _ => None,
+        };
+        let seen = (written.as_ref()).map(|ty| self.as_written(ty, |s, ty| s.seen(ty)));
+        // And by its place, which a panic in it names.
+        let key = format!("intrinsic {} {used:?} {seen:?} {:?}", id.0, expr.span);
         let code = match self.cx.wrappers.get(&key) {
             Some(code) => *code,
             None => {
-                let types: Vec<Type> = params.into_iter().map(|p| p.ty).collect();
+                let mut types: Vec<Type> = params.into_iter().map(|p| p.ty).collect();
                 let stored: Vec<Ty> = types.iter().map(|t| self.cx.ty(t, expr.span)).collect();
                 let ret_stored = self.cx.ty(&ret, expr.span);
                 let label = format!("{}.value", shown.trim_matches('`'));
@@ -1242,14 +1409,20 @@ impl Builder<'_, '_> {
                     entry_cleanup: Vec::new(),
                     parts: Vec::new(),
                     borrowed: Vec::new(),
+                    boxes: Vec::new(),
                 });
                 self.cx.wrappers.insert(key, code);
                 let mut inner = Builder::new(self.cx, label, self.subst.clone());
                 inner.file = self.file;
                 let mut params = vec![inner.var(Ty::Obj)];
                 params.extend(stored.iter().map(|t| inner.var(*t)));
-                let lowered =
-                    inner.intrinsic((&module, &name), &params[1..], &types, &ret, expr.span);
+                let written = written.unwrap_or(Type::Error);
+                let lowered = inner.as_written(&written, |s, ty| {
+                    if let Some(first) = types.first_mut() {
+                        *first = ty.clone();
+                    }
+                    s.intrinsic((&module, &name), &params[1..], &types, &ret, expr.span)
+                });
                 match lowered {
                     Some(result) => {
                         inner.leave(Stmt::Return(result));
@@ -1299,6 +1472,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -1327,6 +1501,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -1362,6 +1537,7 @@ impl super::Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, code);
         code
@@ -1436,19 +1612,45 @@ impl Builder<'_, '_> {
         self.let_(Ty::Obj, Value::Const(Const::Str(id)))
     }
 
-    /// How a `Shared` cell keeps values stored as `ty`; `None`, after an
-    /// error, for the types it cannot keep yet.
-    fn shared_kind(&mut self, ty: Ty, span: Span) -> Option<SharedKind> {
+    /// How a `Shared` cell keeps values stored as `ty`.
+    fn shared_kind(&self, ty: Ty) -> SharedKind {
         match ty {
-            Ty::Obj => Some(SharedKind::Object),
-            Ty::F64 => Some(SharedKind::Float),
-            Ty::F32 | Ty::Int { bits: 128, .. } => {
-                self.cx
-                    .unsupported("`Shared` of `f32`, `i128` or `u128`", "M3", span);
-                None
-            }
-            _ => Some(SharedKind::Word),
+            Ty::Obj => SharedKind::Object,
+            Ty::F64 => SharedKind::Float,
+            Ty::F32 | Ty::Int { bits: 128, .. } => SharedKind::Packed,
+            _ => SharedKind::Word,
         }
+    }
+
+    /// `value` in an object of its own ([`SharedKind::Packed`]).
+    fn packed(&mut self, value: VarId) -> VarId {
+        self.construct_fields(0, vec![value])
+    }
+
+    /// The next value of a channel of packed ones, stored as `stored`. When
+    /// there is none the runtime gives an object with no field to read, and
+    /// this gives zero, which `Channel.receive` does not look at.
+    fn take_packed(&mut self, receiver: VarId, stored: Ty, waits: bool) -> VarId {
+        let symbol = if waits {
+            "hex_channel_take_object"
+        } else {
+            "hex_channel_borrow_object"
+        };
+        let object = self.let_(Ty::Obj, Value::Runtime(symbol, vec![receiver]));
+        let status = self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()));
+        let got = self.let_(I64, Value::Const(Const::Int(0)));
+        let cond = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, status, got));
+        let value = self.let_(stored, Value::Const(empty_of(stored)));
+        let (then, _) = self.nested(|b| {
+            let field = b.let_(stored, Value::Field(object, 0));
+            b.push(Stmt::Assign(value, field));
+        });
+        self.push(Stmt::If {
+            cond,
+            then,
+            else_: Vec::new(),
+        });
+        value
     }
 
     /// `value`, stored as `ty`, as the `i64` a cell of words keeps.

@@ -31,7 +31,7 @@
 use std::collections::HashMap;
 
 use hex_syntax::Span;
-use hex_types::check::Contract;
+use hex_types::check::{Contract, ContractEntry};
 use hex_types::types::Param;
 use hex_types::{TyCon, Type};
 
@@ -83,6 +83,13 @@ fn result(ok: Type, error: Type) -> Type {
     Type::Con(TyCon::Result, vec![ok, error])
 }
 
+/// Whether the answer of `entry` is a `result`, whose `Error` is a 422, as
+/// the type checker sees it: an `opaque` type that stands for one is a type
+/// of its own, with its own `Json.Codec` and `Http.Schema`.
+fn answers_result(entry: &ContractEntry) -> bool {
+    matches!(entry.answer, Type::Con(TyCon::Result, _))
+}
+
 impl Lowerer<'_> {
     /// The contract of the handlers type `handlers`, with its error type.
     fn contract_of(&self, handlers: &Type) -> Option<(Contract, Type)> {
@@ -117,6 +124,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let mut codes = Vec::new();
@@ -148,7 +156,7 @@ impl Lowerer<'_> {
         contract: &Contract,
         client: &Type,
         index: usize,
-        entry: &hex_types::check::ContractEntry,
+        entry: &ContractEntry,
         at: Span,
     ) -> FuncId {
         let routes = Type::Con(TyCon::Named(contract.routes), Vec::new());
@@ -174,6 +182,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         let mut builder = Builder::new(self, name, HashMap::new());
         builder.vars = vars;
@@ -221,6 +230,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let mut builder = Builder::new(self, name, HashMap::new());
@@ -276,6 +286,7 @@ impl Lowerer<'_> {
             entry_cleanup: Vec::new(),
             parts: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
         });
         self.wrappers.insert(key, func);
         let name = self.program.functions[func.0 as usize].name.clone();
@@ -349,15 +360,10 @@ impl Builder<'_, '_> {
 
     /// A call of the client's closure for `entry`: see
     /// [`Lowerer::client_call_function`].
-    fn client_call_body(
-        &mut self,
-        entry: &hex_types::check::ContractEntry,
-        routes: &Type,
-        at: Span,
-    ) {
+    fn client_call_body(&mut self, entry: &ContractEntry, routes: &Type, at: Span) {
         let env = VarId(0);
         let stored = [U64, Ty::Obj];
-        self.shape(env, &stored);
+        self.shape(env, 0, &stored);
         let base = self.field(env, slots(&stored)[1], Ty::Obj);
         let route = if entry.params {
             VarId(1)
@@ -393,9 +399,10 @@ impl Builder<'_, '_> {
                 self.let_(Ty::Obj, Value::Call(fetch, vec![base, route]))
             }
         };
-        let read = match self.cx.unfold(&entry.answer) {
-            Type::Con(TyCon::Result, _) => "clientResultAnswer",
-            _ => "clientAnswer",
+        let read = if answers_result(entry) {
+            "clientResultAnswer"
+        } else {
+            "clientAnswer"
         };
         let reader = fun(vec![any.clone()], result(entry.answer.clone(), any));
         let Some(read_fn) = self.cx.stdlib_instance("Http", read, &reader, at) else {
@@ -503,14 +510,14 @@ impl Builder<'_, '_> {
                     }
                     None => s.none_of(&body_opt, at),
                 };
-                let (answer, error) = match s.cx.unfold(&entry.answer) {
+                let (answer, error) = match &entry.answer {
                     Type::Con(TyCon::Result, args) => {
                         let answer = s.doc_schema(&args[0], &schema, at);
                         let error = s.doc_schema(&args[1], &schema, at);
                         (answer, s.some_of(&body_opt, error, at))
                     }
                     other => {
-                        let answer = s.doc_schema(&other, &schema, at);
+                        let answer = s.doc_schema(other, &schema, at);
                         (answer, s.none_of(&body_opt, at))
                     }
                 };
@@ -608,23 +615,24 @@ impl Builder<'_, '_> {
                     let refused = s.int_const_i32(1);
                     let bad = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, read_tag, refused));
                     s.contract_when(bad, |s| {
-                        s.shape(read, &[Ty::Obj]);
+                        s.shape(read, 1, &[Ty::Obj]);
                         let answer_res = s.field(read, Some(0), Ty::Obj);
                         let ok = s.construct_fields(0, vec![answer_res]);
                         let some = s.some_of(answer, ok, at);
                         s.leave(Stmt::Return(some));
                     });
                     let body_ty = s.cx.ty(body, at);
-                    s.shape(read, &[body_ty]);
+                    s.shape(read, 0, &[body_ty]);
                     let value = s.field(read, (body_ty != Ty::Unit).then_some(0), body_ty);
                     args.push(value);
                 }
                 let handled_ty = result(entry.answer.clone(), error.clone());
                 let handled_stored = s.cx.ty(&handled_ty, at);
                 let handled = s.let_(handled_stored, Value::CallClosure(handler, args));
-                let reply = match s.cx.unfold(&entry.answer) {
-                    Type::Con(TyCon::Result, _) => "contractResultReply",
-                    _ => "contractReply",
+                let reply = if answers_result(entry) {
+                    "contractResultReply"
+                } else {
+                    "contractReply"
                 };
                 let replier = fun(vec![handled_ty], replied.clone());
                 let Some(reply_fn) = s.cx.stdlib_instance("Http", reply, &replier, at) else {

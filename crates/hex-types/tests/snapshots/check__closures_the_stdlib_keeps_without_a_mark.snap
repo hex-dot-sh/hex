@@ -1,0 +1,18 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let limited = () => {\n  let mut n = 0\n  Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=_ => {\n    n = n + 1\n    \"k\"\n  })\n}\nlet fine = (db: Sql.t<Sqlite.dialect>) => {\n  let mut n = 0\n  let done = Sql.transaction(db, _ => {\n    n = n + 1\n    Ok(n)\n  })\n  (done, n)\n}\n\"#)"
+---
+limited: () => (Http.request, Http.request => Http.response) => Http.response
+fine: Sql.t<Sqlite.dialect> => (result<result<int, 'a>, Sql.sqlError>, int)
+
+error: `Http.Middleware.rateLimit` stores this closure and may call it after this function returns
+ --> test.hex:4:5
+  |
+2 |   let mut n = 0
+  |           - declared outside the closure
+3 |   Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=_ => {
+  |   ------------------------- the closure is passed here
+4 |     n = n + 1
+  |     ^ so it cannot change `n` here
+  |
+  = help: keep data that many requests change in `Shared`

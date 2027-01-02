@@ -29,10 +29,17 @@ struct Places {
     reported: HashSet<Owner>,
     /// The type the derive runs on, which an attribute may name.
     itself: Option<DefId>,
-    /// Building the shape of a type an attribute names: its own derive
-    /// reports, and the types its attributes name are not read.
-    nested: bool,
+    /// The types on the way to this one, when it is one an attribute names:
+    /// its own derive reports.
+    on_the_way: Vec<DefId>,
+    /// Reading the attributes of a field that is a key ([`KEY`]).
+    of_key: bool,
 }
+
+/// The attribute of a field by which the rows of its type are named. What
+/// it is may be told by the type that the field names in turn, as a key
+/// that is a reference.
+const KEY: &str = "primary";
 
 impl Places {
     /// Whether `at` is a place whose attributes were already reported.
@@ -136,6 +143,7 @@ impl Checker<'_> {
             trait_def: trait_id,
             scheme: Scheme::mono(for_type.clone()),
             args: Vec::new(),
+            record: self.out.impls.len(),
         });
         self.out.impls.push(ImplRecord {
             trait_def: trait_id,
@@ -433,8 +441,12 @@ impl Checker<'_> {
             places.spans.insert(At::Field(ctor, j), field.span);
             let attrs = self.attrs(&field.attributes, derive, Owner::Field(ctor, j), places, ok);
             let ty = self.subst.resolve(&field.ty);
+            // `n?: option<int>` holds an `option` in an `option`, which is
+            // not the same as `n: option<int>`.
             let (optional, ty) = match &ty {
-                Type::Con(TyCon::Option, args) if args.len() == 1 => (true, args[0].clone()),
+                Type::Con(TyCon::Option, args) if args.len() == 1 && !field.optional => {
+                    (true, args[0].clone())
+                }
                 _ => (field.optional, ty.clone()),
             };
             out.push(Field {
@@ -458,6 +470,8 @@ impl Checker<'_> {
         ok: &mut bool,
     ) -> Vec<Attr> {
         let mut out = Vec::new();
+        places.of_key = matches!(owner, Owner::Field(..))
+            && (decorators.iter()).any(|d| self.res.attribute(d) == Some((derive, KEY)));
         for decorator in decorators {
             let Some((of, name)) = self.res.attribute(decorator) else {
                 continue;
@@ -586,17 +600,37 @@ impl Checker<'_> {
     /// What an attribute of `derive` that names the type `target` reads of
     /// it: the shape of its own derive's attributes, if it has `derive`.
     fn target(&mut self, target: DefId, derive: Derive, places: &Places) -> Target {
-        if places.nested {
-            return Target::Unread;
-        }
         if places.itself == Some(target) {
             return Target::Itself;
         }
+        let nested = !places.on_the_way.is_empty();
+        // The first of the way is the type that the derive runs on.
+        if nested && places.of_key && places.on_the_way.first() == Some(&target) {
+            return Target::Itself;
+        }
+        if nested && (!places.of_key || places.on_the_way.contains(&target)) {
+            return Target::Unread;
+        }
+        let mut on_the_way = places.on_the_way.clone();
+        on_the_way.extend(places.itself);
+        on_the_way.push(target);
         // A table declared below, in the same file (D186).
-        let found = match self.type_items.get(&target).cloned() {
-            Some(found) => Some(found),
-            None => self.declare_later(target),
-        };
+        let declared = self.early.len();
+        let found = self.declared_or_later(target);
+        let read = self.target_shape(target, found, derive, on_the_way);
+        self.undeclare(declared);
+        read
+    }
+
+    /// [`Checker::target`] of the type `target`, as `found` declares it, the
+    /// last of the types `on_the_way`.
+    fn target_shape(
+        &mut self,
+        target: DefId,
+        found: Option<(TypeDef, Vec<Decorator>)>,
+        derive: Derive,
+        on_the_way: Vec<DefId>,
+    ) -> Target {
         let Some((def, decorators)) = found else {
             return Target::Other;
         };
@@ -611,7 +645,7 @@ impl Checker<'_> {
         // Its own derive reported what is wrong with it.
         let reported = self.out.diagnostics.len();
         let mut nested = Places {
-            nested: true,
+            on_the_way,
             ..Places::default()
         };
         let shape = self.shape_of(target, &def, &decorators, derive, &mut nested);
@@ -644,10 +678,7 @@ impl Checker<'_> {
                     bits: 32,
                     signed: true,
                 },
-                TyCon::I64 => TypeShape::Int {
-                    bits: 64,
-                    signed: true,
-                },
+                TyCon::I64 => TypeShape::I64,
                 TyCon::I128 => TypeShape::Int {
                     bits: 128,
                     signed: true,

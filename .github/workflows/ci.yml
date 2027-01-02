@@ -1,5 +1,6 @@
 # The full checks of the repo (REL8): format, clippy, and every test on
-# macOS arm64, Linux arm64 and Linux x86-64. Benchmarks are in bench.yml. `scripts/ci-test.sh <part>` runs a part anywhere.
+# macOS arm64, Linux arm64 and Linux x86-64. Benchmarks are in bench.yml, and
+# random programs in fuzz.yml. `scripts/ci-test.sh <part>` runs a part anywhere.
 name: CI
 
 on:

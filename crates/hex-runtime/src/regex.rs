@@ -17,8 +17,15 @@
 //! `hex_export_hex_runtime_regexCompile`. A program that does not name
 //! `Regex` calls none of them, and the linker leaves the crate out.
 
+use std::sync::{Arc, Mutex};
+
 use hex_ffi::{export, opaque, variant};
 use regex::{CaptureLocations, Regex};
+
+use crate::blocking::with_room;
+
+/// The most groups inside one another: the crate takes no more either.
+const DEEPEST: usize = 250;
 
 /// Why `Regex.make` refused a pattern (`Regex.regexError`).
 #[variant]
@@ -30,11 +37,16 @@ pub enum Problem {
 }
 
 /// A compiled pattern, and the names of its groups.
+///
+/// `names` also says how many groups there are, as the pattern is written.
+/// The crate cannot be asked: `CaptureLocations::len` leaves out the last
+/// groups that can never take part in a match, such as `(a){0}`.
 #[opaque]
+#[derive(Clone)]
 pub struct Compiled {
     regex: Regex,
     /// Per group, from group 1: its name, or `""`.
-    names: Vec<String>,
+    names: Arc<Vec<String>>,
 }
 
 /// The flags of `Regex.make`, as bits.
@@ -46,13 +58,34 @@ const DOT_ALL: i64 = 4;
 /// `MULTILINE` and `DOT_ALL`).
 #[export]
 pub fn regex_compile(pattern: &str, flags: i64) -> Result<Compiled, Problem> {
-    compile(pattern, flags)
+    with_room(|| compile(pattern, flags))
+}
+
+/// The most patterns that [`regex_kept`] keeps: those of `@pattern`, which
+/// a program writes one by one.
+const KEPT: usize = 256;
+
+/// [`regex_compile`] for a pattern that stands in the program and is asked
+/// for again and again: compiled the first time only.
+#[export]
+pub fn regex_kept(pattern: &str) -> Result<Compiled, Problem> {
+    static ALL: Mutex<Vec<(String, Compiled)>> = Mutex::new(Vec::new());
+    let all = || ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, found)) = all().iter().find(|(p, _)| p == pattern) {
+        return Ok(found.clone());
+    }
+    let made = with_room(|| compile(pattern, 0))?;
+    let mut all = all();
+    if all.len() < KEPT {
+        all.push((pattern.to_string(), made.clone()));
+    }
+    Ok(made)
 }
 
 /// The names of the groups, from group 1; `""` for a group without one.
 #[export]
 pub fn regex_names(compiled: &Compiled) -> Vec<String> {
-    compiled.names.clone()
+    compiled.names.to_vec()
 }
 
 /// Whether `text` holds a match.
@@ -69,7 +102,7 @@ pub fn regex_exec(compiled: &Compiled, text: &str) -> Vec<i64> {
     let mut locations = compiled.regex.capture_locations();
     let mut out = Vec::new();
     if compiled.regex.captures_read(&mut locations, text).is_some() {
-        push_locations(&locations, &mut out);
+        push_locations(compiled, &locations, &mut out);
     }
     out
 }
@@ -79,7 +112,7 @@ pub fn regex_exec(compiled: &Compiled, text: &str) -> Vec<i64> {
 pub fn regex_exec_all(compiled: &Compiled, text: &str) -> Vec<i64> {
     let mut out = Vec::new();
     each_match(compiled, text, |locations| {
-        push_locations(locations, &mut out);
+        push_locations(compiled, locations, &mut out);
         true
     });
     out
@@ -132,7 +165,7 @@ pub fn regex_split(compiled: &Compiled, text: &str) -> Vec<String> {
             continue;
         }
         out.push(text[p..start].to_string());
-        for group in 1..locations.len() {
+        for group in 1..=compiled.names.len() {
             out.push(
                 locations
                     .get(group)
@@ -151,8 +184,8 @@ fn next_char(text: &str, at: usize) -> usize {
     at + text[at..].chars().next().map_or(1, char::len_utf8)
 }
 
-fn push_locations(locations: &CaptureLocations, out: &mut Vec<i64>) {
-    for group in 0..locations.len() {
+fn push_locations(compiled: &Compiled, locations: &CaptureLocations, out: &mut Vec<i64>) {
+    for group in 0..=compiled.names.len() {
         match locations.get(group) {
             Some((start, end)) => out.extend([start as i64, end as i64]),
             None => out.extend([-1, -1]),
@@ -190,7 +223,7 @@ fn substitute(
     out: &mut String,
 ) {
     let (start, end) = locations.get(0).unwrap_or((0, 0));
-    let groups = locations.len() - 1;
+    let groups = compiled.names.len();
     let group = |n: usize, out: &mut String| {
         if let Some((s, e)) = locations.get(n) {
             out.push_str(&text[s..e]);
@@ -267,7 +300,7 @@ fn compile(pattern: &str, flags: i64) -> Result<Compiled, Problem> {
     match regex::RegexBuilder::new(&translated.source).build() {
         Ok(regex) => Ok(Compiled {
             regex,
-            names: translated.names,
+            names: Arc::new(translated.names),
         }),
         Err(regex::Error::CompiledTooBig(limit)) => Err(Problem::Unsupported(format!(
             "the pattern is too big: compiled, it would take more than {} MB. \
@@ -310,6 +343,7 @@ fn translate(pattern: &str, flags: i64) -> Result<Translated, Problem> {
         at: 0,
         names: Vec::new(),
         groups: count_groups(pattern),
+        depth: 0,
     };
     let mut source = String::new();
     if flags & IGNORE_CASE != 0 {
@@ -363,6 +397,8 @@ struct Translator<'a> {
     at: usize,
     names: Vec<String>,
     groups: usize,
+    /// How many groups the place it reads is inside.
+    depth: usize,
 }
 
 /// A character class item, as the crate writes it inside `[...]`.
@@ -627,7 +663,15 @@ impl<'a> Translator<'a> {
             self.names.push(String::new());
             out.push('(');
         }
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err(Problem::Unsupported(format!(
+                "the group at index {start} is inside {DEEPEST} others; \
+                 Hex regexes nest at most {DEEPEST} groups"
+            )));
+        }
         self.disjunction(inner, out)?;
+        self.depth -= 1;
         if !self.eat(')') {
             return Err(self.invalid(start, "this `(` is never closed"));
         }
@@ -965,6 +1009,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_pattern_of_the_program_is_compiled_once() {
+        let first = regex_kept("^(?<a>x)\\d+$").ok().unwrap();
+        let again = regex_kept("^(?<a>x)\\d+$").ok().unwrap();
+        assert!(Arc::ptr_eq(&first.names, &again.names));
+        assert_eq!(regex_names(&again), ["a"]);
+        assert_eq!(regex_test(&again, "x12"), 1);
+        assert!(regex_kept("(").is_err());
+    }
+
     fn compiled(pattern: &str, flags: i64) -> Compiled {
         match compile(pattern, flags) {
             Ok(c) => c,
@@ -1051,12 +1105,39 @@ mod tests {
     }
 
     #[test]
+    fn a_last_group_that_never_matches_counts() {
+        for pattern in ["(b)(a){0}", "(b)(?<n>a){0,0}", "(b)(a[])?", "(b)|(a)[]"] {
+            let re = compiled(pattern, 0);
+            assert_eq!(regex_exec(&re, "xb"), [1, 2, 1, 2, -1, -1], "{pattern}");
+            assert_eq!(
+                regex_exec_all(&re, "bxb"),
+                [0, 1, 0, 1, -1, -1, 2, 3, 2, 3, -1, -1],
+                "{pattern}"
+            );
+            assert_eq!(regex_replace(&re, "xby", "[$2$1$3]", 0), "x[b$3]y");
+            assert_eq!(regex_split(&re, "xby"), ["x", "b", "", "y"], "{pattern}");
+        }
+        let named = compiled("(b)(?<n>a){0}", 0);
+        assert_eq!(regex_replace(&named, "xby", "[$<n>]", 0), "x[]y");
+        // No group takes part at all.
+        let none = compiled("x(?:(a)|c){0}", 0);
+        assert_eq!(regex_exec(&none, "x"), [0, 1, -1, -1]);
+    }
+
+    #[test]
     fn differences_from_js() {
         // A group in a repeat keeps what it last captured; JS clears it
         // at each pass, and drops a pass that matched nothing: Node gives
         // `undefined` for both.
         assert_eq!(regex_exec(&compiled("(?:(a)|b)+", 0), "ab"), [0, 2, 0, 1]);
         assert_eq!(regex_exec(&compiled("(a*)+", 0), "b"), [0, 0, 0, 0]);
+        // With `ignoreCase`, `\P{Lu}` is what is left without the upper
+        // case letters and their lower case; JS asks whether either case
+        // is no upper case letter (Node: `true` for `a` and for `A`).
+        // `[^\p{Lu}]` matches neither in both.
+        let re = compiled("\\P{Lu}", IGNORE_CASE);
+        assert_eq!((regex_test(&re, "a"), regex_test(&re, "A")), (0, 0));
+        assert_eq!(regex_test(&re, "1"), 1);
         // With `multiline`, lines end at `\n`, `\r` and `\r\n`; JS also
         // ends them at U+2028 and U+2029, and sees a line between `\r`
         // and `\n` (Node: `[4]` and `[2, 3, 4]`).

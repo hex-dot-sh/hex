@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type step = {x: int, y: int}\ntype cell = {x: int, y: int}\ntype align = Start | Center | End\ntype textAlign = Left | Center | Right\ntype opts = {a?: int, b?: string}\nlet rec walk = (n: int, at: step): step => {\n  if n <= 0 { return at }\n  walk(n - 1, {x: at.x + 1, y: at.y})\n}\nlet rec turn = (n: int, a: align): align => if n == 0 { a } else { turn(n - 1, Center) }\nlet rec far = (n: int): cell => if n == 0 { {x: 0, y: 1} } else { {x: far(n - 1).x + 1, y: 2} }\nlet rec size = (n: int, o: opts): int => if n == 0 { o.a ?? 7 } else { size(n - 1, {}) }\nlet rec ping = (n: int, at: cell): cell => pong(n - 1, ~from={x: at.y, y: at.x}, {x: 1, y: 2})\nand pong = (n: int, ~from: option<cell>=?, at: cell): cell => if n == 0 { from ?? at } else { ping(n, at) }\nlet rec given = (n: int, ~at: step={x: 1, y: 2}): int => if n == 0 { at.x } else { given(n - 1, ~at={x: n, y: 2}) }\nlet outer = (n: int): step => {\n  let rec inner = (n: int, at: step): step => if n == 0 { at } else { inner(n - 1, {x: at.x * 2, y: 0}) }\n  inner(n, {x: 1, y: 1})\n}\nlet rec some = (n: int, f): int => if n == 0 { f(0) } else { some(n - 1, k => f(k) + 1) }\nlet rec repeat = (x: 'a, n: int): array<'a> => if n == 0 { [] } else { [x]->Array.concat(repeat(x, n - 1)) }\nlet twice = (repeat(\"a\", 2), repeat(1, 2))\n\"#)"
+---
+walk: (int, step) => step
+turn: (int, align) => align
+far: int => cell
+size: (int, opts) => int
+ping: (int, cell) => cell
+pong: (int, ~from?: cell, cell) => cell
+given: (int, ~at?: step) => int
+outer: int => step
+some: (int, int => int) => int
+repeat: ('a, int) => array<'a>
+twice: (array<string>, array<int>)

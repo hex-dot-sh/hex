@@ -36,7 +36,7 @@ let postgresTables = [
   "  \"id\" bigint not null primary key generated always as identity,\n",
   "  \"title\" text collate \"C\" not null,\n",
   "  \"likes\" bigint not null,\n",
-  "  \"seen_at\" timestamptz\n",
+  "  \"seen_at\" timestamptz(3)\n",
   ");",
 ]->Array.join("")
 

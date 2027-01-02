@@ -16,7 +16,7 @@ create table "posts" (
   "id" bigint not null primary key generated always as identity,
   "author" uuid not null references "users" ("id") on delete cascade,
   "title" text collate "C" not null,
-  "at" timestamptz not null default now()
+  "at" timestamptz(3) not null default now()
 );
 create index "posts_author_idx" on "posts" ("author");
 -- SQLite

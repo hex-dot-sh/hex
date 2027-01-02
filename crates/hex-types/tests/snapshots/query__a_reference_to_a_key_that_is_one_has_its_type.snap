@@ -1,0 +1,25 @@
+---
+source: crates/hex-types/tests/query.rs
+expression: "format!(\"{}\\n{}\", ddl(program, &Postgres), queries(&format!(\"{program}{of}\")))"
+---
+-- Postgres
+create table "links" (
+  "id" bigint not null primary key,
+  "profile_id" uuid not null references "profiles" ("user_ref"),
+  "badge_id" uuid references "badges" ("owner")
+);
+create table "badges" (
+  "owner" uuid not null primary key references "profiles" ("user_ref")
+);
+create table "profiles" (
+  "user_ref" uuid not null primary key references "users" ("id")
+);
+create table "users" (
+  "id" uuid not null primary key default gen_random_uuid(),
+  "boss" uuid references "users" ("id")
+);
+
+links->Query.filter(l => l.profileId == id || l.badgeId == Some(id))
+  params:   id, id
+  Postgres: select "id", "profile_id", "badge_id" from "links" where ("profile_id" = case when $1::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $1::text::uuid end) or ("badge_id" = case when $2::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then $2::text::uuid end)
+  SQLite:   select "id", "profile_id", "badge_id" from "links" where ("profile_id" = ?1) or ("badge_id" = ?2)

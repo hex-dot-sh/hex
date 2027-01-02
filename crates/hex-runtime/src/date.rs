@@ -19,11 +19,24 @@ use std::sync::{Arc, OnceLock, RwLock};
 use hex_ffi::{export, opaque, variant};
 use tz::TimeZone;
 
+use crate::value::abi;
+
 const MS_PER_DAY: i64 = 86_400_000;
 
 fn zone() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();
-    ZONE.get_or_init(|| zone_of(std::env::var("TZ").ok().as_deref()))
+    static UTC: OnceLock<TimeZone> = OnceLock::new();
+    if let Some(zone) = ZONE.get() {
+        return zone;
+    }
+    let short = crate::system::short_of_descriptors();
+    let found = zone_of(std::env::var("TZ").ok().as_deref());
+    let utc = UTC.get_or_init(TimeZone::utc);
+    // Not found for want of a descriptor: looked for again the next time.
+    if found == *utc && (short || crate::system::short_of_descriptors()) {
+        return utc;
+    }
+    ZONE.get_or_init(|| found)
 }
 
 /// The time zone `TZ` names, as glibc and Node read it: a zone such as
@@ -61,29 +74,31 @@ fn offset_in(zone: &TimeZone, ms: i64) -> i64 {
 /// The UTC time of the local time `local` (both in milliseconds), as
 /// ECMAScript's `UTC(t)`: of two UTC times with that local time, the
 /// earlier; of none, because the clocks skipped it, the time with the
-/// offset from before the skip, which is later than the clocks show.
+/// offset from before the skip, which is later than the clocks show. A
+/// `local` that is no date, such as the smallest `int`, gives a time that is
+/// none either, which `Date` refuses.
 fn local_to_utc_in(zone: &TimeZone, local: i64) -> i64 {
-    let before = offset_in(zone, local - MS_PER_DAY);
-    let after = offset_in(zone, local + MS_PER_DAY);
+    let before = offset_in(zone, local.saturating_sub(MS_PER_DAY));
+    let after = offset_in(zone, local.saturating_add(MS_PER_DAY));
     let mut found: Option<i64> = None;
     for offset in [before, after] {
-        let utc = local - offset;
+        let utc = local.saturating_sub(offset);
         if offset_in(zone, utc) == offset {
             found = Some(found.map_or(utc, |f| f.min(utc)));
         }
     }
-    found.unwrap_or(local - before)
+    found.unwrap_or(local.saturating_sub(before))
 }
 
 /// `Date.utcOffset(ms)`.
-#[no_mangle]
-pub extern "C" fn hex_date_offset(ms: i64) -> i64 {
+#[abi]
+pub fn hex_date_offset(ms: i64) -> i64 {
     offset_in(zone(), ms)
 }
 
 /// `Date.localToUtc(local)`.
-#[no_mangle]
-pub extern "C" fn hex_date_local_to_utc(local: i64) -> i64 {
+#[abi]
+pub fn hex_date_local_to_utc(local: i64) -> i64 {
     local_to_utc_in(zone(), local)
 }
 
@@ -115,8 +130,8 @@ static EMBEDDED: OnceLock<Embedded> = OnceLock::new();
 /// when the system has none, or not the zone asked for. A program built
 /// with `[build] tzdata = true` calls this as it starts (T165); naming
 /// `jiff_tzdb` here, and only here, is what puts the data in the binary.
-#[no_mangle]
-pub extern "C" fn hex_tzdata_install() {
+#[abi]
+pub fn hex_tzdata_install() {
     let _ = EMBEDDED.set(jiff_tzdb::get);
 }
 
@@ -163,10 +178,14 @@ struct Found {
     tz: Arc<TimeZone>,
 }
 
+/// The zones found so far, for [`load`].
+static FOUND: OnceLock<RwLock<HashMap<String, Found>>> = OnceLock::new();
+
 /// The zone `name` names, as `Intl` reads a `timeZone` (D170): an offset
 /// such as `+07:00`, `+0700` or `+07`; `UTC` or `GMT`; or an IANA name,
 /// in any case, from the system's database and then from the copy in the
-/// binary. The zones found are kept, by the name asked for.
+/// binary. The zones found are kept, by their names in small letters: a
+/// client may ask for one in very many ways.
 fn load(name: &str) -> Result<Found, Problem> {
     if let Some(found) = fixed(name) {
         return Ok(found);
@@ -174,15 +193,15 @@ fn load(name: &str) -> Result<Found, Problem> {
     if !is_zone_name(name) {
         return Err(Problem::UnknownZone(name.to_string()));
     }
-    static FOUND: OnceLock<RwLock<HashMap<String, Found>>> = OnceLock::new();
     let cache = FOUND.get_or_init(|| RwLock::new(HashMap::new()));
-    if let Some(found) = cache.read().ok().and_then(|c| c.get(name).cloned()) {
+    let key = name.to_ascii_lowercase();
+    if let Some(found) = cache.read().ok().and_then(|c| c.get(&key).cloned()) {
         return Ok(found);
     }
     let dirs = system_dirs();
     let found = find(name, &dirs, EMBEDDED.get().copied())?;
     if let Ok(mut cache) = cache.write() {
-        cache.insert(name.to_string(), found.clone());
+        cache.insert(key, found.clone());
     }
     Ok(found)
 }
@@ -350,6 +369,17 @@ mod tests {
     }
 
     #[test]
+    fn a_number_that_is_no_date_stays_one() {
+        // `Date` refuses what comes back: it is outside its range.
+        for zone in [new_york(), TimeZone::utc()] {
+            for local in [i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX] {
+                let utc = local_to_utc_in(&zone, local);
+                assert!(utc.unsigned_abs() > 8_640_000_000_000_000, "{local}: {utc}");
+            }
+        }
+    }
+
+    #[test]
     fn tz_names_a_zone_a_rule_or_utc() {
         let july = utc(19919, 12, 0);
         assert_eq!(
@@ -472,6 +502,27 @@ mod tests {
             find("Mars/Olympus_Mons", &dirs, None).err(),
             Some(Problem::UnknownZone("Mars/Olympus_Mons".to_string()))
         );
+    }
+
+    #[test]
+    fn a_zone_is_kept_once_however_it_is_written() {
+        // D485: each way to write a name was kept for good, and a server takes
+        // names from its clients.
+        let kept = || {
+            let cache = FOUND.get().map(|c| c.read().unwrap());
+            let ours = |name: &&String| name.eq_ignore_ascii_case("asia/ho_chi_minh");
+            cache.map_or(0, |c| c.keys().filter(ours).count())
+        };
+        for name in ["Asia/Ho_Chi_Minh", "asia/ho_chi_minh", "ASIA/Ho_chi_MINH"] {
+            match load(name) {
+                Ok(found) => assert_eq!(found.name, "Asia/Ho_Chi_Minh"),
+                Err(_) => {
+                    eprintln!("no zone database on this machine");
+                    return;
+                }
+            }
+        }
+        assert_eq!(kept(), 1);
     }
 
     #[test]

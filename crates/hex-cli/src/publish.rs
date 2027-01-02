@@ -76,6 +76,10 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let package = Path::new(".");
     let stage = package.join("target").join("hex-publish");
+    if let Err(message) = crate::native::check_crate_is_whole(package) {
+        eprintln!("hex publish: {message}");
+        return ExitCode::from(FAILED);
+    }
     let prebuilt = match &native_targets {
         None => None,
         Some(list) => {

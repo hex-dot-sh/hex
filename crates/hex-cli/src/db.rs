@@ -605,6 +605,7 @@ fn snapshot_from_json(value: &Value, schema: &SchemaInfo) -> Result<Snapshot, St
                 default: c.get("default").and_then(Value::as_str).map(str::to_string),
                 checks: strings(&c, "checks")?,
                 references,
+                kind: None,
             });
         }
         let mut indexes = Vec::new();
@@ -691,32 +692,43 @@ fn given_renames(
         }
     }
     for (table, column, to_table, to_column) in columns {
-        // The table by its old or its new name.
-        let now = (renames.tables.iter())
+        // The table by its old or its new name, which may be the old name of
+        // one table and the new name of another: then what follows `=`
+        // decides, and the columns the two have.
+        let by_old = (renames.tables.iter())
             .find(|(o, _)| *o == table)
             .map_or(table.clone(), |(_, n)| n.clone());
-        let before = (renames.tables.iter())
-            .find(|(_, n)| *n == table)
-            .map_or(table.clone(), |(o, _)| o.clone());
-        let Some(old_table) = old.table(&before) else {
+        let by_new = renames.tables.iter().find(|(_, n)| *n == table);
+        let mut found = vec![(table.clone(), by_old)];
+        found.extend(by_new.cloned());
+        found.retain(|(before, _)| old.table(before).is_some());
+        if found.is_empty() {
             continue;
-        };
-        if to_table.is_some_and(|t| t != now && t != table) {
+        }
+        if let Some(t) = to_table {
+            found.retain(|(_, now)| t == now || t == table);
+            found.sort_by_key(|(_, now)| t != now);
+        }
+        if found.is_empty() {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}={}.{to_column}` moves a column to another table; a \
                  rename keeps its table",
                 to_table.unwrap_or_default()
             )));
         }
-        if old_table.column(&column).is_none() {
+        let has = |of: &Snapshot, table: &str, column: &str| {
+            of.table(table).is_some_and(|t| t.column(column).is_some())
+        };
+        let fits = |(before, now): &&(String, String)| {
+            has(old, before, &column) && has(new, now, to_column)
+        };
+        let (before, now) = found.iter().find(fits).unwrap_or(&found[0]).clone();
+        if !has(old, &before, &column) {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}=...`: the table `{before}` has no column `{column}`"
             )));
         }
-        if !new
-            .table(&now)
-            .is_some_and(|t| t.column(to_column).is_some())
-        {
+        if !has(new, &now, to_column) {
             return Err(Failure::Usage(format!(
                 "`--rename {table}.{column}=...`: the table `{now}` of the schema has no column \
                  `{to_column}`"
@@ -724,7 +736,51 @@ fn given_renames(
         }
         renames.columns.push((now, column, to_column.to_string()));
     }
+    one_to_one(&renames, old)?;
     Ok(renames)
+}
+
+/// That each of `renames` has a name of its own to go from and to, which
+/// nothing that stays has: the one that has it would be taken for the
+/// renamed one, and is dropped in a migration of its own.
+fn one_to_one(renames: &Renames, old: &Snapshot) -> Result<(), Failure> {
+    let check =
+        |shown: &str, of: &str, pairs: &[(&String, &String)], has: &dyn Fn(&str) -> bool| {
+            for (i, (from, to)) in pairs.iter().enumerate() {
+                let flag = format!("`--rename {of}{from}={of}{to}`");
+                if let Some((f, t)) = pairs[..i].iter().find(|(f, t)| (f == from) != (t == to)) {
+                    return Err(Failure::Usage(format!(
+                        "{flag} and `--rename {of}{f}={of}{t}` name one {shown} twice"
+                    )));
+                }
+                if has(to) && !pairs.iter().any(|(f, _)| f == to) {
+                    return Err(Failure::Usage(format!(
+                        "{flag}: the migrations have a {shown} `{of}{to}` already; drop it in a \
+                     migration of its own first"
+                    )));
+                }
+            }
+            Ok(())
+        };
+    let tables: Vec<_> = renames.tables.iter().map(|(f, t)| (f, t)).collect();
+    check("table", "", &tables, &|name| old.table(name).is_some())?;
+    let mut done: Vec<&String> = Vec::new();
+    for (table, ..) in &renames.columns {
+        if done.contains(&table) {
+            continue;
+        }
+        done.push(table);
+        let before = (renames.tables.iter())
+            .find(|(_, now)| now == table)
+            .map_or(table, |(before, _)| before);
+        let columns: Vec<_> = (renames.columns.iter())
+            .filter(|(t, ..)| t == table)
+            .map(|(_, f, t)| (f, t))
+            .collect();
+        let has = |name: &str| (old.table(before)).is_some_and(|t| t.column(name).is_some());
+        check("column", &format!("{table}."), &columns, &has)?;
+    }
+    Ok(())
 }
 
 /// The renames and the changes from `old` to `new`, with each rename and
@@ -898,10 +954,30 @@ fn label(diff: &Diff, first: bool) -> String {
     out
 }
 
+/// Waits until no other `hex db generate` writes migrations of this package,
+/// and keeps others waiting while it is held. `None` where the file system
+/// has no locks, or gives no file.
+fn only_one() -> Option<std::fs::File> {
+    let dir = Path::new("target").join("db");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::File::create(dir.join("generate.lock")).ok()?;
+    if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+        eprintln!("hex db: waiting for another `hex db generate` in this package");
+        file.lock().ok()?;
+    }
+    Some(file)
+}
+
 fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
     let schemas = package.chosen(options)?;
     package.warn_unlisted();
     let mut changed = Vec::new();
+    // From the snapshot that is read to the one that is written: two at once
+    // gave two migrations one number, and one of the two snapshots was lost.
+    let _alone = match options.check {
+        true => None,
+        false => only_one(),
+    };
     for schema in schemas {
         let dir = folder(schema);
         let old = read_snapshot(&dir, schema)?;
@@ -955,10 +1031,30 @@ fn generate(package: &Loaded, options: &Options) -> Result<(), Failure> {
                 cli::io_text(&e)
             ))
         })?;
-        write(&path, &text)?;
         let snapshot =
             serde_json::to_string_pretty(&snapshot_json(&new, schema)).unwrap_or_default();
-        write(&dir.join("snapshot.json"), &format!("{snapshot}\n"))?;
+        // Both under other names first: with a full disk there is neither or
+        // both. A migration without its snapshot would be written twice.
+        let both = [
+            (path.clone(), text),
+            (dir.join("snapshot.json"), format!("{snapshot}\n")),
+        ];
+        let partial = |path: &Path| path.with_extension("partial");
+        let written = (both.iter()).try_for_each(|(path, text)| write(&partial(path), text));
+        let written = written.and_then(|()| {
+            both.iter().try_for_each(|(path, _)| {
+                std::fs::rename(partial(path), path).map_err(|e| {
+                    let (path, why) = (path.display(), cli::io_text(&e));
+                    failed(format!("cannot write `{path}`: {why}"))
+                })
+            })
+        });
+        if written.is_err() {
+            for (path, _) in &both {
+                let _ = std::fs::remove_file(partial(path));
+            }
+        }
+        written?;
         println!("wrote {}", path.display());
     }
     if !changed.is_empty() {
@@ -1147,15 +1243,11 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
             ))
         })?;
         // Run unless another run recorded it while this one waited for the
-        // lock (D190).
-        sections.push((
-            format!("migrate\t{key}\t{name}"),
-            format!(
-                "{sql}\ninsert into \"hex_migrations\" (\"schema\", \"name\") values ({}, {});\n",
-                dialect::string(&key),
-                dialect::string(name)
-            ),
-        ));
+        // lock (D190). With the names of the files that are here, split by
+        // what no name has.
+        let here: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        let head = format!("migrate\t{key}\t{name}\t{}", here.join("/"));
+        sections.push((head, sql));
     }
     let done = runner.run_all(&sections);
     for (i, (name, _)) in pending.iter().take(done.done).enumerate() {
@@ -1168,6 +1260,22 @@ fn migrate_command(package: &Loaded, options: &Options) -> Result<(), Failure> {
         }
     }
     match done.error {
+        Some(message) if done.unsure => Err(failed(format!(
+            "`{}` was cut short, and may have been kept or not: {message}; run `hex db migrate` \
+             again, which runs it unless it was kept",
+            pending[done.done].0
+        ))),
+        Some(message) if done.ended => Err(failed(format!(
+            "`{}` failed, and a part of it may have been kept: {message}\nThe migration has a \
+             `commit` or `rollback` of its own, and `hex db` runs each in one transaction: take \
+             it out, and undo what was kept before you run it again",
+            pending[done.done].0
+        ))),
+        Some(message) if done.cut => Err(failed(format!(
+            "`{}` was cut short, and nothing of it was kept unless it has a `commit` of its own: \
+             {message}",
+            pending[done.done].0
+        ))),
         Some(message) => Err(failed(format!(
             "`{}` failed, and nothing of it was kept: {message}",
             pending[done.done].0
@@ -1219,26 +1327,50 @@ fn push(package: &Loaded, options: &Options) -> Result<(), Failure> {
     let snapshot = serde_json::to_string(&snapshot_json(&new, schema)).unwrap_or_default();
     let k = dialect::string(&key);
     let sql = format!(
-        "{}{PUSH_TABLE}delete from \"hex_push\" where \"schema\" = {k};\ninsert into \"hex_push\" \
+        "{}delete from \"hex_push\" where \"schema\" = {k};\ninsert into \"hex_push\" \
          (\"schema\", \"snapshot\") values ({k}, {});\n",
         migrate::write(Loaded::dialect(schema), &diff),
         dialect::string(&snapshot)
     );
-    runner.run(&[("run", sql)])?;
+    // Not if another push or migration came between, as while this one
+    // waited for an answer: the change starts at what the tables were, and a
+    // SQLite table made again has only the columns it knows (D479).
+    let before = history.pushed.unwrap_or_default();
+    let head = format!("push\t{key}\t{}\t{before}", history.ran.join(","));
+    let done = runner.run_all(&[(head, sql)]);
+    if let Some(message) = done.error {
+        return Err(failed(match done.unsure {
+            true => format!(
+                "the push was cut short, and may have been kept or not: {message}; run `hex db \
+                 push {}` again, which does what is left",
+                schema.name
+            ),
+            false => message,
+        }));
+    }
+    if done.rows.first().is_some_and(|rows| !rows.is_empty()) {
+        return Err(failed(format!(
+            "another `hex db push` or a migration changed this database while this push was being \
+             made, and nothing was changed now; run `hex db push {}` again",
+            schema.name
+        )));
+    }
     println!("pushed `{}`", schema.name);
     Ok(())
 }
 
 /// The program that runs SQL on a database for `hex db`: the drivers of
 /// `hex/postgres` and `hex/sqlite`, with no SQL client of hex's own. A job
-/// is sections split by a line `--hex:next`, each `run` (statements in
-/// one transaction), `rows` (a select whose rows it prints, a line `row`
-/// and the values split by tabs) or `rows?` (one that may fail). It prints
-/// `done` after each, and stops at the first `error`.
+/// is a line that none of its sections holds, and the sections, split by that
+/// line: each is `run` (statements in one transaction), `migrate` and `push`
+/// (the same, with what the history has to say first), `rows` (a select
+/// whose rows it prints, a line `row` and the values split by tabs) or
+/// `rows?` (one that may fail). It prints `done` after each, and stops at
+/// the first `error`.
 const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by hex: it runs the
 // job in HEX_DB_JOB on the database at HEX_DB_URL.
 
-let lite = LITE
+let lite = IS_LITE
 
 let connect = (url: string): result<DRIVER.t, Sql.sqlError> => DRIVER.connect(url)
 
@@ -1283,11 +1415,28 @@ let changing = (
   }
   switch done {
   | Ok(v) => {
-    try finish(true)
+    let ended = finish(true)
+    // The answer to the `commit` did not come: it may be kept or not.
+    switch ended {
+    | Error(Sql.Connection(_)) => Console.log("unsure")
+    | _ => ()
+    }
+    try ended
     Ok(v)
   }
   | Error(e) => {
-    let _ = finish(false)
+    // Lost in the middle: also after a `commit` in the text, perhaps.
+    switch e {
+    | Sql.Connection(_) => Console.log("cut")
+    | _ => ()
+    }
+    // A statement ended the transaction: what came before it, or after,
+    // may be kept.
+    switch finish(false) {
+    | Error(Sql.Database({code})) if code == "25P01" || code == "SQLITE_MISUSE" =>
+      Console.log("ended")
+    | _ => ()
+    }
     Error(e)
   }
   }
@@ -1296,24 +1445,80 @@ let changing = (
 let run = (db: Sql.t<'d>, sql: string): result<unit, Sql.sqlError> =>
   changing(db, tx => Sql.executeMultiple(tx, sql))
 
-// One migration, `migrate\t<schema>\t<name>` and its SQL with the row
-// that records it, unless `hex_migrations` has it: another run recorded it
-// while this one waited for the lock. Prints `row\tran` or `row\tskipped`.
+// One migration, `migrate\t<schema>\t<name>\t<files>` and its SQL, and the row that
+// records it, unless `hex_migrations` has it: another run recorded it while
+// this one waited for the lock. A push, a later migration or one that is not
+// among `<files>` that came between is an error: this migration starts at
+// what the tables were, and a SQLite table made again has only the columns it
+// knows (D480, D481). The row is
+// a statement of its own, as in
+// `Query.migrate`: the text of a file may end in the middle of a comment, or
+// without a `;`. Prints `row\tran` or `row\tskipped`.
 let migrateOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
   let parts = head->String.split("\t")
   let key = parts->Array.at(1)->Option.getOr("")
   let name = parts->Array.at(2)->Option.getOr("")
+  let files = parts->Array.at(3)->Option.getOr("")->String.split("/")
   let (one, two) = if lite { ("?", "?") } else { ("$1", "$2") }
-  let find = `select "name" from "hex_migrations" where "schema" = ${one} and "name" = ${two}`
+  let find = `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`
+  let pushes = `select count(*) from "hex_push" where "schema" = ${one}`
+  let refused = (message: string): Sql.sqlError =>
+    Sql.Database({code: "HEX_MIGRATION", message})
+  let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
+  let row = [Sql.Text(key), Sql.Text(name)]
   changing(db, tx => {
-    let found = try Sql.execute(tx, find, [Sql.Text(key), Sql.Text(name)])
-    if found.rows->Array.length > 0 {
+    let found = try Sql.execute(tx, find, [Sql.Text(key)])
+    let ran = found.rows->Array.map(row => row->Array.map(text)->Array.join(""))
+    if ran->Array.includes(name) {
       Console.log("row\tskipped")
     } else {
+      switch ran->Array.find(one => !(files->Array.includes(one))) {
+      | Some(other) =>
+        return Error(refused(`the database ran ${other} meanwhile, which these files do not have`))
+      | None => ()
+      }
+      switch ran->Array.at(-1) {
+      | Some(last) if name < last =>
+        return Error(refused(`the database ran ${last} meanwhile, which comes after it`))
+      | _ => ()
+      }
+      try Sql.executeMultiple(tx, `PUSHES`)
+      let pushed = try Sql.execute(tx, pushes, [Sql.Text(key)])
+      if pushed.rows != [[Sql.Int(0)]] {
+        return Error(refused("`hex db push` changed this database meanwhile"))
+      }
       try Sql.executeMultiple(tx, sql)
+      let _ = try Sql.execute(tx, record, row)
       Console.log("row\tran")
     }
     Ok()
+  })
+}
+
+// A push, `push\t<schema>\t<migrations that ran>\t<snapshot of the last push>`
+// and its SQL, unless the database no longer says the same: another run
+// came between. Prints `row\tchanged` then, and changes nothing.
+let pushOne = (db: Sql.t<'d>, head: string, sql: string): result<unit, Sql.sqlError> => {
+  let parts = head->String.split("\t")
+  let key = parts->Array.at(1)->Option.getOr("")
+  let one = if lite { "?" } else { "$1" }
+  let names = (sql: string, tx: Sql.t<'d>): result<string, Sql.sqlError> => {
+    let found = try Sql.execute(tx, sql, [Sql.Text(key)])
+    Ok(found.rows->Array.map(row => row->Array.map(text)->Array.join(""))->Array.join(","))
+  }
+  changing(db, tx => {
+    try Sql.executeMultiple(tx, `PUSHES`)
+    let ran = try names(
+      `select "name" from "hex_migrations" where "schema" = ${one} order by "name"`,
+      tx,
+    )
+    let pushed = try names(`select "snapshot" from "hex_push" where "schema" = ${one}`, tx)
+    if Some(ran) == parts->Array.at(2) && Some(pushed) == parts->Array.at(3) {
+      Sql.executeMultiple(tx, sql)
+    } else {
+      Console.log("row\tchanged")
+      Ok()
+    }
   })
 }
 
@@ -1323,6 +1528,9 @@ let section = (db: Sql.t<'d>, part: string): result<unit, Sql.sqlError> => {
   let head = lines->Array.at(0)->Option.getOr("")
   if head->String.startsWith("migrate\t") {
     return migrateOne(db, head, sql)
+  }
+  if head->String.startsWith("push\t") {
+    return pushOne(db, head, sql)
   }
   switch head {
   | "run" => run(db, sql)
@@ -1346,7 +1554,10 @@ pub let main = (_args: array<string>): result<unit, string> => {
   | Error(e) => Console.log(`error\t${Sql.message(e)}`)
   | Ok(db) => {
     let mut failed = false
-    for part in job->String.split("\n--hex:next\n") {
+    let lines = job->String.split("\n")
+    let next = lines->Array.at(0)->Option.getOr("")
+    let sections = lines->Array.slice(1, lines->Array.length)->Array.join("\n")
+    for part in sections->String.split(`\n${next}\n`) {
       if !failed {
         switch section(db, part) {
         | Ok() => Console.log("done")
@@ -1376,6 +1587,14 @@ struct Ran {
     done: usize,
     rows: Vec<Vec<String>>,
     error: Option<String>,
+    /// Whether the section that failed may have been kept: the connection
+    /// was lost while it was committed.
+    unsure: bool,
+    /// Whether a statement of the section that failed ended its
+    /// transaction: a part of it may have been kept.
+    ended: bool,
+    /// Whether the connection was lost before the section was committed.
+    cut: bool,
 }
 
 impl Runner {
@@ -1387,9 +1606,10 @@ impl Runner {
             SchemaDialect::Sqlite => ("true", "Sqlite"),
         };
         let source = RUNNER
-            .replace("LITE", lite)
+            .replace("IS_LITE", lite)
             .replace("DRIVER", driver)
-            .replace("LOCK", MIGRATION_LOCK);
+            .replace("LOCK", MIGRATION_LOCK)
+            .replace("PUSHES", PUSH_TABLE);
         let dir = Path::new("target").join("db").join(dialect_key(dialect));
         let path = dir.join("hexdb.hex");
         let binary = dir.join("hexdb");
@@ -1405,17 +1625,21 @@ impl Runner {
             env!("CARGO_PKG_VERSION"),
             stamp_of(&source)
         );
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            failed(format!(
+                "cannot create `{}`: {}",
+                dir.display(),
+                cli::io_text(&e)
+            ))
+        })?;
+        // One at a time: another `hex db` in this package may be writing the
+        // program just now. Where the file system has no locks, as before.
+        let lock = std::fs::File::create(dir.join("lock"));
+        let _held = lock.and_then(|file| file.lock().map(|()| file));
         let fresh = binary.is_file()
             && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp)
             && std::fs::read_to_string(&path).is_ok_and(|s| s == source);
         if !fresh {
-            std::fs::create_dir_all(&dir).map_err(|e| {
-                failed(format!(
-                    "cannot create `{}`: {}",
-                    dir.display(),
-                    cli::io_text(&e)
-                ))
-            })?;
             let written = std::fs::write(&path, &source)
                 .and_then(|()| std::fs::remove_file(&stamp_path).or(Ok(())));
             if let Err(e) = written {
@@ -1458,6 +1682,9 @@ impl Runner {
             done: 0,
             rows: Vec::new(),
             error: Some(message),
+            unsure: false,
+            ended: false,
+            cut: false,
         };
         let temp = match cli::TempDir::new("hex-db") {
             Ok(temp) => temp,
@@ -1469,7 +1696,12 @@ impl Runner {
             }
         };
         let job_path = temp.path().join("job.sql");
-        if let Err(e) = std::fs::write(&job_path, job.join("\n--hex:next\n")) {
+        let mut next = "--hex:next".to_string();
+        while job.iter().any(|section| section.contains(&next)) {
+            next.push('+');
+        }
+        let job = format!("{next}\n{}", job.join(&format!("\n{next}\n")));
+        if let Err(e) = std::fs::write(&job_path, job) {
             return fail(format!("cannot write the job: {}", cli::io_text(&e)));
         }
         let binary = std::fs::canonicalize(&self.binary).unwrap_or(self.binary.clone());
@@ -1494,6 +1726,9 @@ impl Runner {
             done: 0,
             rows: vec![Vec::new()],
             error: None,
+            unsure: false,
+            ended: false,
+            cut: false,
         };
         let mut lines = stdout.split('\n');
         while let Some(line) = lines.next() {
@@ -1502,17 +1737,19 @@ impl Runner {
                 if let Some(rows) = ran.rows.last_mut() {
                     rows.push(first);
                 }
+            } else if line == "unsure" {
+                ran.unsure = true;
+            } else if line == "ended" {
+                ran.ended = true;
+            } else if line == "cut" {
+                ran.cut = true;
             } else if line == "done" {
                 ran.done += 1;
                 ran.rows.push(Vec::new());
             } else if let Some(message) = line.strip_prefix("error\t") {
                 let rest: Vec<&str> = lines.collect();
-                let mut message = message.to_string();
-                if !rest.is_empty() {
-                    message.push('\n');
-                    message.push_str(rest.join("\n").trim_end());
-                }
-                ran.error = Some(message);
+                let message = format!("{message}\n{}", rest.join("\n"));
+                ran.error = Some(message.trim_end().to_string());
                 break;
             }
         }
@@ -1522,6 +1759,7 @@ impl Runner {
                 "the program that reaches the database stopped: {}",
                 stderr.trim()
             ));
+            ran.unsure = true;
         }
         ran.rows.pop();
         ran
@@ -1575,6 +1813,7 @@ mod tests {
             default: None,
             checks: Vec::new(),
             references: None,
+            kind: None,
         }
     }
 

@@ -25,8 +25,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::inline::each_stmt;
 use crate::ir::{Conv, Function, Program, Stmt, Value};
-use crate::room::Room;
-use crate::target::Os;
 
 /// How large units are, in statements of the IR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,9 +76,6 @@ pub struct Units {
     /// The unit that has the C `main`, the storage of the top-level values
     /// and the coverage counters.
     pub main: usize,
-    /// The room for tail calls, for a target where they need it: see
-    /// [`Units::with_room`].
-    pub room: Option<Room>,
 }
 
 /// The symbol of each function of `program` in a `--release` build:
@@ -120,15 +115,7 @@ impl Units {
             symbols: symbols(program),
             shared: vec![false; count],
             main: 0,
-            room: None,
         }
-    }
-
-    /// These units with the room that the functions of `program` need for
-    /// their tail calls when it is for `os`: only Windows (D461).
-    pub fn with_room(mut self, program: &Program, os: Os) -> Units {
-        self.room = (os == Os::Windows).then(|| Room::of(program));
-        self
     }
 
     /// Cuts `program` into units.
@@ -312,6 +299,7 @@ mod tests {
             body,
             entry_cleanup: Vec::new(),
             borrowed: Vec::new(),
+            boxes: Vec::new(),
             parts: Vec::new(),
         }
     }

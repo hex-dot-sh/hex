@@ -1,0 +1,44 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let s = Shared.make([1])\nlet m = Shared.modify\nlet given = Shared.modify(s, ...)\nlet later = Shared.modify(s, _)\nlet set = (mut v: array<int>) => {\n  v = [2]\n  1\n}\nlet apply = (f, x) => f(x, set)\nlet passed = apply(Shared.modify, s)\nlet right = s->Shared.modify((mut v) => {\n  v = [2]\n  1\n})\n\"#)"
+---
+s: Shared.t<array<int>>
+m: (Shared.t<'a>, 'a => 'b) => 'b
+given: (array<int> => unit) => unit
+later: (array<int> => unit) => unit
+set: array<int> => int
+apply: (('a, array<int> => int) => 'b, 'a) => 'b
+passed: int
+right: int
+
+error: `Shared.modify` must be called directly
+ --> test.hex:2:9
+  |
+2 | let m = Shared.modify
+  |         ^^^^^^^^^^^^^ used here as a value
+  |
+  = help: it takes back what its closure changes, so the closure is written at the call, as in `s->Shared.modify((mut v) => ...)`
+
+error: `Shared.modify` must be called directly
+ --> test.hex:3:13
+  |
+3 | let given = Shared.modify(s, ...)
+  |             ^^^^^^^^^^^^^ used here as a value
+  |
+  = help: it takes back what its closure changes, so the closure is written at the call, as in `s->Shared.modify((mut v) => ...)`
+
+error: `Shared.modify` must be called directly
+ --> test.hex:4:13
+  |
+4 | let later = Shared.modify(s, _)
+  |             ^^^^^^^^^^^^^ used here as a value
+  |
+  = help: it takes back what its closure changes, so the closure is written at the call, as in `s->Shared.modify((mut v) => ...)`
+
+error: `Shared.modify` must be called directly
+  --> test.hex:10:20
+   |
+10 | let passed = apply(Shared.modify, s)
+   |                    ^^^^^^^^^^^^^ used here as a value
+   |
+   = help: it takes back what its closure changes, so the closure is written at the call, as in `s->Shared.modify((mut v) => ...)`

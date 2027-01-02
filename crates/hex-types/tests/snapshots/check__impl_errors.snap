@@ -22,13 +22,13 @@ error: `Describe` is implemented twice for `point`
    |
    = help: remove one of them: a program has one `impl` of a trait for a type
 
-error: `'b` is not a variable of the `impl`'s type
+error: `'b` is not a variable of this `impl`
   --> test.hex:24:29
    |
 24 | impl Describe for int where 'b: Show = {
-   |                             ^^ not in the type after `for`
+   |                             ^^ not in the type after `for`, nor in the trait's arguments
    |
-   = help: bound a variable of the type, or remove `'b` from `where`
+   = help: bound a variable that the `impl` has, or remove `'b` from `where`
 
 error: `Container` takes 1 type argument, but 0 were given
   --> test.hex:42:6

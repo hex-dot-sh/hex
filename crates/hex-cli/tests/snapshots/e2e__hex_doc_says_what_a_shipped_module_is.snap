@@ -101,7 +101,8 @@ let invalid = Env.Invalid([
 <p><code>load()</code> reads the environment into a configuration, a record with
 <code>@deriving(Json, Validate)</code> whose type comes from an annotation, and
 checks it (D156). A field is read from the variable of its name in upper
-snake case (<code>databaseUrl</code> from <code>DATABASE_URL</code>), an empty variable is not
+snake case (<code>databaseUrl</code> and <code>database_url</code> from <code>DATABASE_URL</code>), or of
+its key when it has a <code>@Json.key</code>; an empty variable is not
 set, and each value is read strictly from its text: an <code>int</code> as plain
 decimal within its range, a <code>float</code> as a JSON number that is finite, a
 <code>bool</code> as <code>true</code> or <code>false</code>, and a <code>string</code> as it is. A missing optional
@@ -151,6 +152,13 @@ type config = {
   @minLength(2) http2Name?: string,
   debug?: bool,
   mark?: note,
+}
+
+@deriving(Json, Validate)
+type named = {
+  databaseURL: string,
+  pool_size?: int,
+  @Json.key(&quot;appPort&quot;) @min(1) port: int,
 }
 
 let shown = (vars: array&lt;(string, string)&gt;): string =&gt; {
@@ -210,6 +218,23 @@ shown([
   (&quot;DATABASE_URL&quot;, &quot;https://db&quot;),
   (&quot;MARK&quot;, &quot;syntax&quot;),
 ]) == &quot;environment: invalid JSON at line 1, column 2: bad&quot;
+
+let names: result&lt;named, Env.loadError&gt; = Env.withVars(
+  [(&quot;DATABASE_URL&quot;, &quot;db&quot;), (&quot;POOL_SIZE&quot;, &quot;4&quot;), (&quot;APP_PORT&quot;, &quot;80&quot;)],
+  () =&gt; Env.load(),
+)
+switch names {
+| Ok(c) =&gt; c == {databaseURL: &quot;db&quot;, pool_size: 4, port: 80}
+| Error(_) =&gt; false
+}
+let low: result&lt;named, Env.loadError&gt; = Env.withVars(
+  [(&quot;DATABASE_URL&quot;, &quot;db&quot;), (&quot;APP_PORT&quot;, &quot;0&quot;)],
+  () =&gt; Env.load(),
+)
+switch low {
+| Ok(_) =&gt; false
+| Error(e) =&gt; `${e}` == &quot;environment: APP_PORT: must be at least 1&quot;
+}
 
 let rows: result&lt;array&lt;config&gt;, Env.loadError&gt; = Env.withVars([], () =&gt;
   Env.load()

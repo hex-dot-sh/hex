@@ -18,12 +18,18 @@ hex-lsp = { path = "../hex-lsp" }
 hex-runtime = { package = "hex-runtime-core", path = "../hex-runtime" }
 # Reads the symbols of a profiled binary (T139); already in the tree
 # through Cranelift.
-object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std"] }
+object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "coff", "std", "unaligned"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
+# Finds the mark in the library of a native crate (D487); already in the
+# tree through `regex`.
+memchr = "2.8"
 # `snapshot.json` of `hex db` (T183); already in the tree through
 # `hex-lsp`.
 serde_json = "1.0.157"
+# The `Cargo.toml` of a native crate (D493); already in the tree through the
+# runtime.
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
 # The doc comments of `hex doc` are Markdown (DOC6, D211 (e)): the same
 # version and dialect as `Markdown` in the runtime, without its `html`
 # feature, which would add a crate; the HTML is written in `doc.rs`.

@@ -123,7 +123,14 @@ type ending = bool => result<unit, sqlError>
 /**
 A database, as a driver gives it: the dialect of its SQL (`"sqlite"`, `"postgres"`), and its
 functions. `begin` gives the same functions on one connection inside a
-transaction, and how to end it (`true` to commit). `beginMigration`, which
+transaction, and how to end it (`true` to commit). It is ended with `false`
+also when its task was cancelled, and a wait stops a cancelled task: so a
+driver then closes the connection, or gives it back to its `Sql.Pool` with
+`~broken=true`, rather than ask the server to roll back, and wait for its
+answer before it gives the connection back. What `begin` asks the server
+over a connection of the pool, and the commit, it asks in
+`Sql.Pool.guard`, which gives the connection back when the task is
+cancelled there. `beginMigration`, which
 a driver may leave out, is `begin` for a migration that changes tables:
 SQLite's turns foreign keys off on its connection and checks them all
 before it commits, as SQLite's documentation for changing a table says.
@@ -168,7 +175,7 @@ pub let execute = (
 ): result<resultSet, sqlError> => db.execute(sql, args, named->Option.getOr([]))
 
 /**
-`executeMultiple(db, sql)` runs several statements with no arguments, such as a schema, as Turso's `executeMultiple`.
+`executeMultiple(db, sql)` runs several statements with no arguments, such as a schema, as Turso's `executeMultiple`. When one fails, Postgres keeps none of them and SQLite keeps those before it, unless they run in `Sql.transaction`.
 
 ## Examples
 
@@ -187,26 +194,28 @@ pub let executeMultiple = (db: t<'d>, sql: string): result<unit, sqlError> =>
 
 // `transaction` begun by `begin`: `db.begin`, or `db.beginMigration` for
 // `Query.migrate` (T228).
+@runsHere(1)
 pub(package) let transactionWith = (
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   f: t<'d> => result<'a, 'e>,
-): result<result<'a, 'e>, sqlError> => {
+): result<result<'a, 'e>, sqlError> => Task.steady(() => {
   let (tx, finish) = try begin()
-  switch Task.isolate(() => f(tx)) {
-  | Ok(Ok(v)) => {
+  // Ended here too when `f` panics or is cancelled: a `tx` that `f` kept
+  // somewhere would otherwise hold the database's lock.
+  let outcome = Task.undoing(() => f(tx), () => {
+    let _ = finish(false)
+  })
+  switch outcome {
+  | Ok(v) => {
     try finish(true)
     Ok(Ok(v))
   }
-  | Ok(Error(e)) => {
+  | Error(e) => {
     try finish(false)
     Ok(Error(e))
   }
-  | Error(failure) => {
-    let _ = finish(false)
-    panic(failure.message)
   }
-  }
-}
+})
 
 /**
 `isConflict(e)` tells whether `e` is a conflict between transactions that run at once, which the transaction that got it may run again: `SQLITE_BUSY_SNAPSHOT` in the package `turso` (D198), and a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. `Sql.transaction(~retries)` runs again on it.
@@ -237,7 +246,9 @@ let conflicted = (r: result<'a, sqlError>): bool =>
   }
 
 /**
-`transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
+`transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error`, panics (the panic goes on) or its task is cancelled.
+
+The database given to `f` works until the transaction ends; its statements run one at a time, also when several tasks send them. Use it, not `db`, for every statement in `f`: `db` takes another connection of the pool, which may be one that never comes. In Postgres, a statement stopped before its answer came, by a `Task.timeout` inside `f`, spoils the transaction: the statements after it give `Connection`, and nothing is committed.
 
 A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Postgres in `repeatable read` that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
 
@@ -278,6 +289,7 @@ switch Sqlite.connect("sqlite::memory:") {
 }
 ```
 */
+@runsHere(1)
 pub let transaction = (
   db: t<'d>,
   f: t<'d> => result<'a, 'e>,
@@ -372,25 +384,76 @@ Connections shared by tasks, at most `max` open at once: for a driver
 that opens connections of its own, such as `Postgres`.
 */
 pub opaque type pool<'c> = {
-  slots: Channel.sender<option<'c>>,
-  free: Channel.receiver<option<'c>>,
+  // A place for each connection that may be open. Who holds a connection
+  // has taken a place first, so no more than `max` are ever open.
+  places: Channel.sender<unit>,
+  freed: Channel.receiver<unit>,
+  // The open connections that no one holds; the channel knows which are out.
+  // One is here before its place is given back, so whoever has a place then
+  // finds it.
+  idle: Channel.sender<'c>,
+  unheld: Channel.receiver<'c>,
   connect: () => result<'c, sqlError>,
 }
 
 /** The functions on a pool: `make`, `connect`, `release` and `use`. */
 pub module Pool = {
+  // `connect`, for code that is steady already.
+  let take = (p: pool<'c>): result<'c, sqlError> => {
+    let _ = p.freed->Channel.receive
+    switch p.unheld->Channel.borrow {
+    | Some(c) => Ok(c)
+    | None =>
+      switch Task.undoing(p.connect, () => p.places->Channel.send(())) {
+      | Ok(c) => Ok(p.idle->Channel.lend(c))
+      | Error(e) => {
+        p.places->Channel.send(())
+        Error(e)
+      }
+      }
+    }
+  }
+
+  // `release`, for code that is steady already. It never waits: there is
+  // room for what was taken.
+  let give = (p: pool<'c>, c: 'c, ~broken: bool): unit => {
+    if !(p.idle->Channel.giveBack(c, ~keep=!broken)) {
+      panic("Sql.Pool.release: this connection was given back already, or is not of this pool")
+    }
+    p.places->Channel.send(())
+  }
+
+  // Takes the open connections that no one holds out of the pool, for the
+  // caller to close. It waits for nothing, so a cancelled task ends it too.
+  pub(package) let drain = (p: pool<'c>): array<'c> => Task.steady(() => {
+    let mut taken = []
+    while p.freed->Channel.borrow != None {
+      let idle = p.unheld->Channel.borrow
+      switch idle {
+      | Some(c) => {
+        let _ = p.idle->Channel.giveBack(c, ~keep=false)
+        taken->Array.push(c)
+      }
+      | None => ()
+      }
+      let _ = p.places->Channel.giveBack((), ~keep=true)
+      if Option.isNone(idle) { break }
+    }
+    taken
+  })
+
   /**
   `make(~max, connect)` returns a pool that opens a connection with `connect` when no open one is free, up to `max`, and otherwise waits for one.
 
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=2, () => Ok(1))
-Sql.Pool.connect(pool) == Ok(1)
-switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
-| Error(p) => p.message == "Sql.Pool.make: ~max is 0; a pool needs at least 1"
-| Ok(_) => false
-}
+  let pool = Sql.Pool.make(~max=2, () => Ok(1))
+  Sql.Pool.connect(pool) == Ok(1)
+  switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
+  | Error(p) => p.message == "Sql.Pool.make: ~max is 0; a pool needs at least 1"
+  | Ok(_) => false
+  }
   ```
   */
   @stores(0)
@@ -398,9 +461,13 @@ switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
     if max < 1 {
       panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)
     }
-    let (slots, free) = Channel.bounded(max)
-    for _ in 1 to max { slots->Channel.send(None) }
-    {slots, free, connect}
+    // As many as could be open: a host has fewer ports, and a larger `max`,
+    // as for no limit, would only fill the memory.
+    let most = Math.min(max, 100_000)
+    let (places, freed) = Channel.bounded(most)
+    for _ in 1 to most { places->Channel.send(()) }
+    let (idle, unheld) = Channel.bounded(most)
+    {places, freed, idle, unheld, connect}
   }
 
   /**
@@ -409,87 +476,87 @@ switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-Sql.Pool.connect(pool) == Ok("conn")
-let down = Sql.Pool.make(~max=1, () => Error(Sql.Connection("down")))
-Sql.Pool.connect(down) == Error(Sql.Connection("down"))
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  Sql.Pool.connect(pool) == Ok("conn")
+  let down = Sql.Pool.make(~max=1, () => Error(Sql.Connection("down")))
+  Sql.Pool.connect(down) == Error(Sql.Connection("down"))
   ```
   */
-  pub let connect = (p: pool<'c>): result<'c, sqlError> => {
-    let mut slot = None
-    for s in p.free {
-      slot = Some(s)
-      break
-    }
-    switch slot {
-    | Some(Some(c)) => Ok(c)
-    | _ =>
-      switch p.connect() {
-      | Ok(c) => Ok(c)
-      | Error(e) => {
-        p.slots->Channel.send(None)
-        Error(e)
-      }
-      }
-    }
-  }
+  pub let connect = (p: pool<'c>): result<'c, sqlError> =>
+    Task.steady(() => take(p))
 
   /**
-  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again.
+  `release(p, c, ~broken=?)` gives back a connection from `connect`, as `client.release(err)`: with `broken=true` it is dropped, and the next one is opened again. A connection is given back once, to its own pool, and not used after that: `use` sees to it. A second `release` panics while `c` is free, or when no connection is in use. Otherwise the pool takes `c` for a changed copy of one in use, or for the one that another task was given since.
 
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-let c = Sql.Pool.connect(pool)->Result.getOr("")
-Sql.Pool.release(pool, c)
-Sql.Pool.connect(pool) == Ok("conn")
-let fresh = Sql.Pool.make(~max=1, () => Ok("again"))
-let held = Sql.Pool.connect(fresh)->Result.getOr("")
-Sql.Pool.release(fresh, held, ~broken=true)
-Sql.Pool.connect(fresh) == Ok("again")
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  let c = Sql.Pool.connect(pool)->Result.getOr("")
+  Sql.Pool.release(pool, c)
+  Sql.Pool.connect(pool) == Ok("conn")
+  let fresh = Sql.Pool.make(~max=1, () => Ok("again"))
+  let held = Sql.Pool.connect(fresh)->Result.getOr("")
+  Sql.Pool.release(fresh, held, ~broken=true)
+  Sql.Pool.connect(fresh) == Ok("again")
+  Sql.Pool.release(fresh, "again")
+  Task.isolate(() => Sql.Pool.release(fresh, "again"))->Result.isError == true
   ```
   */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
-    if broken->Option.getOr(false) {
-      p.slots->Channel.send(None)
-    } else {
-      p.slots->Channel.send(Some(c))
-    }
+    Task.steady(() => give(p, c, ~broken=broken->Option.getOr(false)))
 
   /**
-  `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, or panicked, is dropped; the next one is opened again.
+  `guard(p, c, f)` runs `f`, which uses the connection `c` from `connect`, and returns what it gives; `c` stays in use. When `f` panics or its task is cancelled in it, `c` is given back first, as `release` with `~broken=true` does. It is for the `begin` of a driver and the commit of its transaction, which wait for a server while no `use` holds the connection.
 
   ## Examples
 
   ```hex
-let pool = Sql.Pool.make(~max=1, () => Ok(10))
-Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
-Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
-Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("lost"))
-Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
+  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+  let c = Sql.Pool.connect(pool)->Result.getOr("")
+  Sql.Pool.guard(pool, c, () => 7) == 7
+  Task.isolate(() => Sql.Pool.guard(pool, c, () => panic("lost")))->Result.isError == true
+  Sql.Pool.connect(pool) == Ok("conn")
   ```
   */
+  @runsHere(2)
+  pub let guard = (p: pool<'c>, c: 'c, f: () => 'a): 'a =>
+    Task.steady(() => Task.undoing(f, () => give(p, c, ~broken=true)))
+
+  /**
+  `use(p, f)` runs `f` with a connection of the pool, then gives it back. A connection whose call failed with `Connection`, panicked or was cancelled is dropped; the next one is opened again.
+
+  ## Examples
+
+  ```hex
+  let pool = Sql.Pool.make(~max=1, () => Ok(10))
+  Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
+  Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
+  Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("lost"))
+  Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
+  ```
+  */
+  @runsHere(1)
   pub let use = (
     p: pool<'c>,
     f: 'c => result<'a, sqlError>,
-  ): result<'a, sqlError> => {
-    let held = try connect(p)
-    switch Task.isolate(() => f(held)) {
-    | Ok(Error(Connection(m))) => {
-      release(p, held, ~broken=true)
+  ): result<'a, sqlError> => Task.steady(() => {
+    let held = try take(p)
+    let outcome = Task.undoing(
+      () => f(held),
+      () => give(p, held, ~broken=true),
+    )
+    switch outcome {
+    | Error(Connection(m)) => {
+      give(p, held, ~broken=true)
       Error(Connection(m))
     }
-    | Ok(outcome) => {
-      release(p, held)
+    | outcome => {
+      give(p, held, ~broken=false)
       outcome
     }
-    | Error(failure) => {
-      release(p, held, ~broken=true)
-      panic(failure.message)
     }
-    }
-  }
+  })
 }
 
 /**

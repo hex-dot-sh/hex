@@ -32,7 +32,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   on panic dec v12, v17
   v21: unit = call Main.each(v17, v20)
   dec v17
-  v22: i64 = field v12.0
+  v22: i64 = unbox v12
   dec v12
   v23: obj = construct #0()
   return v23
@@ -194,7 +194,7 @@ fn Main.main.closure@11:13(v0: obj, v2: i64) -> unit {
     inc v1
     dec v0
   }
-  v3: i64 = field v1.0
+  v3: i64 = unbox v1
   on panic dec v1
   v4: i64 = add v3, v2 at 11:32
   store v1.0 = v4

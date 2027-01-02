@@ -122,7 +122,8 @@ Char.isAlphanumeric('-') == false
 pub let isAlphanumeric: char => bool
 /**
 `isWhitespace(c)` returns whether `c` is white space (Unicode
-White_Space), as `String.trim` removes.
+White_Space). `String.trim` follows JS instead, which differs for two
+characters: it also removes U+FEFF, and leaves U+0085.
 
 ## Examples
 

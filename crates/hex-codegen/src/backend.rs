@@ -61,6 +61,7 @@ use crate::ir::{
     Table, TableId, Ty, Value, VarId,
 };
 use crate::key::{self, Keyed, Ref};
+use crate::wide::Param;
 use stored::{Name, Stored};
 
 /// Where the tag of a variant object is.
@@ -179,6 +180,7 @@ fn build_on(
         globals: Vec::new(),
         tables: Vec::new(),
         runtime: HashMap::new(),
+        wide_orders: HashMap::new(),
         bytes: HashMap::new(),
         no_reuse: None,
         uses: Vec::new(),
@@ -362,14 +364,19 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags
         .set("enable_llvm_abi_extensions", "true")
         .map_err(|e| e.to_string())?;
-    // A stack on Windows grows page by page as it is touched, so a large
-    // frame touches each of its pages in order (D398).
-    if target.os == Os::Windows {
-        flags
-            .set("enable_probestack", "true")
-            .and_then(|()| flags.set("probestack_strategy", "inline"))
-            .map_err(|e| e.to_string())?;
-    }
+    // A large frame touches the stack at each step of this many bytes, so
+    // none passes the guard below the stack untouched (D428). A stack on
+    // Windows grows page by page as it is touched, so there it is each of
+    // the frame's pages (D398).
+    let step = match target.os {
+        Os::Windows => 4 << 10,
+        _ => task::PROBE_STEP,
+    };
+    flags
+        .set("enable_probestack", "true")
+        .and_then(|()| flags.set("probestack_strategy", "inline"))
+        .and_then(|()| flags.set("probestack_size_log2", &step.ilog2().to_string()))
+        .map_err(|e| e.to_string())?;
     let isa = if target.native {
         cranelift_native::builder().map_err(|e| e.to_string())?
     } else {
@@ -393,6 +400,8 @@ struct Backend {
     cover: Option<DataId>,
     /// The runtime functions declared so far, by symbol.
     runtime: HashMap<&'static str, ClifFunc>,
+    /// Those whose parameters go in another order ([`Backend::wide_order`]).
+    wide_orders: HashMap<&'static str, Vec<Option<usize>>>,
     /// Read-only bytes for panic messages and file names.
     bytes: HashMap<String, DataId>,
     /// The static object a token with no memory is (T84), once used.
@@ -742,13 +751,37 @@ impl Backend {
         } else {
             Conv::C
         };
-        let signature = self.signature(params, ret, &[], conv);
+        let mut signature = self.signature(params, ret, &[], conv);
+        if conv == Conv::C {
+            if let Some(order) = self.wide_order(&signature) {
+                let given = std::mem::take(&mut signature.params);
+                (signature.params).extend(order.iter().map(|at| match at {
+                    Some(at) => given[*at],
+                    None => AbiParam::new(types::I64),
+                }));
+                self.wide_orders.insert(symbol, order);
+            }
+        }
         let id = self
             .module
             .declare_function(symbol, Linkage::Import, &signature)
             .map_err(|e| e.to_string())?;
         self.runtime.insert(symbol, id);
         Ok(id)
+    }
+
+    /// The order to give Cranelift the parameters of the C function
+    /// `signature` in, if not their own ([`crate::wide`]).
+    fn wide_order(&self, signature: &Signature) -> Option<Vec<Option<usize>>> {
+        let arm64 = self.module.isa().name() == "aarch64";
+        // On Apple's a pair may start at an odd register.
+        let even = arm64 && signature.call_conv != CallConv::AppleAarch64;
+        let params = signature.params.iter().map(|p| match p.value_type {
+            types::I128 => Param::Wide,
+            ty if ty.is_int() => Param::Int,
+            _ => Param::Float,
+        });
+        crate::wide::order(&params.collect::<Vec<_>>(), arm64, even)
     }
 
     /// `x op y` on numbers of type `ty`; integer operations panic at `at`
@@ -1315,7 +1348,7 @@ impl Backend {
                 .iter()
                 .filter_map(|p| emit.get(&mut b, *p))
                 .collect();
-            emit.budget_check(&mut b, &held, None);
+            emit.budget_check(&mut b, &held, Charge::One);
         }
         emit.block(&mut b, &function.body);
         if !emit.done {
@@ -1481,26 +1514,26 @@ impl Emit<'_> {
     /// At the start of a function and of every loop round: counts down the
     /// task's budget in the header at the start of its region, and lets
     /// other tasks run when it is spent (D30, T63). A task that was
-    /// cancelled meanwhile releases `held` and unwinds (T69). It counts
-    /// one, or the `rounds` of the chunk a `for` loop is about to run
-    /// (T197).
-    fn budget_check(
-        &mut self,
-        b: &mut FunctionBuilder,
-        held: &[ClifValue],
-        rounds: Option<ClifValue>,
-    ) {
+    /// cancelled meanwhile releases `held` and unwinds (T69). What it
+    /// counts is `charge`.
+    fn budget_check(&mut self, b: &mut FunctionBuilder, held: &[ClifValue], charge: Charge) {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
         let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
         let at = task::header_field(task::BUDGET_AT);
         let budget = b.ins().load(types::I64, flags, last, at);
-        let left = match rounds {
-            Some(rounds) => b.ins().isub(budget, rounds),
-            None => b.ins().iadd_imm_s(budget, -1),
+        let left = match charge {
+            Charge::One | Charge::Chunks(_) => b.ins().iadd_imm_s(budget, -1),
+            Charge::Rounds(n) => {
+                let rounds = self.get(b, n).expect("a number of rounds");
+                b.ins().isub(budget, rounds)
+            }
+            Charge::Free | Charge::Look => budget,
         };
-        b.ins().store(flags, left, last, at);
+        if left != budget {
+            b.ins().store(flags, left, last, at);
+        }
         let spent = b.ins().icmp_imm_s(IntCC::SignedLessThan, left, 0);
         let (preempt, next) = (b.create_block(), b.create_block());
         b.ins().brif(spent, preempt, &[], next, &[]);
@@ -1672,6 +1705,7 @@ impl Emit<'_> {
         symbol: &str,
         args: &[ClifValue],
     ) -> Option<ClifValue> {
+        debug_assert!(!self.backend.wide_orders.contains_key(symbol));
         let f = self
             .backend
             .module
@@ -1755,7 +1789,7 @@ impl Emit<'_> {
             }
             Stmt::Shape(..) => {}
             Stmt::Cover(index) => self.cover(b, *index),
-            Stmt::Free(var) => {
+            Stmt::Free(var, _) => {
                 let object = self.get(b, *var).expect("an object");
                 self.call_runtime(b, "hex_free", &[object]);
             }
@@ -1848,11 +1882,7 @@ impl Emit<'_> {
                 if self.function.conv == Conv::Hex && *charge != Charge::Free {
                     let held: Vec<ClifValue> =
                         held.iter().filter_map(|v| self.get(b, *v)).collect();
-                    let rounds = match charge {
-                        Charge::Rounds(n) => self.get(b, *n),
-                        _ => None,
-                    };
-                    self.budget_check(b, &held, rounds);
+                    self.budget_check(b, &held, *charge);
                 }
                 self.loops.push((exit, next));
                 self.done = false;
@@ -2009,7 +2039,14 @@ impl Emit<'_> {
                     .backend
                     .module
                     .declare_func_in_func(self.backend.runtime[symbol], b.func);
-                let args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                let mut args: Vec<_> = args.iter().filter_map(|a| self.get(b, *a)).collect();
+                if let Some(order) = self.backend.wide_orders.get(symbol) {
+                    let given = std::mem::take(&mut args);
+                    args.extend(order.iter().map(|at| match at {
+                        Some(at) => given[*at],
+                        None => b.ins().iconst(types::I64, 0),
+                    }));
+                }
                 let call = b.ins().call(f, &args);
                 b.inst_results(call).first().copied()
             }
@@ -2107,7 +2144,7 @@ impl Emit<'_> {
                 Some(object)
             }
             Value::Reset(_) => unreachable!("expanded by rc"),
-            Value::Emptied(object) => {
+            Value::Emptied(object, _) => {
                 let object = self.get(b, *object).expect("an object");
                 let none = b.ins().iconst(pointer, 0);
                 b.ins().store(flags, none, object, DROP_OFFSET);
@@ -2156,12 +2193,16 @@ impl Emit<'_> {
                 }
                 Some(element)
             }
-            Value::Field(object, slot) | Value::Peek(object, slot) => {
+            Value::Field(object, _) | Value::Peek(object, _) | Value::Unbox(object) => {
+                let slot = match value {
+                    Value::Field(_, slot) | Value::Peek(_, slot) => *slot,
+                    _ => 0,
+                };
                 let object = self.get(b, *object).expect("an object");
                 let t = clif_type(ty, pointer)?;
-                let offset = FIELDS_OFFSET + 8 * *slot as i32;
+                let offset = FIELDS_OFFSET + 8 * slot as i32;
                 let field = b.ins().load(t, flags, object, offset);
-                if ty == Ty::Obj && matches!(value, Value::Field(..)) {
+                if ty == Ty::Obj && !matches!(value, Value::Peek(..)) {
                     // The variable owns a new reference (see `Value::Field`).
                     self.call_runtime(b, "hex_inc", &[field]);
                 }
@@ -2325,4 +2366,22 @@ pub fn symbols(program: &Program) -> Vec<String> {
             None => symbol_name(index, &function.name),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_large_frame_touches_the_guard_below_the_stack() {
+        // D428: a frame larger than the guard would pass it untouched and
+        // write over the stack of another task.
+        for name in ["aarch64-macos", "x86_64-linux"] {
+            let target = Target::parse(name).expect(name);
+            let isa = isa_for(Opt::None, target).unwrap();
+            let flags = isa.flags();
+            assert!(flags.enable_probestack(), "{name}");
+            assert_eq!(1 << flags.probestack_size_log2(), task::PROBE_STEP);
+        }
+    }
 }

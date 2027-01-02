@@ -1,0 +1,70 @@
+// What a query writes itself, and what the database fills in: a number or a
+// string of `Query.map`, which nothing beside it in the SQL gives a type,
+// read as it is and compared by the queries after it; and the time a row was
+// made, by which the row is found again. `alone` prints the same lines on
+// SQLite (`e2e.rs`) and on PostgreSQL (`package.rs`, through
+// `scripts/postgres.sh`), where one program runs it on both.
+
+@deriving(Query.Table)
+@name("entries")
+type entry = {
+  @primary id: int,
+  half: float,
+  @defaultNow at: Date.t,
+}
+
+type made = {id: int, rate: float, big: int, name: string, gone: option<int>}
+
+type dated = {id: int, half: float, ended?: Date.t, stage: option<int>, hidden: bool}
+
+// As the derive writes them (`hex db generate`).
+pub let postgresTables =
+  "drop table if exists \"entries\"; create table \"entries\" (\"id\" bigint not null primary key, \"half\" double precision not null, \"at\" timestamptz(3) not null default now())"
+
+pub let sqliteTables =
+  "drop table if exists \"entries\"; create table \"entries\" (\"id\" integer not null primary key, \"half\" real not null, \"at\" text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))"
+
+pub let alone = (db: Sql.t<'d>, tables: string): result<array<string>, Sql.sqlError> => {
+  try db->Sql.executeMultiple(tables)
+  let mut found = (0, 0, 0)
+  for id in 1 to 20 {
+    let Some(row) = try db->Query.first(Query.insert(entries, {id, half: 0.5})) else {
+      return Ok(["no row"])
+    }
+    let at = row.at
+    let count = (q: Query.query<entry>) => db->Query.first(q->Query.count)->Result.map(n => n->Option.getOr(0))
+    let (same, after, until) = found
+    found = (
+      same + (try count(entries->Query.filter(e => e.id == id && e.at == at))),
+      after + (try count(entries->Query.filter(e => e.id == id && e.at > at))),
+      until + (try count(entries->Query.filter(e => e.id == id && e.at <= at))),
+    )
+  }
+  let one = entries->Query.filter(e => e.id == 1)
+  let read = try db->Query.all(one->Query.map(e => (e.half, 0.5, -0.25, 3, "a", true)))
+  let mapped = one->Query.map((e): made => {id: e.id, rate: 0.1, big: 3000000, name: "B", gone: None})
+  let rates = try db->Query.all(mapped->Query.filter(m => m.rate * 3.0 > 0.3))
+  let bigs = try db->Query.all(mapped->Query.filter(m => m.big * 3000000 > 5)->Query.map(m => m.big))
+  // The same, with a query of a value around them.
+  let chosen = if Array.length(read) > 0 { mapped } else { mapped->Query.take(0) }
+  let outer = try db->Query.all(chosen->Query.filter(m => m.rate * 3.0 > 0.3 && m.big * 3000000 > 5))
+  let gone = try db->Query.all(chosen->Query.filter(m => m.gone == None)->Query.map(m => m.id))
+  // `B` is before `a` by its bytes, and after it in English.
+  let first = try db->Query.all(chosen->Query.filter(m => m.name < "a")->Query.map(m => m.name))
+  let given = "B"
+  let some = one->Query.map((e): made => {id: e.id, rate: 0.1, big: 1, name: given, gone: Some(2)})
+  let named = try db->Query.all(some->Query.filter(m => m.name < "a" && m.gone == Some(2))->Query.map(m => m.name))
+  // A date that the query writes is none is one all the same.
+  let dated = entries->Query.map((e): dated => {id: e.id, half: e.half, ended: ?None, stage: Some(1), hidden: false})
+  let none = try db->Query.all(dated->Query.filter(d => d.id == 1))
+  let taken = try db->Query.all(dated->Query.filter(d => d.id == 1)->Query.take(3)->Query.filter(d => d.id == 1))
+  // Keys that are the same in every row leave the order to the ones before.
+  // SQLite worked them out as 1 and 0, and read the 1 as the first column.
+  let last = Query.sortBy(dated, d => d.id, Query.Desc)->Query.filter(d => d.id <= 3)
+  let some = try db->Query.all(last->Query.sortBy(d => Option.isSome(d.stage), Query.Asc)->Query.map(d => d.id))
+  let isNone = try db->Query.first(last->Query.sortBy(d => d.stage != None, Query.Desc)->Query.map(d => d.id))
+  let both = try db->Query.all(last->Query.sortBy(d => d.hidden && d.half > 0.0, Query.Asc)->Query.map(d => d.id))
+  let less = try db->Query.all(entries->Query.filter(e => e.id <= 3)->Query.sortBy(e => e.id, Query.Desc)->Query.sortBy(e => e.id < 2, Query.Desc)->Query.map(e => e.id))
+  let sorted = `${some} ${isNone} ${both} ${less}`
+  Ok([`${found}`, `${read}`, `${rates}`, `${bigs}`, `${outer}`, `${gone}`, `${first}`, `${named}`, `${none}`, `${taken}`, sorted])
+}

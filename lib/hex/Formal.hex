@@ -3703,8 +3703,13 @@ let incomplete = (r: report<'s, 'a, 'e>): string =>
     `Not complete: only ${r.covered} was checked, so statuses and steps past it may be missing.`
   }
 
-// A text in a cell of a Markdown table.
-let cell = (text: string): string => text->String.replaceAll("|", "\\|")
+// A text in a cell of a Markdown table, which is one line.
+let cell = (text: string): string =>
+  text
+  ->String.replaceAll("|", "\\|")
+  ->String.replaceAll("\u{d}\n", " ")
+  ->String.replaceAll("\n", " ")
+  ->String.replaceAll("\u{d}", " ")
 
 // The text of one cell of `table`: the statuses a step went to, in the
 // order first met, then the errors it was rejected with, in the order of
@@ -4644,8 +4649,12 @@ pub(package) let moduleAt = (at: string): string => {
   } else {
     name
   }
-  let n = String.length(stem)
-  `${stem->String.unsafeSlice(0, 1)->String.toUpperCase}${stem->String.unsafeSlice(1, n)}`
+  // Only a letter of ASCII is raised, which is one byte.
+  switch stem->String.slice(0, 1) {
+  | Some(first) =>
+    `${first->String.toUpperCase}${stem->String.unsafeSlice(1, String.length(stem))}`
+  | None => stem
+  }
 }
 
 // A move: a status, an action constructor and a status, for a step

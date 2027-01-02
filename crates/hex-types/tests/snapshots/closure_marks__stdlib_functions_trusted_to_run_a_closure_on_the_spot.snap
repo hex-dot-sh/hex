@@ -1,0 +1,36 @@
+---
+source: crates/hex-types/tests/closure_marks.rs
+expression: "out.join(\"\\n\")"
+---
+core/Array.hex.sort 1: native: `Array.toSorted`, written in Hex, does it and calls the closure
+core/Constructors.hex.find 1: native: the compiler puts the closure's body there for each constructor
+core/Constructors.hex.list 0: native: the compiler puts the closure's body there for each constructor
+core/Constructors.hex.match 1: native: the compiler puts the closure's body there for each constructor
+core/Fields.hex.build 0: native: the compiler puts the closure's body there for each field
+core/Fields.hex.fold 2: native: the compiler puts the closure's body there for each field
+core/Fields.hex.list 0: native: the compiler puts the closure's body there for each field
+core/Fields.hex.map 1: native: the compiler puts the closure's body there for each field
+core/Fields.hex.tryBuild 0: native: the compiler puts the closure's body there for each field
+core/Map.hex.update 3: native: `Map.updated`, written in Hex, does it and calls the closure
+core/Shared.hex.givesBack 0: native: gives the closure itself; `Shared.modify` calls it at once
+core/Task.hex.runCaught 0: native: `hex_task_isolate` calls it on this task, and catches it
+core/Task.hex.runScope 0: native: `hex_task_scope` calls it on this task, then waits for the others
+core/Task.hex.runSteady 0: native: `hex_task_steady` calls it on this task, and catches it
+core/Task.hex.runTimed 0: native: `hex_task_timeout` calls it on this task; the alarm holds only the scope
+hex/Crypto.hex.seededRun 1: native: `hex_crypto_seeded_run` calls it once in a scope with the seed
+hex/Env.hex.varsRun 1: native: `hex_env_vars_run` calls it once in a scope with the variables
+hex/Fs.hex.memoryRun 1: native: `hex_fs_memory_run` calls it once in a scope with the files
+hex/Http.hex.mockRun 1: native: `hex_http_mock_run` calls it once in a scope with the answers
+hex/Log.hex.collectRun 1: native: `hex_log_collect_run` calls it once in a scope with the collector
+hex/Process.hex.mockRun 1: native: `hex_process_mock_run` calls it once in a scope with the programs
+hex/Query.hex.filter 1: native: never called: the compiler makes SQL of its body
+hex/Query.hex.find 1: native: never called: the compiler makes SQL of its body
+hex/Query.hex.map 1: native: never called: the compiler makes SQL of its body
+hex/Query.hex.sortBy 1: native: never called: the compiler makes SQL of its body
+hex/Query.hex.update 1: native: never called: the compiler makes SQL of its body
+hex/Sql.hex.Pool.guard 2: @runsHere: its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`
+hex/Sql.hex.Pool.use 1: @runsHere: its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`
+hex/Sql.hex.transaction 1: @runsHere: its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`
+hex/Sql.hex.transactionWith 1: @runsHere: its body, followed by `hex_codegen::spot`: `Task.steady` and `Task.undoing`
+hex/Test.hex.runRaw 1: native: `hex_test_run` calls it once on this task, or drops it
+hex/Time.hex.fixedRun 1: native: `hex_time_fixed_run` calls it once in a scope with the clock

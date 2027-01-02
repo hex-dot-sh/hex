@@ -1,0 +1,21 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let f = () => {\n  for k in 1 to 2 {\n    while if k == 1 { break } else { false } { () }\n    while { continue } { () }\n    for _ in 1 to if k == 1 { break } else { 0 } { () }\n  }\n}\n\"#)"
+---
+f: () => unit
+
+error: `break` in the condition of a `while`
+ --> test.hex:3:23
+  |
+3 |     while if k == 1 { break } else { false } { () }
+  |                       ^^^^^ the condition is not inside the loop
+  |
+  = help: write `while true { ... }`, and use `break` in its body
+
+error: `continue` in the condition of a `while`
+ --> test.hex:4:13
+  |
+4 |     while { continue } { () }
+  |             ^^^^^^^^ the condition is not inside the loop
+  |
+  = help: write `while true { ... }`, and use `continue` in its body

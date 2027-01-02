@@ -1,0 +1,107 @@
+// Every function of `Crypto` that calls a library in C, near the end of a
+// task's stack (D429). The keys of 8192 and 1024 bits were made for this.
+let rec at = (depth: int, f: () => bool): bool =>
+  if depth == 0 { f() } else { at(depth - 1, f) == true }
+
+let fits = (depth: int, f: () => bool): bool =>
+  switch Task.isolate(() => at(depth, f)) {
+  | Ok(ok) => ok
+  | Error({message: "stack overflow"}) => false
+  | Error({message}) => panic(message)
+  }
+
+let deepest = (): int => {
+  let mut low = 0
+  let mut high = 1000000
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(middle, () => true) { low = middle } else { high = middle }
+  }
+  low
+}
+
+let hex = (text: string): bytes =>
+  Bytes.fromHex(text)->Result.getOr(Bytes.alloc(0))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let data = Bytes.fromString("hello")
+  let big = Bytes.alloc(100000)
+  let e = hex("010001")
+  let long = try Crypto.Rsa.publicKey(
+    ~n=hex(
+      "bb3c673b3930302ec5df37a0e9c246eea6e0d56c1b6564f157963b6d19202b7f4f7c868805b50e8d5551f15803e62bb127f9c9cbc675f5ef659e7165ef725795b601d5b90b2cf40e50e6249c6b13699aa4ac25e950344ce914d57ca787c3125f6f6b7b8d805b21d50d4def2c81f52cb93df7fa0d34a64bd61ba2cf675e65a4c57199d646c4e8c1c975cf7aa7657243202044dd7e12ede42567f0e053ffb84d9454dbdeb24fef88bfbf73410438df58201970f34cb948b7893f2f07439950af7ea35497ed83c97bcfe110688d33095ccaeffa96eb3b52d91480e269c9c383becf02e3706abf53d9ae6fb6c0c46feb938f72420ad67fdcf746122cc5725de4e0fc267feac8493442261b17b1325ba08c3d161bc4912f72f2acbecb40302c656eb356eb29e4a43cb046cc3f4e129304c1bbaa57215c68d3942dc1deff60e695fb5067e15a66ca82c8c3376ef6b3e8d287929e878cd922cb2aa954cfcee090914678cae99ad52141b3e467863d42e4478e8eba456d0c2fdf48b9747792cf0aaa24c37bfd78f6adb47520dd89a57839e4a2bb3a9a22db3e217e256f3bc8209e6b51dc850cfbdb4a7cab00043c92ba2a376b507d9f8d816c3388c2b50e40f4035de770cdc1c75cc82b82a9629f82944fcdd756650581710a37dfd7e60c398f876fc2086104fc60317cbccb8ca680059cdb1cf58a7a478e0bad1bc71dd27cc38b55b9e2be0649f006cccd4675b590ee6673ccc8b97777c4a3f2ff8ccd3c2788f60ecf5fbced35d65cb8d60543ccd9df829b3e7385379853d79630701424148bc20f1321e0efa6efbe39b190435903f75deba34931b6696f70ad3d805e7a52a1e5474bffb768a3f06a501ad5c592e49679208be34c5e73e8f8508c85c26793a905a995350e4bf7513235fc344c80461285a0c48251f8b9010ff4f6feb7b369bf4c7bc9bfe2e992476d3867fbcda768e75bbfeb60fe505b1fa4dce6f4f55db40cf25afb72ec0b07cc677f778c2096086b31c0ca600c39cb1434783d65e876ee32d8ca961808b1ed32248f360dc514333dde65e83abc5230450ad6ce387be8443252bdf196a883f9a293c6f136465eb7ea9adbe9492cb9f107c3c45ce9a8889a0461898c4e87d173791c18a06e63f33b78f9fa0124a36fc7248c2ba78e73534381d636a76d93055341b598992d2a315924130e55d507d5954ab882b9c91cd80a3fd6cd3295ab3087cbfb15b4351fa05aaae4cddd4e45571d7c04f1e05c0fb75afd1582e6de21db2bc45ffbef2ac8c667c67c9f6afaea9208d9d758fa3c93ae8d23a644c9851dcb61bc9a82f998a3dfc787fec35ba2812c2c5798314a627e1bb9b0f29100662cae8cd68b44efcca20878af1cd3f550e885ff64661f1adbada005607729489943e60b90ac425a3adc6165fecb7888227953baa90c488da022c30b2bd9cc6d45",
+    ),
+    ~e,
+  )
+  let longSign = hex(
+    "321d69a630b53fbe764b6bc2b5a652465b718df4947644022fb47431c8b0eff02a29580c5e5dade16fb6f5c0e18875fc1d90577487fd75ad0a0b24dc211586e8e62f6bb8b714729f5280c7459cb847c68afa748ddb8c520d2c361dbd97eed17c9a53276c621f44116fbc85ed6a2c1403dc42cecab47fb5c6f242e590824b2e5258784a54db2c36c61e6f53e6aaccd4fbf224c1cd103b055ac36a5b09d6f74a78af047719569d3987f265f387911461a1c48451d13bb2e8a88dae56bbcc3fe8d006a89131db69298f2f0ed3081027efa0fcd1513e0cb8790fd5ad9ea66cc8b739ae7ddb319745bc28f307ffd872c12fa3db81625bdd64838f7558f71272a4ee88010aca5a18d3f6260df5dc985df36875f7ccc9ea5dba043b4836ecd82bf3e129ac70677c0f0cf6d6c58e8c091b46e9d06abfb3171f675002ef8142d62ff1972be2bfb1d4d66bee7fdfd2830e511abe182df433c946ded0d8395196431de6832b4a096b87eba6c7abba44575a723335ddbc907cad139bbca643ad7b2462c884a3b8e1fa92632567ccbeea222ca0b009adbc73a9ca79c35c6c01483d842c19cf08cd2ef239f0706163ca52bc9b39e89a22f505324b9b3172e2e13153f69db8a1713a14341ff1ff378b197da1d4f8c6e52f8a6ba7b1090a7efa635ad63c39346abd0f2bfe8a20ffa189d72df40b7d3ff3b2249adab0978e03ce93b08ed4ee107e0323342351f18fd88635ee85a416631cb6e974b371ddc4a049ffd68224738fc24a1de0c7aff73ff35ace90f9f0c080a443c389b539dd67378f91a856666ea25f74802d8d33d806caf3245a57b5d92d5454947ff4f7874b03131edad243152c883bd0448dd12349fe2a86f0f6ae0bf0139be8de83ee3e805db6e88381298a771c523a975810d67efc154a8b36650eac56dca5d7bc6884899be65090dc940a56ad046019f152e8338f0a6386824a5d11ae85743b9c715724b9cf6aa3623748fccae00816c73cbb706d350f9af969dc98a02d17d03420d5df45bd0e1ed6c8524229e5932ed40a73a4263346fcbb137848efbeb1e13c6fddadccad6ccbe69d13cae97254fb96bb999d092c232ab199640dd2150ac0d7b5cf9ae6f83bb1ff85cf231980cf5a22e7c00ad77391aa03f20baafca540ab72eb8d288d82b5ff3c441c8e3abebf5d129106e97224506a04f923a0b0787e849c625cbfae65d0e7da874a7953fc5c6a41e4c7c205b18630b2a57f6df40d9f4a7d956447cf050b304e329b241e5db8221ff6e84dbafd4d3312659980df3479bbd391a32d42bc110d6b461b22c3e9a151a07d900e84080b42ab5bb6d7084e9c3102dd35112ca2a2336649b378e480cdc9e92705477d8e2a951bd4dd59c2837374972783019417cec2e6808569128aa2acbf7d3a87394e7a410edbbe1147ed3ec8cdf9ba7391c112b52fdf69550a08",
+  )
+  let short = try Crypto.Rsa.legacyPublicKey(
+    ~n=hex(
+      "f3c9dbb059b793e981279061e953b6290b6963a32497916f19733a20344efc75cf7a7faeb02eebf3d44783668ddac4fab9fb414f81be0d9875e5ac5bf0bd7f3a3d9f420775af4a2e82826d9df54c4302410ecd6531f91e9e29949410610f3e349128aea54f4b7f39f85a5058d54f306ae92185aae92f53e4010f27ea67a3b8b5",
+    ),
+    ~e,
+  )
+  let shortSign = hex(
+    "3a96a294c8578c20a8855038c4d13d698e36bf9ea40a495a9684cdd2dbd9402930938c745c256a9637f70f0c94e780d2b479122431f9a304c9b9888280932fd5e089f5552f92108418050b33a1ebf84af166ce1303cbd45c57798f5e26be9cb7637001a16f9903a0fb65476c0f08318cfb2699713d9f164406ddd7bc9fe76a49",
+  )
+  let ed = Crypto.ed25519KeyPair()
+  let edSign = Crypto.sign(ed.privateKey, data)
+  let p = Crypto.P256.keyPair()
+  let pSign = Crypto.P256.sign(p.privateKey, data)
+  let pDer = Crypto.P256.privateKeyBytes(p.privateKey)
+  let pRaw = Crypto.P256.publicKeyBytes(p.publicKey)
+  let edRaw = Crypto.privateKeyBytes(ed.privateKey)
+  let key = Crypto.generateKey()
+  let sealed = Crypto.seal(key, big)
+  let cases: array<(string, () => bool)> = [
+    ("sha256", () => Crypto.sha256(big)->Bytes.length == 32),
+    ("sha512", () => Crypto.sha512(big)->Bytes.length == 64),
+    ("hmac", () => Crypto.hmacSha512(data, big)->Bytes.length == 64),
+    (
+      "pbkdf2",
+      () =>
+        Crypto.pbkdf2Sha256(data, data, ~iterations=10, ~length=100)
+        ->Bytes.length
+          == 100,
+    ),
+    ("random", () => Crypto.randomBytes(1000)->Bytes.length == 1000),
+    ("uuid", () => Crypto.uuid()->String.length == 36),
+    ("seal", () => Crypto.seal(key, big)->Bytes.length > 100000),
+    ("unseal", () => Crypto.unseal(key, sealed) == Ok(big)),
+    (
+      "ed pair",
+      () =>
+        Crypto.ed25519KeyPair().privateKey->Crypto.privateKeyBytes->Bytes.length
+          > 0,
+    ),
+    ("ed private", () => Crypto.ed25519PrivateKey(edRaw)->Result.isOk),
+    ("ed sign", () => Crypto.sign(ed.privateKey, data)->Bytes.length == 64),
+    ("ed verify", () => Crypto.verify(ed.publicKey, data, edSign)),
+    (
+      "p256 pair",
+      () =>
+        Crypto.P256.keyPair().privateKey
+        ->Crypto.P256.privateKeyBytes
+        ->Bytes.length
+          > 0,
+    ),
+    ("p256 private", () => Crypto.P256.privateKey(pDer)->Result.isOk),
+    ("p256 public", () => Crypto.P256.publicKey(pRaw)->Result.isOk),
+    (
+      "p256 sign",
+      () => Crypto.P256.sign(p.privateKey, data)->Bytes.length == 64,
+    ),
+    ("p256 verify", () => Crypto.P256.verify(p.publicKey, data, pSign)),
+    ("rsa 8192", () => Crypto.Rsa.verify(long, data, longSign)),
+    ("rsa 1024", () => Crypto.Rsa.verify(short, data, shortSign)),
+  ]
+  let end = deepest()
+  for (name, f) in cases {
+    // From 0 to some 100 KB away from the end.
+    let fit = Array.fromInitializer(60, i => i)
+    ->Array.filter(i => fits(end - i * 20, f))
+    Console.log(`${name} ${f()} ${Array.length(fit) > 30}`)
+  }
+  Ok()
+}

@@ -1,7 +1,7 @@
 // Calls at the end of a function never grow the stack, also when what is called
-// takes more than the function itself: on Windows all but four parameters go on
-// the stack (D461). What each function does besides keeps LLVM from putting one
-// into the other.
+// takes more than the function itself: on Windows only four parameters have a
+// register, and LLVM cannot make more room on the stack there (D461). What each
+// function does besides keeps LLVM from putting one into the other.
 let rec few = (n: int, seen: array<string>): int =>
   if n == 0 {
     Array.length(seen)

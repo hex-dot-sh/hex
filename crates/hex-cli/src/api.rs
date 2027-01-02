@@ -159,6 +159,11 @@ fn here(wanted: &Wanted) -> ExitCode {
         .and_then(|text| manifest::parse(text.trim_start_matches('\u{feff}')).ok())
         .map(|parsed| parsed.version)
         .unwrap_or_default();
+    // A contract may have types of the package's crate.
+    if let Err(message) = crate::native::write_bindings(Path::new("."), &pkg.mounts.deps) {
+        eprintln!("hex api: {message}");
+        return ExitCode::from(FAILED);
+    }
     let src = PathBuf::from("src");
     let found = match contracts(&src, &pkg.mounts) {
         Ok(found) => found,

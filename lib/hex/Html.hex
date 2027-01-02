@@ -11,7 +11,8 @@
 //
 // Rendering escapes `&`, `<`, `>`, `"` and `'` in text and attribute
 // values. In `script` and `style`, whose text is not HTML, `text` is
-// written as it is, but `</` becomes `<\/`, so it cannot end the element.
+// written as it is, but what a parser would take for a tag or a comment
+// there gets a `\`, so it cannot end the element or make it go on (`guarded`).
 
 /***
 HTML pages as values. An element is a function of its attributes and its
@@ -89,6 +90,11 @@ let voidNames = [
   "wbr",
 ]
 
+// The elements whose contents a parser does not read as those of others.
+let parsedNames = [
+  "script", "style", "textarea", "pre", "listing", "svg", "math",
+]
+
 // Whether `name` can be an element's name: a letter, then letters, digits
 // and `-`, as custom elements have them.
 let validTag = (name: string): bool => {
@@ -132,7 +138,9 @@ pub let node = (
     }
     Void(lower, attributes)
   } else {
-    Element(name, attributes, children)
+    // What `emit` looks for by name, in whatever case it was written.
+    let own = parsedNames->Array.includes(lower)
+    Element(if own { lower } else { name }, attributes, children)
   }
 }
 
@@ -1214,29 +1222,128 @@ let push = (
   }
 }
 
-// The HTML of `node` after `parts`; `script` says the text is in a
-// `script` or `style`.
+// What the elements around a node are to a parser. In `Svg` and `Math`, a
+// `script` or `style` is an element like any other, whose text is HTML:
+// until an element that holds HTML again. In one of `math` that does, a few
+// names are still of `Math` (`Token`), and an `svg` in its `annotation-xml`
+// is one of SVG (`Annotation`).
+type around = Page | Svg | Math | Token | Annotation
+
+let inside = (name: string, attrs: array<Attr.t>, place: around): around => {
+  // The first `encoding`, which is the one a parser keeps.
+  let encoding = (): string =>
+    attrs
+    ->Array.filterMap(Attr.parts)
+    ->Array.find(((key, _)) => key->String.toLowerCase == "encoding")
+    ->Option.flatMap(((_, value)) => value)
+    ->Option.getOr("")
+    ->String.toLowerCase
+  if place == Page && name != "svg" && name != "math" { return Page }
+  switch (place, name->String.toLowerCase) {
+  | (Page | Token | Annotation, "svg") => Svg
+  | (Page | Token, "math") | (Token, "mglyph" | "malignmark") => Math
+  | (Page | Token, _) | (Svg, "foreignobject" | "desc" | "title") => Page
+  | (Svg, _) => Svg
+  | (Math | Annotation, "mi" | "mo" | "mn" | "ms" | "mtext") => Token
+  | (Math | Annotation, "annotation-xml") =>
+    switch encoding() {
+    | "text/html" | "application/xhtml+xml" => Page
+    | _ => Annotation
+    }
+  | (Math | Annotation, _) => Math
+  }
+}
+
+// How many bytes after a `<` in a `script`, or a `style` with `css`, are read
+// as something other than text: an end tag, or in a `script` the `<!--` and
+// `<script` after which its own `</script>` does not end it. Every `</` is
+// one, also where no parser ends the element there.
+let markup = (after: string, css: bool): int => {
+  let starts = (word: string): bool => {
+    let head = after->String.slice(0, String.length(word))
+    head->Option.getOr("")->String.toLowerCase == word
+  }
+  if starts(if css { "/style" } else { "/script" }) {
+    if css { 6 } else { 7 }
+  } else if starts("/") {
+    1
+  } else if css {
+    0
+  } else if starts("!--") {
+    3
+  } else if starts("script") {
+    6
+  } else {
+    0
+  }
+}
+
+// The contents of a `script` or `style`, where `&lt;` is no `<`. The first
+// byte after the `<` of any `markup` is written as an escape, which means the
+// byte itself in a string of JavaScript, of JSON and of CSS: `<\/script`,
+// `<\u0021--`, `<\u0073cript`. A byte in `fixed`, which `raw` wrote, stays as
+// it is, and the next one that `text` wrote is taken.
+let guarded = (contents: string, fixed: array<(int, int)>, css: bool): string => {
+  if !contents->String.includes("<") { return contents }
+  let free = (i: int): bool => !fixed->Array.some(((a, b)) => i >= a && i < b)
+  let parts = contents->String.split("<")
+  let mut out = parts->Array.unsafeGet(0)
+  let mut open_ = String.length(out) // where the `<` before `part` is
+  for part in parts->Array.slice(1, Array.length(parts)) {
+    let size = markup(part, css)
+    let mut k = 0
+    while k < size && !free(open_ + 1 + k) { k = k + 1 }
+    if k < size {
+      let c = part->String.unsafeSlice(k, k + 1)
+      let code = c->String.chars->Array.unsafeGet(0)->Char.codePoint
+      let hex = Int.toString(code, ~radix=16)
+      let escape = if c == "/" { "\\/" } else if css { `\\${hex} ` } else { `\\u00${hex}` }
+      let before = part->String.unsafeSlice(0, k)
+      let after = part->String.unsafeSlice(k + 1, String.length(part))
+      out = `${out}<${before}${escape}${after}`
+    } else if size > 1 && free(open_) {
+      out = `${out}${if css { "\\3c " } else { "\\u003c" }}${part}`
+    } else {
+      out = `${out}<${part}`
+    }
+    open_ = open_ + 1 + String.length(part)
+  }
+  out
+}
+
+// Whether what `nodes` write first is a line break of a `text`; `None` when
+// they write nothing.
+let rec breaksFirst = (nodes: array<t>): option<bool> => {
+  for node in nodes {
+    switch node {
+    | Text("") | Raw("") => ()
+    | Text(s) => return Some(s->String.startsWith("\n") || s->String.startsWith("\u{d}"))
+    | Fragment(children) => {
+      let first = breaksFirst(children)
+      if first != None { return first }
+    }
+    | _ => return Some(false)
+    }
+  }
+  None
+}
+
+// The HTML of `node` after `parts`.
 let rec emit = (
   parts: array<string>,
   size: int,
   node: t,
-  script: bool,
+  place: around,
   out: sink,
 ): (array<string>, int) =>
   switch node {
-  | Text(s) =>
-    push(
-      parts,
-      size,
-      if script { s->String.replaceAll("</", "<\\/") } else { escapeText(s) },
-      out,
-    )
+  | Text(s) => push(parts, size, escapeText(s), out)
   | Raw(s) => push(parts, size, s, out)
   | Fragment(children) => {
     let mut state = (parts, size)
     for child in children {
       let (p, n) = state
-      state = emit(p, n, child, script, out)
+      state = emit(p, n, child, place, out)
     }
     state
   }
@@ -1245,15 +1352,62 @@ let rec emit = (
   | Element(name, attrs, children) => {
     let opening = `<${name}${attributeText(attrs)}>`
     let mut state = push(parts, size, opening, out)
-    let inner = name == "script" || name == "style"
-    for child in children {
+    let html = place == Page || place == Token
+    if html && (name == "script" || name == "style") {
+      let (contents, fixed) = together(children, "", [])
       let (p, n) = state
-      state = emit(p, n, child, inner, out)
+      state = push(p, n, guarded(contents, fixed, name == "style"), out)
+    } else {
+      // A parser leaves out a line break right after these tags.
+      let drops = name == "pre" || name == "listing" || name == "textarea" && html
+      if drops && breaksFirst(children) == Some(true) {
+        let (p, n) = state
+        state = push(p, n, "\n", out)
+      }
+      let within = inside(name, attrs, place)
+      for child in children {
+        let (p, n) = state
+        state = emit(p, n, child, within, out)
+      }
     }
     let (p, n) = state
     push(p, n, `</${name}>`, out)
   }
   }
+
+// The contents of a `script` or `style` after `before`, as one text, and
+// from where to where they are not a `text` of the program.
+and together = (
+  nodes: array<t>,
+  before: string,
+  fixed: array<(int, int)>,
+): (string, array<(int, int)>) => {
+  let mut contents = before
+  let mut others = fixed
+  for node in nodes {
+    switch node {
+    | Text(s) => contents = `${contents}${s}`
+    | Fragment(children) => {
+      let (all, places) = together(children, contents, others)
+      contents = all
+      others = places
+    }
+    | other => {
+      let start = String.length(contents)
+      contents = `${contents}${whole(other)}`
+      others->Array.push((start, String.length(contents)))
+    }
+    }
+  }
+  (contents, others)
+}
+
+// The HTML of `node` as one text.
+and whole = (node: t): string => {
+  let out = {flush: _ => (), limit: Int.maxValue}
+  let (parts, _) = emit([], 0, node, Page, out)
+  parts->Array.join("")
+}
 
 let doctype = (node: t): string =>
   switch node {
@@ -1264,16 +1418,21 @@ let doctype = (node: t): string =>
 /**
 `toString(node)` returns the HTML of `node`, as a browser reads it. A page whose root is `html` starts with `<!DOCTYPE html>`.
 
+A browser does not unescape the text of a `script` or a `style`, so a `text` in one is written as it is, but for what would end the element there or make it go on: `</`, and in a `script` `<!--` and `<script` too. The character after the `<` becomes an escape, `<\/` or `<\u0021--`, which means the same in a string of JavaScript, of JSON and of CSS.
+
 ## Examples
 
 ```hex
 Html.div([], [Html.text("x")])->Html.toString == "<div>x</div>"
 Html.html([], [])->Html.toString->String.startsWith("<!DOCTYPE html>") == true
+let name = Json.string("</script><script>")
+let script = Html.script([], [Html.text(`let name = ${Json.print(name)}`)])
+script->Html.toString == "<script>let name = \"<\\/script><\\u0073cript>\"</script>"
 ```
 */
 pub let toString = (node: t): string => {
   let out = {flush: _ => (), limit: Int.maxValue}
-  let (parts, _) = emit([doctype(node)], 0, node, false, out)
+  let (parts, _) = emit([doctype(node)], 0, node, Page, out)
   parts->Array.join("")
 }
 
@@ -1282,7 +1441,7 @@ pub let toString = (node: t): string => {
 // (T129).
 pub(package) let stream = (node: t, flush: string => unit): unit => {
   let out = {flush, limit: 16384}
-  let (parts, _) = emit([doctype(node)], 0, node, false, out)
+  let (parts, _) = emit([doctype(node)], 0, node, Page, out)
   flush(parts->Array.join(""))
 }
 
@@ -2910,7 +3069,10 @@ pub module Css = {
   for, as `ReactDOM.Style.unsafeAddProp` does. Neither can leave its
   declaration: the name keeps only letters, digits, `-` and `_`, and the
   value loses `;`, `{`, `}`, `<`, `\`, line breaks, and a `*` right after a
-  `/`, which would start a comment. A name left empty writes nothing.
+  `/`, which would start a comment. A `(`, a `[` or a quote that the value
+  leaves open is closed at its end, as CSS does at the end of a style sheet,
+  and a `)` or `]` that closes nothing is left out. A name left empty writes
+  nothing.
 
   ## Examples
 
@@ -2921,6 +3083,9 @@ pub module Css = {
   let bad = Html.Css.empty->Html.Css.unsafe("color", "red; }</style>")
   let html = Html.div([Html.css(bad)], [])->Html.toString
   html == "<div style=\"color: red /style&gt;\"></div>"
+  let wide = Html.Css.empty->Html.Css.unsafe("width", "calc(1px + (2px")
+  let html = Html.div([Html.css(wide)], [])->Html.toString
+  html == "<div style=\"width: calc(1px + (2px))\"></div>"
   ```
   */
   pub let unsafe = (css: t, name: string, value: string): t => {
@@ -3023,21 +3188,110 @@ pub module Css = {
     }
   }
 
+  // Whether the byte `n` can be in a word of CSS: a letter, a digit, `-`,
+  // `_`, or a part of a character past ASCII.
+  let isWord = (n: int): bool =>
+    n >= 97 && n <= 122
+      || n >= 65 && n <= 90
+      || n >= 48 && n <= 57
+      || n == 45
+      || n == 95
+      || n >= 128
+
+  // What a `(` starts: an address without quotes when the word before it is
+  // `url`, else a block. `Unclear` is what CSS has read in both ways:
+  // `u+26url(`, once a range of characters and then an address, and now a
+  // number with its unit and then a block; and `url` right after a character
+  // past ASCII, some of which are no longer part of a word.
+  type opening = Block | Address | Unclear
+
+  // The byte at `i`, or a space where there is none. Not a closure in the
+  // function below: with one, a constant `Html.css` would be computed again
+  // at each use in a release build.
+  let byteAt = (bytes: bytes, i: int): int => bytes->Bytes.get(i)->Option.getOr(32)
+
+  let openingAfter = (text: string): opening => {
+    let lower = text->String.toLowerCase
+    if !lower->String.endsWith("url") { return Block }
+    let bytes = Bytes.fromString(lower)
+    let mut i = Bytes.length(bytes) - 4
+    let mut before = bytes->byteAt(i)
+    // `#url` is a color or an id, and `@url` the name of a rule.
+    if before == 35 || before == 64 { return Block }
+    // CSS reads a NUL as a character past ASCII (U+FFFD).
+    if before >= 128 || before == 0 { return Unclear }
+    if !isWord(before) { return Address }
+    while before >= 48 && before <= 57 || before >= 97 && before <= 102 || before == 45 {
+      i = i - 1
+      before = bytes->byteAt(i)
+    }
+    if before == 43 { Unclear } else { Block }
+  }
+
   // `text` without what could end its declaration or its rule: `;`, `{`,
-  // `}`, `<`, `\`, line breaks, and a `*` right after a `/`.
+  // `}`, `<`, `\`, line breaks, and a `*` right after a `/`. What it opens
+  // it closes too: a parser reads from a `(`, a `[` or a quote on to its end,
+  // over any `;` and `}`, so one left open is closed after the text, as a
+  // parser does at the end of a style sheet, and a `)` or `]` that closes
+  // nothing is left out. An address without quotes, `url(a.png)`, goes on to
+  // the next `)` whatever is before it: a quote or a `(` in one makes it
+  // nothing, and is left out.
   let filtered = (text: string): string => {
     let mut out = ""
     let mut slash = false
+    // What closes what is open, the innermost first; the quote of the string
+    // `c` is in, or 0; whether it is in an address without quotes; and
+    // whether it is after `url(`, where a quote would say it is not.
+    let mut closing = ""
+    let mut quote = 0
+    let mut address = false
+    let mut starts = false
     for c in text->String.chars {
       let n = Char.codePoint(c)
       let ends = n == 59 || n == 123 || n == 125 || n == 60 || n == 92
       let breaks = n == 10 || n == 13 || n == 12
-      if !(ends || breaks || n == 42 && slash) {
+      let mut keeps = !(ends || breaks || n == 42 && slash)
+      if keeps && starts && n != 32 && n != 9 {
+        starts = false
+        address = n != 34 && n != 39
+      }
+      if !keeps {
+        ()
+      } else if address {
+        if n == 41 {
+          address = false
+          closing = closing->String.unsafeSlice(1, String.length(closing))
+        } else {
+          keeps = n != 34 && n != 39 && n != 40
+        }
+      } else if quote != 0 {
+        if n == quote { quote = 0 }
+      } else if n == 34 || n == 39 {
+        quote = n
+      } else if n == 40 {
+        let opens = openingAfter(out)
+        starts = opens == Address
+        keeps = opens != Unclear
+        if keeps { closing = `)${closing}` }
+      } else if n == 91 {
+        closing = `]${closing}`
+      } else if n == 41 || n == 93 {
+        keeps = closing->String.startsWith(`${c}`)
+        if keeps {
+          closing = closing->String.unsafeSlice(1, String.length(closing))
+        }
+      }
+      if keeps {
         out = `${out}${c}`
         slash = n == 47
       }
     }
-    out
+    if quote == 34 {
+      out = `${out}"`
+    } else if quote == 39 {
+      out = `${out}'`
+    }
+    `${out}${closing}`
   }
 
   // `text` as a CSS string, quoted: `"`, `\` and what is not printable
@@ -3101,9 +3355,7 @@ pub module Css = {
     let mut ok = count > 0 && !name->String.startsWith("--")
     let mut i = 0
     while ok && i < count {
-      let n = bytes->Bytes.get(i)->Option.getOr(0)
-      let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
-      ok = letter || n >= 48 && n <= 57 || n == 45 || n == 95 || n >= 128
+      ok = isWord(bytes->Bytes.get(i)->Option.getOr(0))
       i = i + 1
     }
     ok

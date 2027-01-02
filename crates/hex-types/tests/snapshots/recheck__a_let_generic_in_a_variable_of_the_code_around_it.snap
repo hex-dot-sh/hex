@@ -1,0 +1,11 @@
+---
+source: crates/hex-types/tests/recheck.rs
+expression: program.reports()
+---
+error: internal error: the types of this program do not agree
+ --> test.hex:3:7
+  |
+3 |   let again = () => x
+  |       ^^^^^ this is generic in `'a`, which is one type in the code around it
+  |
+  = help: this is a bug in Hex, not in your program: please report it with the code that shows it

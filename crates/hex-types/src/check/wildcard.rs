@@ -300,7 +300,7 @@ impl Checker<'_> {
     }
 
     /// `ty` with transparent aliases expanded.
-    fn unfold_alias(&self, ty: &Type) -> Type {
+    pub(super) fn unfold_alias(&self, ty: &Type) -> Type {
         let mut ty = ty.clone();
         for _ in 0..64 {
             let Type::Con(TyCon::Named(id), args) = &ty else {

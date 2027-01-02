@@ -1,0 +1,14 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+gzip true true
+gunzip true true
+brotli true true
+toml true true
+regex true true
+true
+the group at index 250 is inside 250 others; Hex regexes nest at most 250 groups
+the group at index 250 is inside 250 others; Hex regexes nest at most 250 groups
+Ok(true)
+Error({message: "a TOML value nests more than 500 levels deep"})

@@ -212,6 +212,44 @@ fn main_returning_an_error_exits_with_1() {
 }
 
 #[test]
+fn main_needs_no_annotations() {
+    // `pub let main = _ => ...`, as the reference writes it, was refused, and
+    // one whose error type nothing decides was an internal error.
+    let print = "Console.log(\"ran\")\n  ";
+    for (i, (main, status, stderr)) in [
+        (format!("_ => {{\n  {print}Ok()\n}}"), 0, ""),
+        (
+            format!("(_: array<string>) => {{\n  {print}Ok()\n}}"),
+            0,
+            "",
+        ),
+        (
+            format!("args => {{\n  {print}Error(args)\n}}"),
+            1,
+            "error: [\"a\"]\n",
+        ),
+        (
+            format!("_ => {{\n  {print}let n = try Error(7)\n  Console.log(n + 1)\n  Ok()\n}}"),
+            1,
+            "error: 7\n",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ran = run(
+            &format!("main_{i}"),
+            &format!("pub let main = {main}\n"),
+            &["a"],
+        );
+        assert_eq!(
+            (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+            (status, "ran\n", stderr)
+        );
+    }
+}
+
+#[test]
 fn errors_stop_the_build() {
     let dir = workdir("broken");
     let file = dir.join("broken.hex");
@@ -260,6 +298,80 @@ fn modules_from_other_files() {
     let run = run_file(&dir, &file, &[]);
     assert_eq!(run.stdout, "from a module\n");
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn the_file_of_an_opaque_type_uses_its_impls_too() {
+    // Only an alias is its representation in its own file, and only where
+    // the code says the type: a record has nothing behind it, and a
+    // function over `'a` takes the `impl` as in any other file. Both ran
+    // the machine's `+` on an object before, and crashed.
+    let dir = workdir("own_file_impls");
+    std::fs::write(
+        dir.join("money.hex"),
+        r#"pub opaque type t = array<int>
+pub let make = (v: int): t => [v]
+let list = (a: t): array<int> => a
+impl Num for t = {
+  let add = (a, b) => [(list(a)[0] ?? 0) + (list(b)[0] ?? 0)]
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Show for t = { let show = a => `money ${list(a)[0] ?? 0}` }
+pub let double = (x: 'a): 'a where 'a: Num => x + x
+pub let text = (x: 'a): string where 'a: Show => `${x}`
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        r#"opaque type point = {x: int}
+impl Num for point = {
+  let add = (a, b) => {x: a.x + b.x}
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => {x: -a.x}
+}
+opaque type inner = point
+let raw = (a: inner): point => a
+opaque type n = int
+impl Show for n = { let show = _ => "n" }
+impl Num for n = {
+  let add = (a, b) => 100
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+let double = (x: 'a): 'a where 'a: Num => x + x
+let text = (x: 'a): string where 'a: Show => `${x}`
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Money.text(Money.double(Money.make(2))))
+  let a: point = {x: 1}
+  Console.log((a + a).x)
+  Console.log((-a).x)
+  let b: inner = {x: 4}
+  Console.log(raw(b + b).x)
+  let k: n = 5
+  Console.log(`${k} ${text(k)}`)
+  let same: int = k + k
+  let other: int = double(k)
+  Console.log(`${same} ${other}`)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        "money 4\n2\n-1\n8\n5 n\n10 100\n"
+    );
 }
 
 /// Builds `file` in `dir` and runs it; the directory is kept.
@@ -611,6 +723,664 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         "(2, 30, Some(\"x\"))\n(4, 6, 2, 3)\n([2, 2], [1, 1])\n(102, \"x+y\", Some([1]))\n"
     );
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_mut_parameter_set_once_still_has_the_value_it_came_with() {
+    // The passes that look for a variable set once took a `mut` parameter
+    // set once in the body for a copy of what it is set to. A `--release`
+    // build then read the new fields before they were set (8 for 708, and
+    // -1 for 7837), every build kept the first value for ever, and `p = p`
+    // or a loop with `p = next` stopped the compiler itself.
+    let source = r#"type r = {a: int, b: int}
+type rec list = End | Item({text: string, next: list})
+
+let sum = (xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  n
+}
+let record = (mut p: r, xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  let before = p.a
+  let q = {a: 5 + n, b: 6}
+  p = q
+  before * 100 + p.a
+}
+let maybe = (mut p: r, xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  if n > 10 { p = {a: n, b: 6} }
+  p.a
+}
+let pair = (mut p: (int, int), xs: array<int>): int => {
+  let mut n = 0
+  xs->Array.forEach(x => { n = n + x })
+  let (a, b) = p
+  p = (n, a)
+  let (c, d) = p
+  a * 1000 + b * 100 + c * 10 + d
+}
+let length = (mut at: list): int => {
+  let mut n = 0
+  while at != End {
+    switch at {
+    | Item({next}) => {
+      at = next
+      n = n + 1
+    }
+    | End => ()
+    }
+  }
+  n
+}
+let other = (mut p: array<string>, q: array<string>): int => {
+  let n = p->Array.length
+  p = q
+  n * 10 + p->Array.length
+}
+let swapped = (mut p: array<string>, mut q: array<string>): int => {
+  p = q
+  q = p
+  p->Array.length + q->Array.length
+}
+let same = (mut p: array<string>): array<string> => {
+  p = p
+  p
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${record({a: 7, b: 8}, [1, 2])}`)
+  Console.log(`${maybe({a: 7, b: 8}, [1, 2])} ${maybe({a: 7, b: 8}, [10, 2])}`)
+  Console.log(`${pair((7, 8), [1, 2])}`)
+  let items = Item({text: `first of ${2}`, next: Item({text: `last of ${2}`, next: End})})
+  Console.log(`${length(items)}`)
+  let one = [`one string of ${3}`]
+  Console.log(`${other([`a string of ${1}`, "b"], one)} ${swapped([`a string of ${1}`], one)}`)
+  let mut mine = same([`a string of ${sum([1, 2])}`])
+  mine = mine
+  Console.log(`${mine} ${one}`)
+  Ok()
+}
+"#;
+    let ran = run("mut_param_set_once", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "708\n7 12\n7837\n2\n21 2\n[\"a string of 3\"] [\"one string of 3\"]\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn many_128_bit_numbers_go_to_a_function() {
+    // On x86-64 the third goes on the stack, where LLVM 19 counts more bytes
+    // of arguments in the caller than the callee removes: with `--release`
+    // the program crashed after a few calls.
+    let source = r#"let mix = (a: i128, b: i16, c: i128, d: i128, xs: array<i128>): (i128, i16, i128) => {
+  let mut sum = a
+  for x in xs { sum = sum + x * c }
+  for x in xs { sum = sum + x * d }
+  if sum > 1000i128 { panic("too large") }
+  (sum, b, d)
+}
+let relay = (n: int, xs: array<i128>): (i128, i16, i128) =>
+  mix(1i128, I16.fromInt(n)->Option.getOr(0i16), 2i128, 170141183460469231731687303715884105i128 % 7i128, xs)
+let shown = (n: int, xs: array<i128>): string => {
+  let first = relay(n, xs)
+  let again = relay(n + 1, xs)
+  `${first} ${again}`
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut out: array<string> = []
+  for n in 1 to 3 { out->Array.push(shown(n, [3i128, 4i128])) }
+  Console.log(out->Array.join("\n"))
+  for n in 1 to 2 {
+    Console.log(switch Task.isolate(() => mix(5i128, 1i16, 9i128, 1i128, [1i128, 2i128])) {
+    | Ok(v) => `${n} ${v}`
+    | Error(_) => "panic"
+    })
+    Console.log(switch Task.isolate(() => mix(5i128, 1i16, 900i128, 1i128, [1i128, 2i128])) {
+    | Ok(v) => `${n} ${v}`
+    | Error(_) => "panic"
+    })
+  }
+  Ok()
+}
+"#;
+    let ran = run("many_128_bit_numbers", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "(50, 1, 5) (50, 2, 5)\n(50, 2, 5) (50, 3, 5)\n(50, 3, 5) (50, 4, 5)\n\
+             1 (35, 1, 1)\npanic\n2 (35, 1, 1)\npanic\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn a_shared_value_read_through_another_name_keeps_its_type() {
+    // The element type of `Shared.make([])` comes from a later use. An alias
+    // or a closure made before it once became generic: these stopped the
+    // build with an internal error, and at another type they compiled and
+    // read an `int` as a `string`.
+    let source = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let s = Shared.make([])
+  let t = s
+  let get = () => t->Shared.get
+  let _ = t->Shared.update(_ => ["a"])
+  Console.log(`${get()}`)
+
+  let (tx, rx) = Channel.bounded(4)
+  let send = x => tx->Channel.send(x)
+  let receive = () => rx->Channel.receive
+  send(7)
+  Console.log(`${receive()}`)
+
+  let mut xs = []
+  let before = xs
+  xs->Array.push(1.5)
+  Console.log(`${before} ${xs}`)
+  Ok()
+}
+"#;
+    let ran = run("mono_alias", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, "[\"a\"]\nSome(7)\n[] [1.5]\n", "")
+    );
+
+    let wrong = source.replace("Console.log(`${get()}`)", "let n: array<int> = get()");
+    let dir = workdir("mono_alias_wrong");
+    let file = dir.join("wrong.hex");
+    std::fs::write(&file, wrong).unwrap();
+    let output = hex_build(&dir, &file);
+    let (_, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("expected `array<int>`, found `array<string>`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_generic_let_that_takes_a_tuple_apart_is_made_for_each_type() {
+    // `none` once had one value for every type: read as an
+    // `option<string>` it gave an empty string for `s`, and the functions
+    // and arrays stopped the build with an internal error.
+    let source = r#"let (first, second) = (((a, _)) => a, ((_, b)) => b)
+let _ = []
+
+let pair = (y: 'a): (option<string>, array<'a>) => {
+  let (none, few, with) = (None, [y], x => (x, y))
+  let (_, b) = with(1)
+  let (_, c) = with("s")
+  (none, few->Array.concat([b, c]))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (none, n) = (None, 1)
+  Console.log(`${none->Option.getOr(5)} ${none->Option.getOr("s")} ${n}`)
+  let ((same, more), last) = ((x => x, []), "end")
+  Console.log(`${same(1.5)} ${same("t")} ${more->Array.concat([1])} ${last}`)
+  Console.log(`${first((1, "a"))} ${second((1, "a"))}`)
+  Console.log(`${pair("long enough for the heap")} ${pair(2i128)}`)
+  let both = (None, x => x)
+  let (gap, id) = both
+  Console.log(`${gap->Option.getOr(id("u"))} ${gap->Option.getOr(id(3))}`)
+  let _ = (a, b) => a + b
+  Ok()
+}
+"#;
+    let ran = run("tuple_let", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "5 s 1\n1.5 t [1] end\n1 a\n\
+             (None, [\"long enough for the heap\", \"long enough for the heap\", \
+             \"long enough for the heap\"]) (None, [2, 2, 2])\nu 3\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn what_is_read_from_a_captured_variable_stays_while_a_closure_changes_it() {
+    // The value of a `let mut` that a closure changes was read without a
+    // reference of its own, as the field of a record is, so a change
+    // meanwhile freed it or was seen in it: the first loops read freed
+    // memory, `each` and `closureFirst` printed `changed` as the second
+    // element, and in a debug build text that was no longer there.
+    let source = r#"let show = (e: string, k: int) => Console.log(`${e} ${k}`)
+let twice = (n: int, f: () => unit): unit => {
+  if n > 100 {
+    show("many", n)
+    show("many", n + 1)
+    show("many", n + 2)
+  }
+  f()
+  show("then", n)
+  f()
+  show("end", n)
+}
+let closureFirst = (f: string => unit, xs: array<string>): unit => {
+  if xs->Array.length > 100 {
+    show("many", 1)
+    show("many", 2)
+  }
+  xs->Array.forEach(x => {
+    f(x)
+    show("did", xs->Array.length)
+  })
+}
+let each = (f: string => unit, xs: array<string>): unit => {
+  f(xs->Array.at(0)->Option.getOr("none"))
+  let more = [`other text ${xs->Array.length}`, "other", "other"]
+  Console.log(`${xs->Array.at(1)} ${more->Array.length}`)
+  f(xs->Array.at(2)->Option.getOr("none"))
+}
+type named = {mut name: string, mut tags: array<string>}
+let tell = (f: () => unit, b: named): unit => {
+  f()
+  Console.log(`${b.name} ${b.tags}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let n = 1
+  let mut xs = [`first string ${n}`, `second string ${n}`]
+  twice(n, () => {
+    show(`${xs}`, xs->Array.length)
+    xs->Array.forEach(e => {
+      twice(n, () => {
+        xs = [`changed ${e}`, `second string ${n}`]
+        let more = [`other text ${n}`, `other text ${n}`]
+        show(e, more->Array.length)
+        show(`${more}`, more->Array.length)
+      })
+    })
+  })
+  Console.log(`${xs}`)
+  let mut ys = [`first of ys ${n}`, `second of ys ${n}`]
+  closureFirst(y => {
+    ys[1] = `changed ${y}`
+    show(y, 0)
+  }, ys)
+  Console.log(`${ys}`)
+  let mut zs = [`first of zs ${n}`, `second of zs ${n}`, `third of zs ${n}`]
+  each(z => { zs[1] = `changed ${z}` }, zs)
+  Console.log(`${zs}`)
+  let mut b = {name: `name ${n}`, tags: [`a long tag ${n}`]}
+  tell(() => {
+    b.name = `other name ${n}`
+    b.tags[0] = "changed"
+  }, b)
+  tell(() => { b = {name: "new", tags: []} }, b)
+  Console.log(`${b}`)
+  Ok()
+}
+"#;
+    let ran = run("read_from_a_box", source, &[]);
+    assert_eq!((ran.status, ran.stderr.as_str()), (0, ""));
+    insta::assert_snapshot!(ran.stdout, @r#"
+    ["first string 1", "second string 1"] 2
+    first string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    first string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    then 1
+    ["changed second string 1", "second string 1"] 2
+    changed second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    changed second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    then 1
+    second string 1 2
+    ["other text 1", "other text 1"] 2
+    end 1
+    end 1
+    ["changed second string 1", "second string 1"]
+    first of ys 1 0
+    did 2
+    second of ys 1 0
+    did 2
+    ["first of ys 1", "changed second of ys 1"]
+    Some("second of zs 1") 3
+    ["first of zs 1", "changed third of zs 1", "third of zs 1"]
+    name 1 ["a long tag 1"]
+    other name 1 ["changed"]
+    {name: "new", tags: []}
+    "#);
+}
+
+#[test]
+fn a_let_with_effects_runs_once() {
+    // The template string of `labeled` once ran at each use of `labeled`,
+    // and that of `unused` never.
+    let source = r#"let count = (n: int): int => {
+  Console.log(`count ${n}`)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let labeled = (None, `n = ${count(1)}`)
+  let unused = (None, `n = ${count(2)}`)
+  let (a, text) = labeled
+  let (_, again) = labeled
+  Console.log(`${a->Option.getOr(0)} ${text} ${again}`)
+  let mut m = 1
+  let old = (None, m)
+  let with = x => (x, m)
+  let rec again = (x, n) => if n == 0 { (x, m) } else { again(x, n - 1) }
+  m = 2
+  let (_, before) = old
+  Console.log(`${before} ${with("a")} ${again("b", 2)} ${m}`)
+  Ok()
+}
+"#;
+    let ran = run("let_once", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "count 1\ncount 2\n0 n = 1 n = 1\n1 (\"a\", 1) (\"b\", 1) 2\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn shared_values_and_channels_of_every_number() {
+    // `f32` and the 128-bit integers stopped the build.
+    let source = r#"let through = (x: 'a, y: 'a): (option<'a>, 'a, option<'a>) => {
+  let (tx, rx) = Channel.bounded(2)
+  tx->Channel.send(x)
+  tx->Channel.send(y)
+  let first = rx->Channel.receive
+  let s = Shared.make(x)
+  s->Shared.update(_ => y)
+  (first, s->Shared.get, rx->Channel.receive)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(through(170141183460469231731687303715884105727i128, -1i128))
+  Console.log(through(340282366920938463463374607431768211455u128, 0u128))
+  Console.log(through(1.5f32, -0.25f32))
+  Console.log(through("text", "other"))
+  Ok()
+}
+"#;
+    let ran = run("shared_numbers", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (
+            0,
+            "(Some(170141183460469231731687303715884105727), -1, Some(-1))\n\
+             (Some(340282366920938463463374607431768211455), 0, Some(0))\n\
+             (Some(1.5), -0.25, Some(-0.25))\n(Some(\"text\"), \"other\", Some(\"other\"))\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn panic_is_a_function_value() {
+    let source = r#"let stop = panic
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let bad: result<int, string> = Error("bad")
+  let ran = Task.isolate(() => bad->Result.mapError(panic)->Result.isOk)
+  Console.log(ran)
+  let n: int = if Result.isError(ran) { stop("end") } else { 1 }
+  Console.log(n)
+  Ok()
+}
+"#;
+    let ran = run("panic_value", source, &[]);
+    assert_eq!(ran.status, 101);
+    assert_eq!(ran.stdout, "Error({message: \"bad\"})\n");
+    assert!(ran.stderr.contains("panic: end"), "{}", ran.stderr);
+}
+
+#[test]
+fn types_that_grow_without_end_stop_the_build() {
+    // The compiler wrote code for one larger type after another, and never
+    // ended.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n";
+    let programs = [
+        format!(
+            "type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)\n{main}  \
+             let x: nest<int> = Nest(Flat((1, 2)))\n  Console.log(x)\n  Ok()\n}}\n"
+        ),
+        format!(
+            "@deriving(Json)\ntype rec nest<'a> = Flat('a) | Nest(nest<array<'a>>)\n{main}  \
+             let x: nest<int> = Nest(Flat([1]))\n  \
+             Console.log(Json.toJson(x)->Json.print)\n  Ok()\n}}\n"
+        ),
+        format!(
+            "trait Deep = {{ let deep: (self, int) => int }}\n\
+             impl Deep for int = {{ let deep = (_, n) => n }}\n\
+             impl Deep for array<'a> where 'a: Deep = {{\n  \
+             let deep = (xs, n) => if n == 0 {{ 7 }} else {{ Deep.deep([xs], n - 1) }}\n}}\n\
+             {main}  Console.log(Deep.deep([1], 3))\n  Ok()\n}}\n"
+        ),
+    ];
+    for (i, program) in programs.iter().enumerate() {
+        let dir = workdir(&format!("endless_{i}"));
+        let file = dir.join("p.hex");
+        std::fs::write(&file, program).unwrap();
+        let output = hex_build(&dir, &file);
+        let (_, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.contains("error: this needs code for types that grow without end"),
+            "{stderr}"
+        );
+        assert_eq!(stderr.matches("error: ").count(), 1, "{stderr}");
+    }
+    // One that is only taken apart, one level at a time, is fine.
+    let taken = format!(
+        "type rec nest<'a> = Flat('a) | Nest(nest<('a, 'a)>)\n{main}  \
+         let x: nest<int> = Nest(Flat((1, 2)))\n  \
+         Console.log(switch x {{ | Flat(_) => 1 | Nest(_) => 2 }})\n  Ok()\n}}\n"
+    );
+    assert_eq!(run("endless_not", &taken, &[]).stdout, "2\n");
+}
+
+#[test]
+fn an_attribute_that_a_spread_copies_runs_at_the_type_of_each_copy() {
+    // `x => [x, x]` is written once and runs for an `int`, a `string` and a
+    // `float`. Its types were once those of the last type that copies it:
+    // 4096 was counted as a `string`, and crashed.
+    let source = r#"trait Look = { let look: self => string }
+derive Look for record = {
+  @attribute(Field)
+  let twice = (f: 'field => array<'field>): ('field => array<'field>) => f
+  let look = value => {
+    let shown = Fields.map(value, f => switch f.attrs.twice {
+      | Some(g) => `${g(f.value)->Array.length}`
+      | None => "-"
+    })
+    shown->Array.join(",")
+  }
+}
+@deriving(Look)
+type page<'a> = {@twice(x => [x, x]) item: 'a}
+@deriving(Look)
+type ints = {...page<int>}
+@deriving(Look)
+type names = {...page<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: ints = {item: 4096}
+  let b: names = {item: "a string long enough for the heap"}
+  let c: page<float> = {item: 1.5}
+  Console.log(`${Look.look(a)} ${Look.look(b)} ${Look.look(c)}`)
+  Ok()
+}
+"#;
+    let ran = run("spread_attribute", source, &[]);
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, "2 2 2\n", "")
+    );
+}
+
+#[test]
+fn the_values_of_a_query_are_computed_in_the_order_they_are_written() {
+    // Attack round 20: they were in the order of the columns, and those of
+    // a query it is built on came last.
+    let source = r#"@deriving(Query.Table) @name("rows")
+pub type row = {@primary id: int, a: int, b: int}
+type triple = {x: int, y: int, id: int}
+
+let count = Shared.make(0)
+let next = (): int => count->Shared.update(n => n + 1)
+let from = (word: string, id: int): Query.query<row> => {
+  Console.log(word)
+  rows->Query.filter(p => p.id >= id)
+}
+let say = (word: string, n: int): int => {
+  Console.log(word)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try db->Sql.execute("create table rows (id integer primary key, a integer not null, b integer not null)", [])
+  let _ = try db->Query.run(rows->Query.insert({b: next(), a: next(), id: 7}))
+  Console.log(try db->Query.all(rows))
+  let q = rows->Query.map((p): triple => {y: next(), x: next(), id: p.id})
+  Console.log(try db->Query.all(q))
+  let change = rows->Query.filter(p => p.id == 7)->Query.update(p => {...p, b: next(), a: next()})
+  let _ = try db->Query.run(change)
+  Console.log(try db->Query.all(rows))
+  let q = from("from", 0)->Query.filter(p => p.a > say("filter", 1))->Query.take(say("take", 5))
+  Console.log(try db->Query.all(q))
+  Ok()
+}
+"#;
+    let ran = run("query_in_order", source, &[]);
+    let said = "[{id: 7, a: 2, b: 1}]\n[{x: 4, y: 3, id: 7}]\n[{id: 7, a: 6, b: 5}]\n\
+                from\nfilter\ntake\n[{id: 7, a: 6, b: 5}]\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
+}
+
+#[test]
+fn a_short_attribute_finds_a_derive_written_below_its_type() {
+    // Attack round 20: names are read from top to bottom, and `@hide` had no
+    // derive yet where the type is. It was dropped without a word.
+    let source = r#"trait Redact = { let redact: self => array<string> }
+
+@deriving(Redact)
+type login = {user: string, @hide password: string}
+@deriving(Redact)
+type token = Bearer({@hide text: string, days: int}) | @hidden Basic(string)
+
+derive Redact for record where 'field: Show = {
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Fields.map(value, f => switch f.attrs.hide {
+    | Some(_) => "***"
+    | None => `${f.value}`
+  })
+}
+derive Redact for variant where 'field: Show = {
+  @attribute(Constructor)
+  let hidden = ()
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Constructors.match(value, c => switch c.attrs.hidden {
+    | Some(_) => ["hidden"]
+    | None => Fields.map(c, f => switch f.attrs.hide {
+      | Some(_) => "***"
+      | None => `${f.value}`
+    })
+  })
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let login: login = {user: "ana", password: "secret"}
+  Console.log(Redact.redact(login))
+  Console.log(Redact.redact(Bearer({text: "abc", days: 3})))
+  Console.log(Redact.redact(Basic("abc")))
+  Ok()
+}
+"#;
+    let ran = run("short_attribute_above", source, &[]);
+    let said = "[\"ana\", \"***\"]\n[\"***\", \"3\"]\n[\"hidden\"]\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
+}
+
+#[test]
+fn a_short_attribute_that_a_spread_copies_keeps_its_derive() {
+    // Attack round 19: `@maxLength` was looked up again among the derives of
+    // the type that copies the field. With two that have one it was lost,
+    // and with another one it became that one's. And the `'field` of an
+    // attribute that only its body names was not known.
+    let source = r#"trait Zero = { let zero: () => self }
+impl Zero for int = { let zero = () => 7 }
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let from = (word: string): string where 'field: Zero, 'field: Show => {
+    let z: 'field = Zero.zero()
+    `${word} ${z}`
+  }
+  let look = value => Fields.map(value, f => f.attrs.from ?? "-")
+}
+@deriving(Validate, Json, Look)
+type form = {@maxLength(3) name: string, @default(7) @from("at") age: int}
+@deriving(Validate, Json, Look, Query.Table) @name("users")
+type user = {...form, @primary id: int}
+@deriving(Query.Table) @name("rows")
+type row = {@primary id: int, @default("no") @maxLength(3) name: string}
+@deriving(Json, Validate)
+type dto = {...row, more: int}
+
+let user = (text: string): result<user, Json.decodeError> => Json.fromJson(try Json.parse(text))
+let dto = (text: string): result<dto, Json.decodeError> => Json.fromJson(try Json.parse(text))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let long: user = {name: "far too long", age: 1, id: 2}
+  Console.log(Validate.check(long)->Result.isError)
+  Console.log(user("{\"name\":\"x\",\"id\":2}"))
+  Console.log(Look.look(long))
+  let long: dto = {id: 1, name: "far too long", more: 2}
+  Console.log(Validate.check(long)->Result.isError)
+  Console.log(dto("{\"id\":1,\"more\":2}")->Result.isError)
+  Ok()
+}
+"#;
+    let ran = run("spread_short_attribute", source, &[]);
+    let said = "true\nOk({name: \"x\", age: 7, id: 2})\n[\"-\", \"at 7\", \"-\"]\nfalse\ntrue\n";
+    assert_eq!(
+        (ran.status, ran.stdout.as_str(), ran.stderr.as_str()),
+        (0, said, "")
+    );
 }
 
 #[test]
@@ -1716,6 +2486,94 @@ fn tail_calls_never_grow_the_stack() {
     );
     assert_eq!(run.stdout, "counted\neven\n");
     assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_tail_call_in_a_returned_expression_never_grows_the_stack() {
+    let source = r#"let rec first = (n: int, sum: int): int => {
+  if n == 0 { return sum }
+  return if n % 2 == 0 { first(n - 1, sum + 1) } else { first(n - 1, sum) }
+}
+let rec second = (n: int): string => {
+  return switch n {
+  | 0 => "second"
+  | n => second(n - 1)
+  }
+}
+let rec third = (n: int): option<int> => {
+  return {
+    let next = n - 1
+    if next < 0 { Some(3) } else { third(next) }
+  }
+}
+let rec fourth = (n: int): bool => {
+  return n == 0 || fourth(n - 1)
+}
+let rec fifth = (n: int, found: option<int>): int => {
+  return if n > 0 { return fifth(n - 1, found) } else { found ?? fifth(n, Some(5)) }
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(first(3000000, 0))
+  Console.log(second(3000000))
+  Console.log(third(3000000))
+  Console.log(fourth(3000000))
+  Console.log(fifth(3000000, None))
+  Ok()
+}
+"#;
+    let run = run("returned-tail", source, &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        ("1500000\nsecond\nSome(3)\ntrue\n5\n", "")
+    );
+}
+
+#[test]
+fn a_call_of_itself_beside_a_tail_call_compiles() {
+    // LLVM 19 makes a loop of a function that calls itself and returns
+    // something else after it, and then breaks its tail calls to others:
+    // the release build ended with an "LLVM ERROR". The functions made again
+    // for that keep their tail calls: 3,000,000 deep.
+    let source = r#"let rec even = (n: int): int => {
+  if n <= 0 { return 1 }
+  if n % 3 == 0 { return odd(n - 1, 1) }
+  even(n - 1)
+}
+and odd = (n: int, a: int): int => {
+  if n <= 0 { return 1 }
+  if n % 3 == 0 { return if n > 9 { 1 } else { odd(n - 1, a) } }
+  even(n - 1)
+}
+let rec left = (n: int, seen: array<int>): int => {
+  if n <= 0 { return Array.length(seen) }
+  if n % 1000000 == 1 {
+    let _ = left(n - 2, [])
+    return 7
+  }
+  right(n - 1, seen)
+}
+and right = (n: int, seen: array<int>): int => {
+  if n == 5 {
+    let _ = right(4, [n])
+    return 40
+  }
+  left(n - 1, seen)
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let more = Array.length(args)
+  Console.log(even(40 + more))
+  Console.log(left(3000000 + more, [1, 2]))
+  Console.log(left(3000001 + more, [1, 2]))
+  Console.log(right(3000001 + more, [1, 2]))
+  Console.log(left(12 + more, []))
+  Ok()
+}
+"#;
+    let run = run("own-call", source, &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        ("1\n40\n7\n40\n40\n", "")
+    );
 }
 
 #[test]
@@ -3997,6 +4855,75 @@ see labeled abc
 }
 
 #[test]
+fn a_closure_changes_what_the_call_that_runs_it_reads() {
+    // The variable holds an array, or a record with one, that the call
+    // goes through: the array stays until the call returns, and the closure
+    // changes a copy.
+    let run = run(
+        "changedinside",
+        r#"type held = {xs: array<string>, n: int}
+
+let words = (n: int): array<string> =>
+  [`first long string ${n}`, `second long string ${n}`, `third long string ${n}`]
+
+let each = (f: string => unit, xs: array<string>): unit => {
+  for x in xs { f(x) }
+}
+
+let eachOf = (f: string => unit, r: held): unit => {
+  for x in r.xs { f(x) }
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = args->Array.length
+  let mut xs = words(n)
+  each(x => {
+    xs[2] = "changed in place"
+    Console.log(x)
+  }, xs)
+  each(x => {
+    xs = words(7)
+    Console.log(x)
+  }, xs)
+  let mut r = {xs: words(n + 1), n: 1}
+  eachOf(x => {
+    r = {xs: words(8), n: 2}
+    Console.log(x)
+  }, r)
+  xs->Array.forEach(x => {
+    xs[2] = "changed in place"
+    Console.log(x)
+  })
+  Console.log(xs)
+  Console.log(r)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"first long string 0
+second long string 0
+third long string 0
+first long string 0
+second long string 0
+changed in place
+first long string 1
+second long string 1
+third long string 1
+first long string 7
+second long string 7
+third long string 7
+["first long string 7", "second long string 7", "changed in place"]
+{xs: ["first long string 8", "second long string 8", "third long string 8"], n: 2}
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn closures_sharing_let_mut() {
     // A closure that only reads a variable another one changes copies it
     // (D34); nested closures, `mut` parameters, closures in records, and a
@@ -4217,7 +5144,7 @@ fn strings_like_javascript() {
   Console.log(("7"->String.padStart(3, "0"), "é"->String.padStart(3, " "), "ab"->String.padEnd(5, "xy"), "long"->String.padStart(2, "0"), "a"->String.padEnd(3, "")))
   Console.log((String.fromCodePoint(0x1F600), String.fromCodePoint(0xD800), String.fromCodePoint(-1)))
   let t = "héllo"
-  Console.log((t->String.slice(1, 3), t->String.slice(-3, 6), t->String.slice(0, 99), t->String.slice(4, 2), t->String.slice(-99, 1)))
+  Console.log((t->String.slice(1, 3), t->String.slice(-3, 6), t->String.slice(0, 99), t->String.slice(4, 3), t->String.slice(4, 2), t->String.slice(-99, 1)))
   Ok()
 }
 "#,
@@ -4232,7 +5159,7 @@ fn strings_like_javascript() {
 ("STRASSE", "σας", "ababab", "")
 ("007", "  é", "abxyx", "long", "a")
 (Some("😀"), None, None)
-(Some("é"), Some("llo"), Some("héllo"), Some(""), Some("h"))
+(Some("é"), Some("llo"), Some("héllo"), Some(""), None, Some("h"))
 "#
     );
     assert_eq!(run.status, 0);
@@ -5092,7 +6019,8 @@ fn file_handles_close_when_dropped() {
     // T160 (stdlib §1, principle 3): a `File` is closed when its last
     // reference drops, with no `close`. The program runs with 64 file
     // descriptors, and opens files thousands of times: in a loop, kept in
-    // a record, in tasks, in tasks that panic, and failing. Holding 100
+    // a record, in tasks (25 at once: on a slow machine each holds its file
+    // while it waits to read), in tasks that panic, and failing. Holding 100
     // at once fails, which shows the limit holds, and once they are
     // dropped, opening works again.
     let files = workdir("fs_fds");
@@ -5121,8 +6049,13 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   }
   let mut tasks = []
   for i in 1 to 500 { tasks->Array.push(i) }
-  let read = Task.map(tasks, _ => (try openA(dir))->File.read(5))
-  Console.log(read->Array.every(r => r == Ok(Bytes.fromString("hello"))))
+  let few = tasks->Array.slice(0, 25)
+  let mut read = true
+  for _ in 1 to 20 {
+    let each = Task.map(few, _ => (try openA(dir))->File.read(5))
+    read = read && each->Array.every(r => r == Ok(Bytes.fromString("hello")))
+  }
+  Console.log(read)
   let panicked = Task.map(tasks, i => Task.isolate(() => {
     let f = openA(dir)
     if i > 0 { panic("dropped while unwinding") }
@@ -5614,6 +6547,44 @@ let testLetGo = () => {
             run.stdout
         );
     }
+}
+
+#[test]
+fn a_value_of_another_file_is_not_read_before_it_is_computed() {
+    // D427: `A` does not name `Z`, whose `impl` it runs, so its value is
+    // computed first; the program read a null reference.
+    let dir = workdir("tooearly");
+    std::fs::write(dir.join("A.hex"), "pub let early = `${{xq: 1, yq: 2}}`\n").unwrap();
+    std::fs::write(
+        dir.join("Z.hex"),
+        "pub type t = {xq: int, yq: int}
+pub let k = 3
+let later = [`x${1 + 1}`]->Array.map(x => `${x}s`)
+impl Show for t = { let show = _ => `${later}` }
+",
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        "let run = () => Console.log(`${A.early} ${Z.k}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  run()
+  Ok()
+}
+",
+    )
+    .unwrap();
+    let (_, stderr) = text(&hex_build(&dir, &file));
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = stderr.replace(&format!("{}/", dir.display()), "");
+    assert!(
+        stderr.contains("error: `Z.later` is read before it is computed"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("A.hex:1:9"), "{stderr}");
+    assert!(stderr.contains("Z.hex:3:5"), "{stderr}");
 }
 
 #[test]
@@ -7889,16 +8860,23 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   // lock still works.
   let slow = Shared.make(0)
   let timedOut = Shared.make(0)
+  let held = Shared.make(false)
   Task.scope(s => {
     s->Task.spawn(() => {
       let _ = slow->Shared.update(t => {
-        Task.sleep(~ms=50)
+        let _ = held->Shared.update(_ => true)
+        // Until all have given up, also on a machine with no time to spare.
+        for _ in 0 to 2000 {
+          if timedOut->Shared.get < 8 { Task.sleep(~ms=5) }
+        }
         t + 1000
       })
     })
     for _ in 0 to 7 {
       s->Task.spawn(() => {
-        Task.sleep(~ms=5)
+        for _ in 0 to 2000 {
+          if !(held->Shared.get) { Task.sleep(~ms=5) }
+        }
         switch Task.timeout(~ms=10, () => slow->Shared.update(t => t * 1000 + 1)) {
         | Ok(_) => ()
         | Error(_) => { let _ = timedOut->Shared.update(n => n + 1) }
@@ -7927,6 +8905,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 "#;
     for (label, run, took) in run_each("wakeshared", source, &[&[]]) {
+        assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{label}");
         assert_eq!(
             run.stdout,
             "5000050000 100000 true\n\
@@ -7936,8 +8915,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
              67984 panic: index 7 out of bounds for array of length 3 67984\n",
             "{label}"
         );
-        assert_eq!(run.stderr, "", "{label}");
-        assert_eq!(run.status, 0, "{label}");
         assert!(took < Duration::from_secs(20), "{label} took {took:?}");
     }
 }
@@ -8475,7 +9452,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
             assert_eq!(
                 run.stderr,
                 "panic: Channel.bounded: room for 0 values; there must be room for at least 1\n  \
-                 at core/Channel.hex:71:5\n",
+                 at core/Channel.hex:77:5\n",
                 "{case}"
             );
             assert_eq!(run.status, 101, "{case}");
@@ -8572,13 +9549,130 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(output.status.code(), Some(0));
 }
 
+/// Runs `program` with `args` and reads one line of what it prints, then
+/// nothing any more, as `head -1` does, and of its errors nothing at all:
+/// gives the program, which has nobody to print to.
+fn with_no_reader(program: &Path, args: &[&str]) -> std::process::Child {
+    use std::io::Read;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let mut out = child.stdout.take().unwrap();
+    let mut byte = [0];
+    while out.read_exact(&mut byte).is_ok() && byte != *b"\n" {}
+    child
+}
+
+#[test]
+fn a_program_ends_once_nobody_reads_what_it_prints() {
+    // Attack round 32 (D488): `prog | head` ran on for good once the program
+    // had started another one, asked a server or called a native crate, as
+    // the signal that ends others there was ignored from then on.
+    let dir = workdir("unread");
+    let file = dir.join("unread.hex");
+    std::fs::write(
+        &file,
+        r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  switch args->Array.at(0) {
+  | Some("child") => Console.log(Process.run("no such program", [])->Result.isError)
+  | Some("fetch") => Console.log(Http.fetch("http://127.0.0.1:1/")->Result.isError)
+  | _ => Console.log(true)
+  }
+  let mut n = 0
+  while n >= 0 {
+    n = (n + 1) % 1000
+    if args->Array.at(1) == Some("error") { Console.error(`${n}`) } else { Console.log(n) }
+  }
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    for args in [&["none"][..], &["child"], &["fetch"], &["child", "error"]] {
+        let mut child = with_no_reader(&dir.join("unread"), args);
+        let ended = eventually(|| child.try_wait().unwrap().is_some());
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        assert!(ended, "{args:?} runs on");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(status.signal(), Some(13), "{args:?}: {status:?}");
+        }
+        #[cfg(windows)]
+        assert_eq!(status.code(), Some(1), "{args:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_goes_on_when_nobody_reads_its_log() {
+    // D488: who reads the log of a server may end before it does.
+    let dir = workdir("unreadlog");
+    let file = dir.join("unreadlog.hex");
+    std::fs::write(
+        &file,
+        r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.at(0)->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => {
+    Console.log("asked")
+    Console.error("asked")
+    Ok(Http.text("here"))
+  })
+  Console.log("serving")
+  try Http.serve(app, ~port)->Error.context("serving")
+  // Also when it has stopped serving (D489).
+  Console.log("stopped")
+  Console.error("stopped")
+  Task.sleep(~ms=200)
+  let saved = args->Array.at(1)->Option.getOr("saved")
+  try Fs.writeText(saved, "saved")->Error.context("saving")
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let saved = workdir("unreadsaved").join("saved");
+    let args = [&port.to_string(), saved.to_str().unwrap()];
+    let child = with_no_reader(&dir.join("unreadlog"), &args);
+    let served = Served::wait(child, port, dir);
+    for _ in 0..3 {
+        let answer = served.get("GET", "/");
+        assert!(answer.ends_with("\n\nhere"), "{answer}");
+        // Longer than output is held back.
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    assert_eq!(served.stop().status, 0);
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "saved");
+}
+
 /// A port no one listens on now, for a server under test.
+/// A port that nothing uses, and that no other test of this run was given:
+/// one that is free again may be another test's in a moment.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    static GIVEN: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        if GIVEN.lock().unwrap().insert(port) {
+            return port;
+        }
+    }
 }
 
 /// A Hex server under test, running until it is sent SIGTERM.
@@ -9078,6 +10172,64 @@ fn todo_api_main_reports_a_port_in_use() {
 /// the package line as `<t>`.
 fn hex_test(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
     without_times(hex_test_raw(name, files, args))
+}
+
+#[test]
+fn a_failed_equal_keeps_what_a_type_hides() {
+    // The text of a string was written for every type that stands for one,
+    // whatever `Show` or `@noShow` its module gave it.
+    let run = hex_test(
+        "equal-hidden",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/Kinds.hex",
+                r#"@noShow
+pub opaque type secret = string
+pub let secret = (s: string): secret => s
+pub opaque type name = string
+impl Show for name = { let show = _ => "a name" }
+pub let name = (s: string): name => s
+pub opaque type plain = string
+pub let plain = (s: string): plain => s
+@noShow
+pub opaque type letter = char
+pub let letter = (c: char): letter => c
+"#,
+            ),
+            (
+                "src/Use.test.hex",
+                r#"let testSecret = () => Test.equal(Kinds.secret("hush"), Kinds.secret("other"))
+let testName = () => Test.equal(Kinds.name("ana"), Kinds.name("bob"))
+let testPlain = () => Test.equal(Kinds.plain("ana"), Kinds.plain("bob"))
+let testLetter = () => Test.equal(Kinds.letter('a'), Kinds.letter('b'))
+"#,
+            ),
+        ],
+        &[],
+    );
+    insta::assert_snapshot!(run.stdout, @r#"
+    --- FAIL: testSecret
+        src/Use.test.hex:1:24: Test.equal
+          got:  <hidden>
+          want: <hidden>
+    --- FAIL: testName
+        src/Use.test.hex:2:22: Test.equal
+          got:  a name
+          want: a name
+    --- FAIL: testPlain
+        src/Use.test.hex:3:23: Test.equal
+          got:  "ana"
+          want: "bob"
+    --- FAIL: testLetter
+        src/Use.test.hex:4:24: Test.equal
+          got:  <hidden>
+          want: <hidden>
+    FAIL  equal-hidden  4 of 4 tests failed  <t>
+    "#);
 }
 
 /// `run`, with the time of each package line written `<t>`.
@@ -10542,6 +11694,8 @@ fn test_serial_tests_do_not_overlap() {
     // time. Each serial test makes sure the marker file is not there,
     // makes it, sleeps, and removes it, so an overlap shows. One calls it
     // twice and one in a subtest; neither stops the others from running.
+    // One waits for it in two tasks, of which the second waited for the end
+    // of its own test, for good (D489).
     let tests = r#"let hold = (what: string) => {
   if Fs.readText("busy.txt")->Result.isOk {
     Test.error(`${what} started while another serial test ran`)
@@ -10576,6 +11730,11 @@ let testD = () => {
   hold("d")
 }
 
+let testE = () => {
+  let _ = Task.both(Test.serial, Test.serial)
+  hold("e")
+}
+
 let testFree = () => Task.sleep(~ms=10)
 "#;
     let files = [
@@ -10585,7 +11744,7 @@ let testFree = () => Task.sleep(~ms=10)
     ];
     let start = Instant::now();
     let run = hex_test("serial", &files, &[]);
-    assert_eq!(run.stdout, "ok    serial  5 tests (1 subtest)  <t>\n");
+    assert_eq!(run.stdout, "ok    serial  6 tests (1 subtest)  <t>\n");
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert!(start.elapsed() < Duration::from_secs(60));
 }
@@ -13406,6 +14565,14 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   try b->Dgram.send(Bytes.fromString("ping"), ~port=a->Dgram.address.port, ~address="127.0.0.1")
   let (msg, from) = try a->Dgram.receive
   Console.log(`${try msg->Bytes.toString} ${from.address} ${from.family} ${from.size} ${from.port == b->Dgram.address.port}`)
+  // Attack round 50 (D510): one for IPv4 got `::1`, and nothing came.
+  let named = Dgram.createSocket(Dgram.Udp4)
+  try named->Dgram.bind(~port=0, ~address="localhost")
+  try b->Dgram.send(Bytes.fromString("there"), ~port=named->Dgram.address.port, ~address="localhost")
+  let (msg, from) = try named->Dgram.receive
+  Console.log(`${try msg->Bytes.toString} ${named->Dgram.address.family} ${from.family}`)
+  let other = Dgram.createSocket(Dgram.Udp4)
+  Console.log(other->Dgram.bind(~port=0, ~address="::1")->Result.isError)
   switch a->Dgram.bind(~port=0) {
   | Ok() => Console.log("bound twice")
   | Error(e) => Console.log(Net.code(e))
@@ -13442,6 +14609,8 @@ true
 ENOTFOUND getaddrinfo ENOTFOUND no such host
 0
 ping 127.0.0.1 4 4 true
+there 4 4
+true
 ERR_SOCKET_ALREADY_BOUND
 read ETIMEDOUT 127.0.0.1:PORT
 Error(Timeout)
@@ -13480,9 +14649,16 @@ let answer = (asked: bytes, stream: bool): bytes => {
   let kind = Bytes.unsafeGet(asked, end + 2)
   let first = Bytes.slice(asked, 13, 13 + Bytes.unsafeGet(asked, 12))->Bytes.toString->Result.getOr("")
   let rows = switch kind {
+  | 1 if first == "short" => ["01020304", "0506"]
   | 1 => ["01020304", "05060708"]
+  | 28 if first == "mapped" => ["00000000000000000000ffffc0000201"]
   | 28 => ["20010db8000000000000000000000001"]
+  | 15 if first == "short" => ["00", "000a026d78c00c"]
+  | 15 if first == "odd" => ["000a03612e0700"]
+  | 15 if first == "most" => [`000a${String.repeat(`3c${String.repeat("61", 60)}`, 4)}c00c`]
+  | 15 if first == "long" => [`000a${String.repeat(`3d${String.repeat("61", 61)}`, 4)}c00c`]
   | 15 => ["000a026d78c00c", "0014036d7832c00c"]
+  | 16 if first == "short" => ["206162"]
   | 16 => ["04763d6162026364", "0178"]
   | _ => ["04686f7374047465737400"]
   }
@@ -13493,10 +14669,11 @@ let answer = (asked: bytes, stream: bool): bytes => {
   | "big" if !stream => (0, 0)
   | _ => (0, Array.length(rows))
   }
+  let said = if first == "fewer" { count + 1 } else { count }
   let flags = if first == "big" && !stream { 0x87 } else { 0x85 }
   let mut out = Bytes.concat([
     Bytes.slice(asked, 0, 2),
-    bytesOf([flags, 0x80 + code, 0, 1, 0, count, 0, 0, 0, 0]),
+    bytesOf([flags, 0x80 + code, 0, 1, 0, said, 0, 0, 0, 0]),
     Bytes.slice(asked, 12, end + 5),
   ])
   for i in 0 to count - 1 {
@@ -13518,6 +14695,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let port = tcp->Net.Server.address.port
   let udp = Dgram.createSocket(Dgram.Udp4)
   try udp->Dgram.bind(~port, ~address="127.0.0.1")
+  // Attack round 50 (D510): the answer of another address with the same port
+  // was taken. macOS has no second one here.
+  let other = Dgram.createSocket(Dgram.Udp4)
+  let _ = other->Dgram.bind(~port, ~address="127.0.0.2")
   let absent = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address.port
   let servers = [`127.0.0.1:${absent}`, `127.0.0.1:${port}`]
   let _ = Task.scope(s => {
@@ -13525,7 +14706,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
       while true {
         switch udp->Dgram.receive {
         | Ok((asked, from)) => {
-          let _ = udp->Dgram.send(answer(asked, false), ~port=from.port, ~address=from.address)
+          let said = answer(asked, false)
+          if Bytes.slice(asked, 13, 18) == Bytes.fromString("other") {
+            if other->Dgram.address.port == port {
+              let mut false_ = said
+              false_->Bytes.writeUInt8(Bytes.length(said) - 1, 9)
+              let _ = other->Dgram.send(false_, ~port=from.port, ~address=from.address)
+            }
+            Task.sleep(~ms=50)
+          }
+          let _ = udp->Dgram.send(said, ~port=from.port, ~address=from.address)
           if Bytes.slice(asked, 13, 17) == Bytes.fromString("last") { break }
         }
         | Error(_) => break
@@ -13553,6 +14743,24 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Console.log(Dns.resolveTxt("empty.test", ~servers)->shown)
     Console.log(Dns.resolveMx("broken.test", ~servers=[`127.0.0.1:${port}`])->shown)
     Console.log(Dns.resolve4("a b.test", ~servers)->shown)
+    // Attack round 34 (D490): an address of two bytes was one of four.
+    Console.log(Dns.resolve4("short.test", ~servers)->shown)
+    // Attack round 35 (D492): a mail server was made of the record after it,
+    // and the text of addresses was not Node's.
+    Console.log(Dns.resolveMx("short.test", ~servers)->shown)
+    Console.log(Dns.resolveTxt("short.test", ~servers)->shown)
+    Console.log(Dns.resolveMx("odd.test", ~servers)->shown)
+    // Attack round 43 (D502): a name has at most 255 bytes, and what cannot
+    // be read is not asked for again until the time is over.
+    let most = Dns.resolveMx("most.test", ~servers)->Result.getOr([])
+    Console.log(most->Array.map(mx => String.length(mx.exchange)))
+    Console.log(Dns.resolveMx("long.test", ~servers)->shown)
+    Console.log(Dns.resolve4("fewer.test", ~servers)->shown)
+    Console.log(Dns.resolve6("mapped.test", ~servers)->shown)
+    for ip in ["::ffff:192.0.2.1", "fe80::1%en0", "1:::2", "1:2:3:4:5:6:7::8", "01.2.3.4"] {
+      Console.log(Dns.reverse(ip, ~servers)->shown)
+    }
+    Console.log(Dns.resolve4("other.test", ~servers)->shown)
     Console.log(Dns.resolve4("last.test", ~servers)->shown)
   })
   Console.log(Dns.getServers()->Array.length > 0)
@@ -13575,6 +14783,20 @@ queryA ENOTFOUND none.test
 queryTxt ENODATA empty.test
 queryMx ESERVFAIL broken.test
 queryA EBADNAME a b.test
+queryA EBADRESP short.test
+queryMx EBADRESP short.test
+queryTxt EBADRESP short.test
+[{exchange: \"a\\\\.\\\\007\", priority: 10}]
+[253]
+queryMx EBADRESP long.test
+queryA EBADRESP fewer.test
+[\"::ffff:192.0.2.1\"]
+[\"host.test\"]
+[\"host.test\"]
+getHostByAddr EINVAL 1:::2
+getHostByAddr EINVAL 1:2:3:4:5:6:7::8
+getHostByAddr EINVAL 01.2.3.4
+[\"1.2.3.4\", \"5.6.7.8\"]
 [\"1.2.3.4\", \"5.6.7.8\"]
 true
 "
@@ -14701,6 +15923,309 @@ head: 200 gzip |
 }
 
 #[test]
+fn an_impl_for_some_of_a_type_is_found() {
+    // `impl Show` for `box<box<'a>>` and for some `pair`s, where a function
+    // knows only `box<'a>` and `outer<'a, 'b>`: the compiler overflowed its
+    // stack on the first and stopped with an index out of bounds on the
+    // second. A type that holds many such ones is looked through once.
+    let run = run(
+        "implforsome",
+        r#"type box<'a> = Box('a)
+type pair<'a, 'b> = {l: 'a, r: 'b}
+type outer<'a, 'b> = {p: pair<'a, 'b>}
+type c0<'a> = {a: 'a}
+type c1<'a> = {a: c0<'a>, b: c0<'a>}
+type c2<'a> = {a: c1<'a>, b: c1<'a>, c: c1<'a>}
+type c3<'a> = {a: c2<'a>, b: c2<'a>, c: c2<'a>}
+type c4<'a> = {a: c3<'a>, b: c3<'a>, c: c3<'a>}
+type c5<'a> = {a: c4<'a>, b: c4<'a>, c: c4<'a>}
+
+impl Show for box<box<'a>> where 'a: Show = { let show = _ => "nested" }
+impl Show for pair<pair<string, 'b>, 'b> where 'b: Show = { let show = _ => "own" }
+impl Show for c0<int> = { let show = _ => "0" }
+impl Show for c1<string> = { let show = _ => "1" }
+impl Show for c2<string> = { let show = _ => "2" }
+impl Show for c3<string> = { let show = _ => "3" }
+impl Show for c4<string> = { let show = _ => "4" }
+impl Show for c5<string> = { let show = _ => "5" }
+
+let f = (x: 'a): string where 'a: Show => `${Box(x)}`
+let g = (x: 'a, y: 'b): string where 'a: Show, 'b: Show => {
+  let v: outer<'a, 'b> = {p: {l: x, r: y}}
+  `${v}`
+}
+let all = (x: option<c5<'a>>): string where 'a: Show => `${x}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(f(1))
+  Console.log(f(Box(1)))
+  Console.log(f(Box(Box(1))))
+  Console.log(g(1, 2))
+  Console.log(g({l: "a", r: true}, true))
+  let none: option<c5<int>> = None
+  Console.log(all(none))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Box(1)\nnested\nnested\n{p: {l: 1, r: 2}}\n{p: own}\nNone\n"
+    );
+}
+
+#[test]
+fn an_impl_whose_where_names_a_trait_with_parameters() {
+    // The parameter of `Conv` in `where 'a: Conv` is decided at each use,
+    // as in a function; the `impl` could not be used at all.
+    let run = run(
+        "implwhereparams",
+        r#"trait Conv<'t> = { let conv: self => 't }
+type wrong = Wrong(string)
+type box<'a> = Box('a)
+impl Conv<int> for string = { let conv = s => String.length(s) }
+impl Conv<string> for int = { let conv = n => `<${n}>` }
+impl From<box<'a>> for wrong where 'a: Conv = {
+  let from = b => switch b { | Box(x) => {
+    let _ = Conv.conv(x)
+    Wrong("box") } }
+}
+impl Eq for box<'a> where 'a: Conv = {
+  let equal = (a, b) => switch (a, b) { | (Box(x), Box(y)) => {
+    let _ = [Conv.conv(x), Conv.conv(y)]
+    true } }
+}
+let t = (r: result<int, box<int>>): result<int, wrong> => Ok(try r)
+let u = (r: result<int, box<'c>>): result<int, wrong> where 'c: Conv => Ok(try r)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(t(Error(Box(1))))
+  Console.log(u(Error(Box("a"))))
+  Console.log(Box(1) == Box(2))
+  Console.log([Box("a")] == [Box("b")])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Error(Wrong(\"box\"))\nError(Wrong(\"box\"))\ntrue\ntrue\n"
+    );
+}
+
+#[test]
+fn an_impl_generic_in_its_traits_argument() {
+    // `impl From<array<'b>> for sole`: the `'b` that only the argument has
+    // is one of the `impl`'s variables too, so any array is converted. It
+    // was refused, or an error in the types that the checker had chosen.
+    let run = run(
+        "implargs",
+        r#"type sole = Sole(string, int)
+impl From<array<'b>> for sole = { let from = xs => Sole("array", Array.length(xs)) }
+
+type shown = Shown(string)
+impl From<option<'b>> for shown where 'b: Show = { let from = x => Shown(`${x}`) }
+
+let empty = (n: int): sole => {
+  let mut xs = []
+  if n > 100 { xs = [] }
+  From.from(xs)
+}
+let tried = (n: int): result<int, sole> => {
+  let r = if n > 0 { Error([]) } else { Ok(1) }
+  Ok(try r)
+}
+let ints = (x: result<int, array<int>>): result<int, sole> => Ok(try x)
+let texts = (x: array<string>): sole => From.from(x)
+let some = (x: result<int, option<float>>): result<int, shown> => Ok(try x)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(empty(1))
+  Console.log(tried(1))
+  Console.log(tried(0))
+  Console.log(ints(Error([1, 2])))
+  Console.log(texts(["a", "b", "c"]))
+  Console.log(some(Error(Some(1.5))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Sole(\"array\", 0)\nError(Sole(\"array\", 0))\nOk(1)\nError(Sole(\"array\", 2))\n\
+         Sole(\"array\", 3)\nError(Shown(\"Some(1.5)\"))\n"
+    );
+}
+
+#[test]
+fn an_opaque_alias_in_its_file_is_one_type() {
+    // `pair<'a, 'a>` is not for a `pair<id, string>` where `id` is an `int`:
+    // the two `impl`s are accepted, and the call was then said to be
+    // unclear. For `pair<id, int>` it is.
+    let run = run(
+        "opaqueimpl",
+        r#"type pair<'a, 'b> = {l: 'a, r: 'b}
+opaque type id = int
+trait Tag = { let tag: self => string }
+impl Tag for pair<'a, 'a> = { let tag = _ => "same" }
+impl Tag for pair<id, string> = { let tag = _ => "id and string" }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: id = 3
+  let q: pair<id, string> = {l: a, r: "x"}
+  Console.log(Tag.tag(q))
+  let w: pair<int, int> = {l: 1, r: 2}
+  Console.log(Tag.tag(w))
+  let v: pair<id, int> = {l: a, r: 2}
+  Console.log(Tag.tag(v))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "id and string\nsame\nsame\n");
+}
+
+#[test]
+fn both_sides_of_a_comparison_give_their_type() {
+    // A record, or a constructor inside another, on the left takes its type
+    // from the right as it does the other way round.
+    let run = run(
+        "comparisonsides",
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type align = Left | Center
+type text = Center | Right
+type loose = {a?: int, b?: int}
+
+let cells = (c: cell): (bool, bool) => (c == {x: 1, y: 2}, {x: 1, y: 2} == c)
+let options = (c: option<step>): (bool, bool) => (c == Some({x: 1, y: 2}), Some({x: 1, y: 2}) == c)
+let arrays = (c: array<align>): (bool, bool) => (c == [Center], [Center] == c)
+let tuples = (c: (int, text)): (bool, bool) => (c < (1, Right), (1, Right) > c)
+let none = (c: loose): (bool, bool) => (c == {}, {} == c)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(cells({x: 1, y: 2}))
+  Console.log(options(Some({x: 1, y: 2})))
+  Console.log(arrays([Center]))
+  Console.log(tuples((1, Center)))
+  Console.log(none({}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "(true, true)\n".repeat(5));
+}
+
+#[test]
+fn a_request_sent_before_the_server_stops_is_answered() {
+    // On connections kept alive, whose tasks wait for the next request as
+    // SIGTERM comes: the wait ended, and a request that was there already
+    // was lost with the connection. And on ones the server had not accepted
+    // yet, which closed with the listener.
+    use std::io::{Read, Write};
+    let served = Served::start(
+        "stopanswers",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  Console.log("listening")
+  try Http.serve(app, ~port)
+  Console.log("stopped")
+  Ok()
+}
+"#,
+    );
+    let request = b"GET / HTTP/1.1\r\nhost: x\r\n\r\n";
+    let mut clients: Vec<_> = (0..20)
+        .map(|_| {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            stream.write_all(request).unwrap();
+            let mut answer = [0; 1024];
+            let n = stream.read(&mut answer).unwrap();
+            assert!(answer[..n].ends_with(b"hi"));
+            stream
+        })
+        .collect();
+    let signal = |name: &str| {
+        let sent = Command::new("kill")
+            .arg(name)
+            .arg(served.child.id().to_string())
+            .status();
+        assert!(sent.unwrap().success());
+    };
+    // Stopped, so that all of it is there when it goes on.
+    signal("-STOP");
+    clients.extend((0..20).map(|_| {
+        let stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        stream
+    }));
+    for stream in &mut clients {
+        stream.write_all(request).unwrap();
+    }
+    signal("-TERM");
+    signal("-CONT");
+    for stream in &mut clients {
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        // The end of the connection follows, whether the answer said so or
+        // came before the server knew that it stops.
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.ends_with("hi"), "{answer}");
+    }
+    let server = served.ended();
+    assert_eq!(server.stderr, "");
+    assert_eq!(
+        (server.status, &*server.stdout),
+        (0, "listening\nstopped\n")
+    );
+}
+
+#[test]
+fn a_redirect_that_says_no_address() {
+    // It is the answer, except where a redirect is refused: there it was
+    // `Ok` with the 302, where `fetch` fails.
+    let run = run(
+        "fetchnowhere",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let url = "http://a.test/"
+  let answer = {...Http.text("lost"), status: 302}
+  let (shown, _) = Http.withMock([(url, answer)], () =>
+    [Http.Redirect.Follow, Http.Redirect.Manual, Http.Redirect.Error]->Array.map(redirect =>
+      switch Http.fetch(url, ~redirect) {
+      | Ok(res) => `${res.status} ${res->Http.Response.text}`
+      | Error(e) => `${e}`
+      }
+    )
+  )
+  for line in shown { Console.log(line) }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "302 lost\n302 lost\nRedirectNotAllowed(\"http://a.test/\")\n"
+    );
+}
+
+#[test]
 fn fetch_like_whatwg() {
     // T124 (stdlib §5, D44, D95, D100): `Http.fetch` against a server in
     // this process. Connections are kept and used again; redirects are
@@ -14894,13 +16419,31 @@ fn fetch_over_https() {
     let ca = format!("{dir}/ca.pem");
     let run = run_with_env(
         "fetchtls",
-        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+        r#"let rec at = (depth: int, f: () => bool): bool =>
+  if depth == 0 { f() } else { at(depth - 1, f) == true }
+
+let fits = (depth: int, f: () => bool): bool =>
+  Task.isolate(() => at(depth, f)) == Ok(true)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
   let home = try Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)
   Console.log(`${home.status} ${home->Http.Response.text} ${home.url}`)
   let json = try Http.fetch(`https://127.0.0.1:${args->Array.unsafeGet(0)}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(json->Http.Response.json)
   Console.log(Http.fetch(`https://localhost:${args->Array.unsafeGet(1)}/`))
   Console.log(Http.fetch(`http://localhost:${args->Array.unsafeGet(0)}/`))
+
+  // Near the end of a stack: the certificates are checked with more than
+  // compiled code leaves (D429), which ended the program.
+  let secure = () => Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)->Result.isOk
+  let mut low = 0
+  let mut high = 1000000
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(middle, () => true) { low = middle } else { high = middle }
+  }
+  let fit = Array.fromInitializer(40, i => i)->Array.filter(i => fits(low - i * 30, secure))
+  Console.log(`near the end: ${Array.length(fit) > 20}`)
   Ok()
 }
 "#,
@@ -14918,6 +16461,7 @@ fn fetch_over_https() {
 Ok([1,2])
 Error(Tls(certificate has expired))
 Error(InvalidResponse(\"the answer is not HTTP: invalid HTTP version\"))
+near the end: true
 ",
             port = port
         ),
@@ -14926,6 +16470,46 @@ Error(InvalidResponse(\"the answer is not HTTP: invalid HTTP version\"))
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+}
+
+#[test]
+fn a_server_that_stops_is_heard_by_a_client_at_rest() {
+    // Attack round 39 (D498): nobody read the HTTP/2 connection of a program
+    // that had its answer and did other work, so a server that stopped
+    // waited five seconds for the word that the answer had arrived.
+    let dir = tls_dir();
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "idleclient",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app: Http.router<string> = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  let stopped = Shared.make(Time.now())
+  Task.scope(s => {
+    Task.spawn(s, () => {
+      let served = Http.serve(app, ~port, ~tls)
+      let took = Time.since(Shared.get(stopped))->Duration.toMilliseconds
+      Console.log(`${served} ${if took < 2500 { "soon" } else { `after ${took} ms` }}`)
+    })
+    let ask = () => Http.fetch(`https://localhost:${port}/`)->Result.map(r => r.status)
+    let mut answer = ask()
+    for _ in 1 to 200 { if Result.isError(answer) {
+      Task.sleep(~ms=20)
+      answer = ask()
+    } }
+    Console.log(answer)
+    let _ = Shared.update(stopped, _ => Time.now())
+    let _ = Process.run("sh", ["-c", "kill -TERM $PPID"])
+  })
+  Ok()
+}
+"#,
+        &[&free_port().to_string(), &dir],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "Ok(200)\nOk() soon\n"));
 }
 
 #[test]
@@ -15088,6 +16672,16 @@ fn http2_serves_and_fetches_over_one_connection() {
         Ok(Http.text(`stream ${req->Http.param("n")}${alone}`))
       })
     ->Http.get("/big", _ => Ok(Http.text(String.repeat("x", 1000000))))
+    // Attack round 35 (D492): the stream was reset before its 500 was out.
+    ->Http.get("/broken/:kind", req => {
+        let headers = [("x-a", "b\nc")]
+        if req->Http.param("kind") == "page" {
+          let page = Http.html(Html.p([], [Html.text("hi")]))
+          return Ok({...page, headers: Http.Headers.fromArray(headers)})
+        }
+        let (tx, rx) = Channel.bounded(1)
+        Ok(Http.stream(rx, ~headers, ~feed=() => tx->Channel.send(Bytes.fromString("hi"))))
+      })
     ->Http.post("/json", req => Ok(Http.json(try req->Http.Request.json, ~status=201)))
   Console.log("listening")
   try Http.serve(app, ~port, ~tls)
@@ -15120,6 +16714,10 @@ fn http2_serves_and_fetches_over_one_connection() {
   Console.log(`${big.status} ${big->Http.Response.bytes->Bytes.length} ${big.headers->Http.Headers.get("content-length")}`)
   let posted = try Http.fetch(`${base}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))
   Console.log(`${posted.status} ${posted->Http.Response.text}`)
+  for kind in ["stream", "page"] {
+    let broken = try Http.fetch(`${base}/broken/${kind}`)
+    Console.log(`${broken.status} ${broken->Http.Response.text}`)
+  }
   Ok()
 }
 "#,
@@ -15153,6 +16751,8 @@ parallel: true
 20
 200 1000000 Some(\"1000000\")
 201 [1,2]
+500 internal server error
+500 internal server error
 ",
         "{}",
         run.stderr
@@ -15934,14 +17534,17 @@ fn server_sent_events_over_the_wire() {
     // goes away is noticed at the next write, and the feed is cancelled;
     // a quiet stream sends keepalive comments; a publisher forgets a
     // subscriber that is gone, as `trySend` gives `Closed`; `HEAD` gets the
-    // head alone, HTTP/1.0 the stream whole once it ends; and
+    // head alone, HTTP/1.0 the stream up to the end of the connection; and
     // `Http.multipart` sends `multipart/mixed` parts as they come.
     let served = Served::start("ssewire", EVENT_SERVER);
     let port = served.port;
     let body = |answer: &str| answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
 
     // Events as they come: the head first, then each event.
-    let mut events = Reading::get(port, "/events");
+    let mut events = Reading::open(
+        port,
+        "GET /events HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    );
     assert!(events.until("\r\n\r\n", 1), "{}", events.text());
     let first = events.text();
     assert!(first.starts_with("HTTP/1.1 200 OK\r\n"), "{first}");
@@ -16017,10 +17620,15 @@ fn server_sent_events_over_the_wire() {
     assert!(head.contains("content-type: text/event-stream\n"), "{head}");
     assert!(head.ends_with("\n\n"), "{head:?}");
 
-    // HTTP/1.0, which has no chunks: the stream whole once it ends.
+    // HTTP/1.0, which has no chunks: the events as they are.
     let old = served.send("GET /events HTTP/1.0\r\nhost: x\r\n\r\n");
-    assert!(old.contains("content-length: 81\n"), "{old}");
-    assert!(old.ends_with("id: 3\ndata: <p>tick 3</p>\n\n"), "{old}");
+    assert!(old.contains("\nconnection: close\n"), "{old}");
+    assert!(!old.contains("chunked") && !old.contains("length"), "{old}");
+    let (_, events) = old.split_once("\n\n").unwrap();
+    assert_eq!(
+        events,
+        "id: 1\ndata: <p>tick 1</p>\n\nid: 2\ndata: <p>tick 2</p>\n\nid: 3\ndata: <p>tick 3</p>\n\n"
+    );
 
     // Parts, as `hx-multipart` reads them, from `HX-Last-Part-ID` on.
     let parts = Reading::open(
@@ -16054,6 +17662,165 @@ fn server_sent_events_over_the_wire() {
     assert_eq!(stopped.stdout, "listening\nstopped\n");
     assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
     assert!(!stopped.stderr.contains("panic"), "{}", stopped.stderr);
+}
+
+#[test]
+fn parts_that_were_cut_short_have_no_closing_mark() {
+    // Attack round 36 (D494): a feed that panics lets go of its sender first,
+    // and the answer got the mark that says that all parts are there, before
+    // its connection was broken.
+    let served = Served::start(
+        "cutparts",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let some = (parts: int, ~cut: bool): Http.response => {
+    let (tx, rx) = Channel.bounded(1)
+    Http.multipart(rx, ~feed=() => {
+      for i in 1 to parts { tx->Channel.send(Http.text(`${i}`)) }
+      if cut { panic("the rest is lost") }
+    })
+  }
+  let app: Http.router<string> = Http.router()
+    ->Http.get("/none", _ => Ok(some(0, ~cut=true)))
+    ->Http.get("/two", _ => Ok(some(2, ~cut=true)))
+    ->Http.get("/whole", _ => Ok(some(2, ~cut=false)))
+    ->Http.get("/empty", _ => Ok(some(0, ~cut=false)))
+  let read = (~cut: bool): string =>
+    Task.isolate(() => some(2, ~cut)->Http.Multipart.parts(~count=9)->Array.map(Http.Response.text))
+      ->Result.map(parts => `${parts}`)
+      ->Result.getOr("a panic")
+  Console.log(`listening, ${read(~cut=false)}, ${read(~cut=true)}`)
+  try Http.serve(app, ~port)
+  Ok()
+}
+"#,
+    );
+    let marks = |path: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+        let answer = Reading::open(served.port, &request).rest();
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        let ended = answer.ends_with("0\r\n\r\n");
+        (ended, answer.matches("--\r\n").count())
+    };
+    for _ in 0..60 {
+        assert_eq!(marks("/none"), (false, 0));
+        assert_eq!(marks("/two"), (false, 0));
+        assert_eq!(marks("/whole"), (true, 1));
+        assert_eq!(marks("/empty"), (true, 1));
+    }
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert_eq!(stopped.stdout, "listening, [\"1\", \"2\"], a panic\n");
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+}
+
+#[test]
+fn a_stream_to_an_http_1_0_client_comes_as_it_is_made() {
+    // Attack round 34 (D490): it was gathered until it ended, so an endless
+    // one took all memory, and went on once the client had left. The end of
+    // the connection is the end of the body there, so a stream that was cut
+    // breaks the connection. And a client that asks to keep the connection
+    // is told that it is kept.
+    let served = Served::start(
+        "oldstream",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let parts = Shared.make(0)
+  let endless = (): Http.response => {
+    let (tx, rx) = Channel.bounded(1)
+    Http.stream(rx, ~feed=() =>
+      while true {
+        tx->Channel.send(Bytes.fromString(String.repeat("part ", 200)))
+        let _ = Shared.update(parts, n => n + 1)
+        Task.sleep(~ms=5)
+      })
+  }
+  let app: Http.router<string> = Http.router()
+    ->Http.get("/endless", _ => Ok(endless()))
+    ->Http.get("/parts", _ => Ok(Http.text(`${Shared.get(parts)}`)))
+    ->Http.get("/whole", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.stream(rx, ~feed=() => for i in 1 to 3 {
+        tx->Channel.send(Bytes.fromString(`part ${i}\n`))
+      }))
+    })
+    ->Http.get("/cut", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.stream(rx, ~feed=() => for i in 1 to 3 {
+        if i == 2 { panic("the rest is lost") }
+        tx->Channel.send(Bytes.fromString(`part ${i}\n`))
+      }))
+    })
+  Console.log("listening")
+  try Http.serve(app, ~port)
+  Ok()
+}
+"#,
+    );
+    let port = served.port;
+    let ask = |path: &str, more: &str| {
+        Reading::open(
+            port,
+            &format!("GET {path} HTTP/1.0\r\nhost: x\r\n{more}\r\n"),
+        )
+    };
+
+    // Each part as it comes, and none once the client has gone.
+    let mut endless = ask("/endless", "");
+    assert!(endless.until("part ", 1000), "{}", endless.text());
+    drop(endless);
+    let parts = || {
+        let answer = served.get("GET", "/parts");
+        answer.rsplit('\n').next().unwrap().parse::<u64>().unwrap()
+    };
+    let mut last = parts();
+    assert!(
+        eventually(|| {
+            std::thread::sleep(Duration::from_millis(200));
+            let before = std::mem::replace(&mut last, parts());
+            before == last
+        }),
+        "the feed goes on: {last}"
+    );
+
+    // One that ended, also when the connection was to be kept, and one that
+    // was cut.
+    for more in ["", "connection: keep-alive\r\n"] {
+        let mut whole = ask("/whole", more);
+        let got = {
+            use std::io::Read;
+            whole.stream.read_to_end(&mut whole.got)
+        };
+        assert!(got.is_ok(), "{got:?}");
+        let text = whole.text();
+        assert!(text.contains("\r\nconnection: close\r\n"), "{text}");
+        assert!(text.ends_with("\r\n\r\npart 1\npart 2\npart 3\n"), "{text}");
+    }
+    let mut cut = ask("/cut", "");
+    let end = {
+        use std::io::Read;
+        cut.stream.read_to_end(&mut cut.got)
+    };
+    assert!(end.is_err(), "as if it were whole: {}", cut.text());
+
+    // An answer with its length keeps the connection, and says so.
+    let mut kept = ask("/parts", "connection: keep-alive\r\n");
+    assert!(kept.until("\r\n\r\n", 1), "{}", kept.text());
+    let head = kept.text();
+    assert!(head.contains("\r\nconnection: keep-alive\r\n"), "{head}");
+    {
+        use std::io::Write;
+        kept.stream
+            .write_all(b"GET /parts HTTP/1.0\r\nhost: x\r\n\r\n")
+            .unwrap();
+    }
+    let both = kept.rest();
+    assert_eq!(both.matches("HTTP/1.1 200 OK").count(), 2, "{both}");
+    assert!(both.contains("\r\nconnection: close\r\n"), "{both}");
+
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
 }
 
 /// How many descriptors the process `pid` has open.
@@ -17593,6 +19360,41 @@ pub let app = (): Http.router<string> =>
 "##;
 
 #[test]
+fn page_tests_send_every_character_of_hx_vals() {
+    // JSON writes a character past U+FFFF as two `\u` escapes: both were
+    // left out of what the page sends. Half of one alone is `U+FFFD`.
+    let app = r#"pub let app = (): Http.router<string> => {
+  let vals = "{\"mood\":\"a \\ud83d\\ude00 b\",\"half\":\"\\ud83d\\u0041\",\"plain\":\"\\u00e9\"}"
+  let button = Html.button([Attr.custom("hx-post", "/v"), Attr.custom("hx-vals", vals)], [Html.text("Send")])
+  let sent = (req: Http.request) =>
+    Html.p([], [Html.text(Http.Request.text(req)->Url.decodeURIComponent->Result.getOr("?"))])
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Html.div([], [button]))))
+  ->Http.post("/v", req => Ok(Http.html(sent(req))))
+}
+"#;
+    let tests = r#"let testVals = () => {
+  let s = PageTest.visit(app(), "/")->PageTest.click(PageTest.Role(PageTest.Button, "Send"))
+  let text = s->PageTest.response->Http.Response.text
+  Test.equal(text, "<p>mood=a+😀+b&amp;half=\u{fffd}A&amp;plain=é</p>")
+}
+"#;
+    let run = hex_test(
+        "pagevals",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/vals.hex", app),
+            ("src/vals.test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!((run.status, &*run.stderr), (0, ""), "{}", run.stdout);
+}
+
+#[test]
 fn page_tests_find_and_check() {
     // T421 (stdlib §7, D333 (a) to (e), (i)): `PageTest` sessions, the
     // locators and the checks. The passing test reads by role, name,
@@ -18235,7 +20037,7 @@ let cases: array<(S.t, Html.t)> = [
   (S.And([S.Li, S.NthChild(-1, 1)]), ul([], [li([], [text("here")]), li([], [])])),
   (S.And([S.Div, S.Not(S.Class("off"))]), fragment([div([class("off")], []), div([], [text("here")])])),
   (S.And([S.Div, S.Has(S.Strong)]), fragment([div([], []), div([], [strong([], [text("here")])])])),
-  (S.And([S.Input, S.Checked]), fragment([input([]), input([checked(true)]), p([], [text("here")])])),
+  (S.And([S.Input, S.Checked]), fragment([input([type_("checkbox")]), input([type_("checkbox"), checked(true)]), p([], [text("here")])])),
   (S.And([S.Button, S.Disabled]), fragment([button([], []), button([disabled(true)], [text("here")])])),
   (S.And([S.Div, S.Not(S.Any([S.Class("a"), S.Class("b")]))]), fragment([div([class("a")], []), div([class("b")], []), div([], [text("here")])])),
 ]
@@ -18411,7 +20213,7 @@ let testSelectorsReadBack = () => {
     let span = html->String.indexOf("<span class=\"got\">")->Option.getOr(-1)
     let before = html->String.unsafeSlice(0, span)
     let here = before->String.lastIndexOf("here</")->Option.getOr(-1000)
-    let right = if k == 16 { before->String.endsWith("<input checked=\"\">") } else { span - here < 26 }
+    let right = if k == 16 { before->String.endsWith("checked=\"\">") } else { span - here < 26 }
     Test.equal((k, right), (k, true))
   }
 }
@@ -18674,9 +20476,8 @@ fn forms_and_json_in_http_test() {
     // T215 (stdlib §5, D205–D207): `Http.Request.jsonAs` reads a body into
     // a type with `@deriving(Json)` and its error names the field that is
     // wrong; `Http.json` writes one. `formData` gives the files of a form
-    // that `Http.Request.post(~form)` sends, one and many, keeps a file
-    // over 64 KB in a temporary file (in the memory folder here) and
-    // removes it once the answer is written; `~maxFiles` and `~maxBytes`
+    // that `Http.Request.post(~form)` sends, one and many, all in memory, as
+    // the request is; `~maxFiles` and `~maxBytes`
     // refuse with 413, another content type with 415, and a router
     // without `~onError` answers those itself.
     let run = run(
@@ -19293,18 +21094,22 @@ let receive = (rx: Channel.receiver<unit>) => {
 // A pool of at most 2 connections for 10 tasks; a connection that fails
 // with `Connection` is dropped. The order does not hang on timing: the
 // first use waits until a second one runs beside it, and breaks; the
-// second waits until the broken connection is given back, so the eight
-// uses still waiting open one in its place.
+// second keeps its connection until one of the eight uses still waiting
+// has opened one in the place of the broken one.
 let poolCheck = () => {
   let opened = Shared.make(0)
   let busy = Shared.make(0)
   let most = Shared.make(0)
   let turns = Shared.make(0)
   let (beside, secondIn) = Channel.bounded(1)
-  let (gaveBack, brokenBack) = Channel.bounded(1)
-  let p = Sql.Pool.make(~max=2, () => Ok(opened->Shared.update(n => n + 1)))
+  let (third, thirdIn) = Channel.bounded(1)
+  let p = Sql.Pool.make(~max=2, () => {
+    let n = opened->Shared.update(n => n + 1)
+    if n == 3 { third->Channel.send(()) }
+    Ok(n)
+  })
   let results = Array.fromInitializer(10, i => i)->Task.map(_ => {
-    let r = p->Sql.Pool.use(conn => {
+    p->Sql.Pool.use(conn => {
       let turn = turns->Shared.update(n => n + 1)
       let now = busy->Shared.update(n => n + 1)
       let _ = most->Shared.update(m => if now > m { now } else { m })
@@ -19312,16 +21117,11 @@ let poolCheck = () => {
         receive(secondIn)
       } else if turn == 2 {
         beside->Channel.send(())
-        receive(brokenBack)
+        receive(thirdIn)
       }
       let _ = busy->Shared.update(n => n - 1)
       if turn == 1 { Error(Sql.Connection(`connection ${conn} broke`)) } else { Ok(conn) }
     })
-    switch r {
-    | Error(Sql.Connection(_)) => gaveBack->Channel.send(())
-    | _ => ()
-    }
-    r
   })
   Console.log(`opened ${opened->Shared.get}, at most ${most->Shared.get} at once`)
   let broken = results->Array.filter(r => switch r { | Error(Sql.Connection(_)) => true | _ => false })
@@ -19374,6 +21174,1119 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn local_functions_call_each_other() {
+    // `let rec f = ... and g = ...` inside a function (reference §5): kept,
+    // passed on, run in tasks, generic, and one group inside another; none
+    // of the closures leaks, though each can call the others.
+    let run = run(
+        "localrec",
+        r##"type rec tree = Leaf(int) | Node(array<tree>)
+let depth = (t: tree, names: array<string>): (int, string) => {
+  let tag = names->Array.join("/")
+  let rec one = (t: tree): int => switch t { | Leaf(_) => String.length(tag) | Node(ts) => 1 + many(ts, 0, 0) }
+  and many = (ts: array<tree>, i: int, best: int): int => if i == ts->Array.length { best } else { many(ts, i + 1, Math.max(best, one(ts->Array.unsafeGet(i)))) }
+  (one(t), tag)
+}
+let rec x = (n: int): int => if n <= 0 { 0 } else { p(n, n) + q(n, n) }
+and p = (n: int, m: int): int => if m <= 0 { y(n - 1) } else { q(n, m - 1) }
+and q = (n: int, m: int): int => if m <= 0 { n } else { p(n, m - 1) }
+and y = (n: int): int => if n <= 0 { 1 } else { x(n - 1) }
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let k = "three"
+  let rec even = (n: int): bool => if n == 0 { k == "three" } else { odd(n - 1) }
+  and odd = (n: int): bool => if n == 0 { false } else { even(n - 1) }
+  Console.log(`${even(10)} ${odd(7)} ${even(7)} ${even(1000000)}`)
+  Console.log(depth(Node([Leaf(1), Node([Leaf(2), Node([])])]), ["a", "bcd"]))
+  // Kept, passed on, and given to a task after the function's own value is gone.
+  let make = (base: array<int>): array<int => string> => {
+    let rec a = (n: int): string => if n <= 0 { `a${base}` } else { `a${b(n - 1)}` }
+    and b = (n: int): string => if n <= 0 { `b${base->Array.length}` } else { [n - 1]->Array.map(m => `b${c(m)}${a(0)}`)->Array.join("") }
+    and c = (n: int): string => { let f = if n % 2 == 0 { a } else { b }
+      f(n - 1) }
+    [a, b, c]
+  }
+  let fs = make([1, 2, 3])
+  Console.log(fs->Array.map(f => f(5)))
+  Console.log(Task.map([1, 2, 3, 4], i => fs->Array.map(f => f(i))->Array.join(",")))
+  // Generic, at two types.
+  let rec flip = (xs: array<'a>, n: int, out: array<'a>): array<'a> => if n == 0 { out } else { flop(xs, n - 1, Array.concat([xs->Array.unsafeGet(n - 1)], out)) }
+  and flop = (xs, n, out) => if n == 0 { out } else { flip(xs, n - 1, Array.concat(out, [xs->Array.unsafeGet(n - 1)])) }
+  Console.log(flip([1, 2, 3, 4], 4, []))
+  Console.log(flop(["a", "b", "c"], 3, []))
+  // A variable that one of them changes.
+  let seen: Shared.t<array<string>> = Shared.make([])
+  let rec down = (n: int): unit => if n > 0 { seen->Shared.modify((mut s) => s->Array.push(`d${n}`))
+    up(n - 1) }
+  and up = (n: int): unit => if n > 0 { seen->Shared.modify((mut s) => s->Array.push(`u${n}`))
+    down(n - 1) }
+  down(5)
+  up(2)
+  Console.log(seen->Shared.get)
+  // One in the other, with the names of the outer.
+  Console.log([x(1), x(2), x(5), y(6)])
+  let rec x = (n: int): int => { 
+    let rec p = (m: int): int => if m <= 0 { y(n - 1) } else { q(m - 1) }
+    and q = (m: int): int => if m <= 0 { n } else { p(m - 1) }
+    if n <= 0 { 0 } else { p(n) + q(n) } }
+  and y = (n: int): int => if n <= 0 { 1 } else { x(n - 1) }
+  Console.log([x(1), x(2), x(5), y(6)])
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_cancelled_task_gives_back_what_it_took_of_a_database() {
+    // A place in a `Sql.Pool` was lost for good when the task that had it
+    // was cancelled, by a `Task.timeout` around a query for one: after
+    // `max` of those, every query waited forever. And a transaction went on
+    // holding SQLite's write lock while a `tx` was kept somewhere.
+    let run = run(
+        "sqlcancelled",
+        r##"let late = (f: () => 'a): string =>
+  switch Task.timeout(~ms=20, f) {
+  | Ok(_) => "in time"
+  | Error(Timeout) => "late"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let opened = Shared.make(0)
+  let pool = Sql.Pool.make(~max=1, () => {
+    let n = opened->Shared.update(n => n + 1)
+    if n == 2 { Task.sleep(~ms=60000) }
+    if n == 3 { panic("cannot open it") }
+    Ok(n)
+  })
+  // While it uses one, while it opens one, and a panic that opens one.
+  Console.log(late(() => pool->Sql.Pool.use(c => {
+    Task.sleep(~ms=60000)
+    Ok(c)
+  })))
+  Console.log(late(() => pool->Sql.Pool.use(c => Ok(c))))
+  Console.log(Task.isolate(() => pool->Sql.Pool.use(c => Ok(c))))
+  Console.log(pool->Sql.Pool.use(c => Ok(c)))
+
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table a (k int)")
+  let kept: Shared.t<array<Sqlite.t>> = Shared.make([])
+  Console.log(late(() => db->Sql.transaction(tx => {
+    kept->Shared.modify((mut k) => k->Array.push(tx))
+    let _ = try tx->Sql.execute("insert into a values (1)", [])
+    Task.sleep(~ms=60000)
+    Ok()
+  })))
+  let _ = try db->Sql.execute("insert into a values (2)", [])
+  let rows = try db->Sql.execute("select k from a", [])
+  Console.log(rows.rows)
+  for tx in kept->Shared.get {
+    Console.log(tx->Sql.execute("insert into a values (3)", [])->Result.mapError(Sql.message))
+  }
+  db->Sql.close
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "late\nlate\nError({message: \"cannot open it\"})\nOk(4)\n\
+         late\n[[Int(2)]]\nError(\"the transaction has ended\")\n"
+    );
+}
+
+#[test]
+fn a_cut_file_that_sqlite_has_in_memory_ends_the_program_with_a_message() {
+    // Attack round 46: that was a bus error with nothing said. The file may
+    // be cut by the program itself, or by who copies a backup over it (D505).
+    let dir = workdir("sqlcut");
+    let args = [dir.to_str().unwrap()];
+    for (cut, pragma) in [("-shm", "journal_mode = wal"), ("", "mmap_size = 1000000")] {
+        let run = run(
+            "sqlcut",
+            &format!(
+                r##"pub let main = (args: array<string>): result<unit, Error.t> => {{
+  let file = `${{args->Array.at(0)->Option.getOr(".")}}/a.db`
+  for end in ["", "-wal", "-shm"] {{ let _ = Fs.remove(`${{file}}${{end}}`) }}
+  let db = try Sqlite.connect(`sqlite:${{file}}`)
+  try db->Sql.executeMultiple("pragma {pragma}; create table t (n text)")
+  let _ = try db->Sql.execute("insert into t values (?)", [Sql.Text("a"->String.repeat(50000))])
+  Console.log("cut")
+  try Fs.writeText(`${{file}}{cut}`, "")
+  let _ = Task.isolate(() => db->Sql.execute("select count(n || n) from t", []))
+  Console.log("went on")
+  Ok()
+}}
+"##
+            ),
+            &args,
+        );
+        assert_eq!(run.status, 101, "{cut}: {}", run.stderr);
+        assert_eq!(run.stdout, "cut\n", "{cut}");
+        assert_eq!(
+            run.stderr,
+            "panic: a file of a SQLite database was cut while the program used it, or its \
+             disk is gone\n  SQLite has the file with the end `-shm` in memory, and with \
+             `pragma mmap_size` the database too, so this ends the program and not only its \
+             task\n",
+            "{cut}"
+        );
+    }
+}
+
+#[test]
+fn a_cancelled_task_that_undoes_something_takes_a_free_lock() {
+    // `Shared.modify` stopped in a cancelled task also where it undoes what
+    // the task did, so the driver of a database never got to end the
+    // transaction: a pool of Postgres lost a connection for good each time,
+    // and after `max` of them every query waited forever.
+    let run = run(
+        "sqlundo",
+        r##"let no = (): result<'a, Sql.sqlError> => Error(Sql.Connection("no"))
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let ends = Shared.make([])
+  let tx: Sql.t<int> = {
+    dialect: "mine",
+    execute: (_, _, _) => no(),
+    executeMultiple: _ => no(),
+    begin: no,
+    close: () => (),
+  }
+  let db = {...tx, begin: () => Ok((tx, commit => {
+    ends->Shared.modify((mut e) => e->Array.push(commit))
+    let _ = ends->Shared.update(e => e->Array.concat([!commit]))
+    Ok()
+  }))}
+  let late = Task.timeout(~ms=20, () => db->Sql.transaction(_ => {
+    Task.sleep(~ms=60000)
+    if true { Ok() } else { Error("") }
+  }))
+  Console.log((late->Result.isError, ends->Shared.get))
+  // Code of the program's own does not start another update.
+  let started = Shared.make(0)
+  let _ = Task.timeout(~ms=20, () => while true {
+    let _ = Task.isolate(() => while true { let _ = started->Shared.modify((mut n) => n = n + 1) })
+  })
+  let was = started->Shared.get
+  Task.sleep(~ms=20)
+  Console.log((was > 0, started->Shared.get == was))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "(true, [false, true])\n(true, true)\n");
+}
+
+#[test]
+fn a_server_whose_task_is_cancelled_stops() {
+    // D431: a server ran in a scope of its own, so `Task.timeout` around it
+    // never came back, and a panic beside it was never shown.
+    let port = free_port().to_string();
+    let run = run(
+        "serverscope",
+        r##"let app = Http.router()->Http.get("/slow", _ => {
+  Task.sleep(~ms=60000)
+  Ok(Http.text("late"))
+})
+
+let handler = (_: Net.socket): result<unit, string> => Ok()
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  // A server whose task is cancelled stops, with a request in progress too.
+  let (served, answer) = Task.both(
+    () => Task.timeout(~ms=600, () => Http.serve(app, ~port))->Result.isError,
+    () => {
+      Task.sleep(~ms=200)
+      Http.fetch(`http://127.0.0.1:${port}/slow`)->Result.isError
+    },
+  )
+  Console.log((served, answer))
+  let net = Task.timeout(~ms=200, () => Net.serve(handler, ~port))
+  Console.log(net->Result.isError)
+  // The panic beside a server is the program's.
+  let beside = Task.isolate(() => Task.both(
+    () => Http.serve(app, ~port),
+    () => {
+      Task.sleep(~ms=100)
+      panic("beside")
+    },
+  ))
+  switch beside {
+  | Error({message}) => Console.log(message)
+  | Ok(_) => Console.log("no panic")
+  }
+  Ok()
+}
+"##,
+        &[&port],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r"
+    (true, false)
+    true
+    beside
+    ");
+}
+
+#[test]
+fn fetch_waits_and_keeps_no_longer_than_it_says() {
+    // D432: a connection kept for the next request was closed only by a
+    // request to the same host, a few bytes of gzip opened to any size, and a
+    // server that read nothing, or never answered the TLS handshake, held a
+    // fetch without `~timeout` for ever.
+    let port = free_port().to_string();
+    let run = run_with_env(
+        "fetchpeers",
+        r##"let seen: Shared.t<array<string>> = Shared.make([])
+
+let see = (what: string) => {
+  let _ = seen->Shared.update(s => Array.concat(s, [what]))
+}
+
+let answer = (length: string, coding: string, body: bytes): bytes => {
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${length}`,
+    `content-encoding: ${coding}`,
+    "",
+    "",
+  ]
+  Bytes.concat([head->Array.join("\u{d}\n")->Bytes.fromString, body])
+}
+
+let whole = (coding: string, body: bytes): bytes =>
+  answer(`${Bytes.length(body)}`, coding, body)
+
+let zeros = (n: int): bytes => Compress.gzip(Bytes.alloc(n))
+
+let peer = (socket: Net.socket): result<unit, string> => {
+  let request = switch socket->Net.Socket.read {
+  | Ok(Some(bytes)) => bytes->Bytes.toString->Result.getOr("a TLS hello")
+  | _ => return Ok()
+  }
+  let send = (bytes: bytes) => {
+    let _ = socket->Net.Socket.write(bytes)
+  }
+  if request->String.includes("/kept") {
+    send(whole("identity", Bytes.fromString("ok")))
+    switch socket->Net.Socket.read {
+    | Ok(None) => see("closed")
+    | _ => see("not closed")
+    }
+  } else if request->String.includes("/bomb") {
+    send(whole("gzip, gzip", Compress.gzip(zeros(1000000))))
+  } else if request->String.includes("/nested") {
+    let names = Array.fromInitializer(6, _ => "gzip")->Array.join(", ")
+    send(whole(names, zeros(10)))
+  } else if request->String.includes("/fits") {
+    send(whole("gzip", zeros(1000)))
+  } else if request->String.includes("/plus") {
+    send(answer("+2", "identity", Bytes.fromString("ok")))
+  } else {
+    // Reads no more, and says nothing, but keeps the connection.
+    Task.sleep(~ms=60000)
+    socket->Net.Socket.end
+  }
+  Ok()
+}
+
+let told = (r: result<Http.response, Http.httpError>, at: string): string =>
+  switch r {
+  | Ok(res) => `${Bytes.length(res->Http.Response.bytes)} bytes`
+  | Error(Http.InvalidResponse(why)) => why->String.replace(at, "peer")
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let at = `127.0.0.1:${port}`
+  let asks = () => {
+    Task.sleep(~ms=100)
+    Console.log(told(Http.fetch(`http://${at}/kept`), at))
+    // With no request after it.
+    Task.sleep(~ms=1500)
+    Console.log(seen->Shared.get)
+    Console.log(told(Http.fetch(`http://${at}/fits`), at))
+    Console.log(told(Http.fetch(`http://${at}/bomb`), at))
+    Console.log(told(Http.fetch(`http://${at}/nested`), at))
+    Console.log(told(Http.fetch(`http://${at}/plus`), at))
+    let large = Http.Text("x"->String.repeat(20000000))
+    Console.log(
+      told(Http.fetch(`http://${at}/deaf`, ~method="POST", ~body=large), at),
+    )
+    Console.log(told(Http.fetch(`https://${at}/`), at))
+  }
+  // The panic stops the server beside it.
+  let ended = Task.isolate(() => Task.both(() => Net.serve(peer, ~port), () => {
+    asks()
+    panic("done")
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port],
+        &[
+            ("HEX_FETCH_HEAD_MS", "300"),
+            ("HEX_FETCH_GAP_MS", "300"),
+            ("HEX_FETCH_IDLE_MS", "300"),
+            ("HEX_FETCH_MAX_BODY", "1000"),
+        ],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    2 bytes
+    ["closed"]
+    1000 bytes
+    the body of http://peer/bomb is not valid gzip: more than 1000 bytes
+    the body of http://peer/nested has 6 encodings, more than 5
+    the answer's content-length is not valid: +2
+    TimedOut
+    TimedOut
+    Error({message: "done"})
+    "#);
+}
+
+#[test]
+fn fetch_opens_a_body_no_longer_than_its_time_limit() {
+    // Attack round 47: the limit held until the body was there, and opening
+    // it could take hours. Two million members of gzip with nothing in them
+    // take some seconds.
+    let port = free_port().to_string();
+    let run = run_with_env(
+        "fetchopens",
+        r##"let times = (b: bytes, n: int): bytes =>
+  Bytes.concat(Array.fromInitializer(n, _ => b))
+
+let peer = (socket: Net.socket): result<unit, string> => {
+  let _ = socket->Net.Socket.read
+  let body = Compress.gzip(Bytes.alloc(0))->times(1000)->times(2000)
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${Bytes.length(body)}`,
+    "content-encoding: gzip",
+    "",
+    "",
+  ]
+  let _ = socket->Net.Socket.write(head->Array.join("\u{d}\n")->Bytes.fromString)
+  let _ = socket->Net.Socket.write(body)
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  // The panic stops the server beside it.
+  let ended = Task.isolate(() => Task.both(() => Net.serve(peer, ~port), () => {
+    Task.sleep(~ms=100)
+    let url = `http://127.0.0.1:${port}/`
+    let got = Http.fetch(url, ~timeout=Duration.milliseconds(1500))
+    panic(`${got->Result.map(res => Bytes.length(res->Http.Response.bytes))}`)
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port],
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"Error({message: "Error(TimedOut)"})"#);
+}
+
+#[test]
+fn fetch_reads_no_answer_that_came_too_early() {
+    // An answer that filled a TLS record left the one sent after it in
+    // `rustls`, and the next request got it.
+    let port = free_port().to_string();
+    let dir = tls_dir();
+    let run = run_with_env(
+        "fetchsecure",
+        r##"let filled = (n: int): bytes => Bytes.fromString("a"->String.repeat(n))
+
+let answer = (body: bytes): bytes => {
+  let head = [
+    "HTTP/1.1 200 OK",
+    `content-length: ${Bytes.length(body)}`,
+    "",
+    "",
+  ]
+  Bytes.concat([head->Array.join("\u{d}\n")->Bytes.fromString, body])
+}
+
+// Fills one TLS record of 16384 bytes with the answer to `/first`, and sends
+// another answer right after it, which no one asked for.
+let early = (socket: Tls.socket): result<unit, string> => {
+  while true {
+    let request = switch socket->Tls.Socket.read {
+    | Ok(Some(bytes)) => bytes->Bytes.toString->Result.getOr("")
+    | _ => return Ok()
+    }
+    let sent = if request->String.includes("/first") {
+      let head = Bytes.length(answer(filled(16000))) - 16000
+      Bytes.concat(
+        [answer(filled(16384 - head)), answer(Bytes.fromString("nobody's"))],
+      )
+    } else {
+      answer(Bytes.fromString("its own"))
+    }
+    let _ = socket->Tls.Socket.write(sent)
+  }
+  Ok()
+}
+
+let told = (r: result<Http.response, Http.httpError>): string =>
+  switch r {
+  | Ok(res) => {
+    let text = res->Http.Response.text
+    if String.length(text) > 100 {
+      `${String.length(text)} characters`
+    } else {
+      text
+    }
+  }
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let at = `https://localhost:${port}`
+  let ended = Task.isolate(() => Task.both(() => {
+    let context = try Tls.fromFiles(
+      `${dir}/server.pem`,
+      `${dir}/server-key.pem`,
+    )
+    Tls.serve(early, ~port, ~context)
+    ->Result.mapError(e => Tls.message(e))
+    ->Console.log
+    Ok()
+  }, () => {
+    Task.sleep(~ms=200)
+    Console.log(told(Http.fetch(`${at}/first`)))
+    Console.log(told(Http.fetch(`${at}/second`)))
+    panic("done")
+  }))
+  Console.log(ended->Result.map(_ => ()))
+  Ok()
+}
+"##,
+        &[&port, &dir],
+        &[("SSL_CERT_FILE", &format!("{dir}/ca.pem"))],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    16342 characters
+    its own
+    Error({message: "done"})
+    "#);
+}
+
+#[test]
+fn fetch_opens_a_connection_again_that_an_http2_server_closed() {
+    // No one read the end of an idle HTTP/2 connection, so the first request
+    // after it failed, also one that may not be sent twice.
+    let port = free_port().to_string();
+    let dir = tls_dir();
+    let run = run_with_env(
+        "restarted",
+        r##"// A server that speaks HTTP/2, stopped and started again on its port.
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app = Http.router()
+  ->Http.post("/", req => Ok(Http.text(req->Http.Request.text)))
+  for round in 1 to 3 {
+    let ended = Task.isolate(
+      () => Task.both(() => Http.serve(app, ~port, ~tls), () => {
+        Task.sleep(~ms=150)
+        for i in 1 to 2 {
+          let body = Http.Text(`round ${round}, request ${i}`)
+          switch Http.fetch(
+            `https://localhost:${port}/`,
+            ~method="POST",
+            ~body,
+          ) {
+          | Ok(res) => Console.log(res->Http.Response.text)
+          | Error(e) => Console.log(e)
+          }
+        }
+        panic("stopped")
+      }),
+    )
+    Console.log(ended->Result.map(_ => ()))
+  }
+  Ok()
+}
+"##,
+        &[&port, &dir],
+        &[("SSL_CERT_FILE", &format!("{dir}/ca.pem"))],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    round 1, request 1
+    round 1, request 2
+    Error({message: "stopped"})
+    round 2, request 1
+    round 2, request 2
+    Error({message: "stopped"})
+    round 3, request 1
+    round 3, request 2
+    Error({message: "stopped"})
+    "#);
+}
+
+#[test]
+fn postgres_trusts_no_server_without_its_proof() {
+    // A server that began SCRAM and then let the client in without its own
+    // proof was taken, and one could ask for two thousand million rounds,
+    // which no `Task.timeout` stops.
+    let port = free_port().to_string();
+    let run = run(
+        "scram",
+        r##"// A server that asks for SCRAM-SHA-256 and then does what `way` says.
+let int32 = (n: int): bytes => {
+  let mut b = Bytes.alloc(4)
+  b->Bytes.writeInt32BE(0, n)
+  b
+}
+
+let auth = (code: int, text: string): bytes => {
+  let body = Bytes.concat([int32(code), Bytes.fromString(text)])
+  Bytes.concat([Bytes.fromString("R"), int32(Bytes.length(body) + 4), body])
+}
+
+let ready = Bytes.concat(
+  [Bytes.fromString("Z"), int32(5), Bytes.fromString("I")],
+)
+
+let server = (way: string) =>
+  (socket: Net.socket): result<unit, string> => {
+    let read = (): string =>
+      switch socket->Net.Socket.read {
+      | Ok(Some(b)) => b->Bytes.toString->Result.getOr("")
+      | _ => ""
+      }
+    let send = (b: bytes) => {
+      let _ = socket->Net.Socket.write(b)
+    }
+    let _ = read()
+    send(auth(10, "SCRAM-SHA-256\u{0}\u{0}"))
+    let nonce = read()->String.split("r=")->Array.at(-1)->Option.getOr("")
+    switch way {
+    | "skip" => send(Bytes.concat([auth(0, ""), ready]))
+    | "lie" => {
+      send(auth(11, `r=${nonce}x,s=c2FsdA==,i=4096`))
+      let _ = read()
+      send(Bytes.concat([auth(12, "v=c2FsdA=="), auth(0, ""), ready]))
+    }
+    | rounds => send(auth(11, `r=${nonce}x,s=c2FsdA==,i=${rounds}`))
+    }
+    let _ = read()
+    Ok()
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  for way in ["skip", "lie", "2000000000"] {
+    let _ = Task.isolate(
+      () => Task.both(() => Net.serve(server(way), ~port), () => {
+        Task.sleep(~ms=100)
+        switch Postgres.connect(`postgres://u:secret@127.0.0.1:${port}/x`) {
+        | Ok(_) => Console.log(`${way}: connected`)
+        | Error(e) => Console.log(`${way}: ${Sql.message(e)}`)
+        }
+        panic("done")
+      }),
+    )
+  }
+  Ok()
+}
+"##,
+        &[&port],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r"
+    skip: the server could not prove it knows the password
+    lie: the server could not prove it knows the password
+    2000000000: the server asks for 2000000000 rounds of SCRAM-SHA-256, more than 10000000
+    ");
+}
+
+#[test]
+fn a_child_that_is_stopped_does_not_stop_its_task() {
+    // macOS tells of a child that only stopped as of one that ended: the
+    // thread that waits for it held the lock that `Process.kill` takes.
+    let run = run(
+        "stopped",
+        r##"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let child = try Process.spawn("sleep", ["0.2"])
+  Console.log(Process.kill(child, ~signal=Process.SIGSTOP))
+  Task.sleep(~ms=100)
+  Console.log(Task.timeout(~ms=100, () => Process.wait(child)->Result.isOk))
+  Console.log(Process.kill(child, ~signal=Process.SIGCONT))
+  Console.log(Process.wait(child))
+  let own = () => Process.run("/bin/sh", ["-c", "kill -STOP $$"])->Result.isOk
+  Console.log(Task.timeout(~ms=200, own))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    true
+    Error(Timeout)
+    true
+    Ok({stdout: "", stderr: "", status: Some(0), signal: None})
+    Error(Timeout)
+    "#);
+}
+
+#[test]
+fn a_failed_check_ends_the_tasks_beside_it() {
+    // A failed check stops its task without a panic, and the tasks beside
+    // it, such as the server under test, ran on: `hex test` never ended.
+    let run = hex_test(
+        "checkbeside",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/main.test.hex",
+                r#"let forever = () => while true { Task.sleep(~ms=50) }
+
+pub let testBoth = () => {
+  let _ = Task.both(forever, () => Test.equal(1, 2))
+  Test.error("not reached")
+}
+
+pub let testMap = () => {
+  let _ = [1, 2, 3]->Task.map(n => if n == 2 { Test.fatal("two") } else { forever() })
+  Test.error("not reached")
+}
+
+pub let testScope = () => {
+  Task.scope(s => {
+    s->Task.spawn(forever)
+    s->Task.spawn(() => Test.equal("a", "b"))
+  })
+  Test.error("not reached")
+}
+
+pub let testPanicStays = () => {
+  let _ = Task.both(
+    () => {
+      Task.sleep(~ms=20)
+      panic("beside")
+    },
+    forever,
+  )
+}
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.status, 1, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+    --- FAIL: testBoth
+        src/main.test.hex:4:36: Test.equal
+          got:  1
+          want: 2
+    --- FAIL: testMap
+        src/main.test.hex:9:48: two
+    --- FAIL: testScope
+        src/main.test.hex:16:25: Test.equal
+          got:  "a"
+          want: "b"
+    --- FAIL: testPanicStays
+        panic: beside
+          at src/main.test.hex:25:7
+    FAIL  checkbeside  4 of 4 tests failed  <t>
+    "#);
+}
+
+#[test]
+fn a_time_limit_ends_a_loop_that_became_slow() {
+    // Attack round 24 (D480): after many quick rounds a task had a large
+    // piece of its budget, which 4,000 slow ones were left of: `Timeout`
+    // came after 5 seconds, or not at all. A release build pays for 64
+    // rounds of a `for` loop at once.
+    let source = r#"let words = (text: string): int => Array.length(String.split(text, " "))
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let line = String.repeat("word ", 1000000)
+  let text = (i: int): string => if i < 100000 { "a b" } else { line }
+  let start = Date.now()
+  let ended = Task.timeout(~ms=100, () => {
+    let mut n = 0
+    if args->Array.at(0) == Some("for") {
+      for i in 0 to 101000 { n = n + words(text(i)) }
+    } else {
+      let mut i = 0
+      while i < 101000 {
+        n = n + words(text(i))
+        i = i + 1
+      }
+    }
+    n
+  })
+  let took = Date.now() - start
+  Console.log(`${ended} ${if took < 2000 { "in time" } else { `after ${took} ms` }}`)
+  Ok()
+}
+"#;
+    for (case, run, _) in run_each("slowrounds", source, &[&["for"], &["while"]]) {
+        assert_eq!(run.stdout, "Error(Timeout) in time\n", "{case}");
+    }
+}
+
+#[test]
+fn a_date_that_sqlite_wrote_is_in_utc() {
+    // Attack round 29 (D485): `current_timestamp` and `datetime` of SQLite
+    // write UTC and do not say so, and the text was read as the local time.
+    let run = run_with_env(
+        "sqliteutc",
+        r#"@deriving(Query.Table)
+@name("notes")
+type note = {@primary id: int, at: Date.t}
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple(`create table notes (id integer primary key, at text not null);
+    insert into notes values (1, datetime('2027-01-01 03:28:14')), (2, '2027-01-01 03:28'),
+      (3, '2027-01-01T03:28:14.250'), (4, '2027-01-01'), (5, '2027-01-01T03:28:14.250Z'),
+      (6, '2027-01-01 03:28:14+07:00'), (7, '2027-01-01 03:28:14-05:00'),
+      (9, '2027-01-01t03:28:14'), (10, '-000044-03-15 03:28:14')`)
+  for n in try db->Query.all(notes->Query.sortBy(n => n.id, Query.Asc)) {
+    Console.log(`${n.id} ${n.at}`)
+  }
+  let _ = try db->Sql.execute("insert into notes values (8, 'soon')", [])
+  Console.log(db->Query.first(notes->Query.filter(n => n.id == 8)))
+  Ok()
+}
+"#,
+        &[],
+        &[("TZ", "America/New_York")],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+1 2027-01-01T03:28:14.000Z
+2 2027-01-01T03:28:00.000Z
+3 2027-01-01T03:28:14.250Z
+4 2027-01-01T00:00:00.000Z
+5 2027-01-01T03:28:14.250Z
+6 2026-12-31T20:28:14.000Z
+7 2027-01-01T08:28:14.000Z
+9 2027-01-01T03:28:14.000Z
+10 -000044-03-15T03:28:14.000Z
+Error(column at holds "soon", which is not a date)
+"#);
+}
+
+#[test]
+fn sqlite_gives_each_placeholder_its_own_value() {
+    // Attack round 24 (D480): SQLite counts `:name` and `?` together, so the
+    // value for a `?` after a name went to the name, and `?` was NULL: an
+    // `update ... where id = ?` changed nothing, and said so to no one.
+    let run = run(
+        "sqliteplaceholders",
+        r#"let shown = (r: result<Sql.resultSet, Sql.sqlError>): string =>
+  switch r {
+  | Ok(rs) => `${rs.rowsAffected} ${rs.rows}`
+  | Error(e) => Sql.message(e)
+  }
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table t (id integer, title text, done integer)")
+  let named = [("title", Sql.Text("milk")), ("done", Sql.Int(1)), ("other", Sql.Null)]
+  let ask = (sql: string, args: array<Sql.value>): unit =>
+    Console.log(`${sql}: ${shown(db->Sql.execute(sql, args, ~named))}`)
+  ask("insert into t values (?, :title, ?) returning *", [Sql.Int(1), Sql.Int(0)])
+  ask("insert into t values (2, @title, ?) returning *", [Sql.Int(0)])
+  ask("update t set title = 'x' || :title, done = :done where id = ? returning *", [Sql.Int(1)])
+  ask("select :title, ?, $title, ?, :title", [Sql.Int(1), Sql.Int(2)])
+  ask("select ?1, ?2, :title, ?1", [Sql.Int(1), Sql.Int(2)])
+  ask("select ?2, :title", [Sql.Int(1), Sql.Int(2)])
+  ask("select :title, ?2", [Sql.Int(1), Sql.Int(2)])
+  ask("select :title, ?", [])
+  ask("select :title", [Sql.Int(1)])
+  ask("select :title, :missing", [])
+  ask("select ?", [Sql.Int(1)])
+  let plain = (sql: string, args: array<Sql.value>): unit =>
+    Console.log(`${sql}: ${shown(db->Sql.execute(sql, args))}`)
+  plain("select ?2", [Sql.Int(1), Sql.Int(2)])
+  plain("select ?, ?", [Sql.Int(1)])
+  plain("select :title", [Sql.Int(1)])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_driver_in_hex_keeps_the_places_of_its_pool() {
+    // Attack round 24 (D480): a task cancelled while `begin` or the commit
+    // of a driver waited for its server kept a place of the pool for good.
+    // `Sql.Pool.guard` gives it back.
+    let run = run(
+        "poolguard",
+        r#"type conn = {id: int}
+
+opaque type dialect = Mine
+
+let ask = (_: conn, ms: int): result<Sql.resultSet, Sql.sqlError> => {
+  Task.sleep(~ms)
+  Ok({columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None})
+}
+
+// A server that needs `begin`, `run` and `commit` ms for each.
+let connect = (begin: int, run: int, commit: int): Sql.t<dialect> => {
+  let made = Shared.make(0)
+  let pool = Sql.Pool.make(~max=2, () => Ok({id: made->Shared.update(n => n + 1)}))
+  {
+    dialect: "mine",
+    execute: (_, _, _) => pool->Sql.Pool.use(c => ask(c, 0)),
+    executeMultiple: _ => pool->Sql.Pool.use(c => ask(c, 0)->Result.map(_ => ())),
+    begin: () => {
+      let c = try pool->Sql.Pool.connect
+      let _ = try pool->Sql.Pool.guard(c, () => ask(c, begin))
+      let tx = {
+        dialect: "mine",
+        execute: (_, _, _) => ask(c, run),
+        executeMultiple: _ => ask(c, run)->Result.map(_ => ()),
+        begin: () => Error(Sql.Connection("inside a transaction")),
+        close: () => (),
+      }
+      Ok((tx, kept => {
+        let done = if kept {
+          pool->Sql.Pool.guard(c, () => ask(c, commit))->Result.map(_ => ())
+        } else {
+          Ok()
+        }
+        pool->Sql.Pool.release(c, ~broken=!kept)
+        done
+      }))
+    },
+    close: () => (),
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let long = 60000
+  for (what, db) in [
+    ("begin", connect(long, 0, 0)),
+    ("statement", connect(0, long, 0)),
+    ("commit", connect(0, 0, long)),
+    ("nothing", connect(0, 0, 0)),
+  ] {
+    let mut late = 0
+    for _ in 1 to 5 {
+      switch Task.timeout(~ms=20, () => Sql.transaction(db, tx => Sql.execute(tx, "", []))) {
+      | Error(Timeout) => late = late + 1
+      | Ok(_) => ()
+      }
+    }
+    let after = Task.timeout(~ms=20000, () => Sql.execute(db, "", []))
+    Console.log(`${what}: ${late} cancelled, then ${Result.isOk(after)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn sqlite_transactions_wait_for_one_another() {
+    // D429: a task that waited for SQLite's one writer had a thread of the
+    // blocking calls to itself, so with 60 transactions at once the one that
+    // wrote found none to go on with, and none ever ended. A database in
+    // memory has one connection, and a statement through `db` inside a
+    // transaction waited for it for ever, past a `Task.timeout` as well.
+    let dir = workdir("sqliteturns-db");
+    let url = format!("sqlite:{}", dir.join("turns.db").display());
+    let run = run(
+        "sqliteturns",
+        r##"let write = (db: Sqlite.t, n: int): bool =>
+  switch db->Sql.transaction(tx => {
+    let _ = try tx->Sql.execute("insert into t values (?)", [Sql.Int(n)])
+    Task.sleep(~ms=1)
+    tx->Sql.execute("insert into t values (?)", [Sql.Int(-n)])
+  }) {
+  | Ok(Ok(_)) => true
+  | _ => false
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for url in [args->Array.unsafeGet(0), "sqlite::memory:"] {
+    let db = try Sqlite.connect(url)
+    try db->Sql.executeMultiple("create table t (k int)")
+    let wrote = Array.fromInitializer(150, i => i)->Task.map(i => db->write(i))
+    let rows = try db->Sql.execute("select count(*), sum(k) from t", [])
+    Console.log(`${wrote->Array.filter(ok => ok)->Array.length} ${rows.rows}`)
+    db->Sql.close
+  }
+
+  let db = try Sqlite.connect("sqlite::memory:")
+  Console.log(Task.timeout(~ms=50, () => db->Sql.transaction(_ => db->Sql.execute("select 1", []))))
+  // The connection is back.
+  Console.log((try db->Sql.execute("select 1", [])).rows)
+  Ok()
+}
+"##,
+        &[&url],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "150 [[Int(300), Int(0)]]\n150 [[Int(300), Int(0)]]\nError(Timeout)\n[[Int(1)]]\n"
+    );
+}
+
+#[test]
+fn a_statement_leaves_no_transaction_open_in_sqlite() {
+    // D430: `begin` alone, or a script with it that failed, went back to the
+    // others with its connection: what they wrote after it said `Ok`, and
+    // was lost when the program ended. And after a statement that ended a
+    // transaction, or that failed and rolled all of it back, the next ones
+    // of that transaction were kept one by one.
+    let dir = workdir("sqliteopen-db");
+    let url = format!("sqlite:{}", dir.join("open.db").display());
+    let run = run(
+        "sqliteopen",
+        r##"let told = (r: result<'a, Sql.sqlError>): string =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(e) => Sql.message(e)
+  }
+
+let insert = (n: int): string => `insert into t values (${n})`
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.unsafeGet(0)
+  let db = try Sqlite.connect(url)
+  try db->Sql.executeMultiple("create table t (k int unique)")
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(1)}; insert into nosuch values (1); commit`)))
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(1)}`)))
+  for sql in ["begin", "begin immediate", "savepoint a", "commit"] {
+    Console.log(`${sql}: ${told(db->Sql.execute(sql, []))}`)
+  }
+  Console.log(told(db->Sql.executeMultiple(`begin; ${insert(2)}; commit`)))
+  Console.log(told(db->Sql.execute(insert(3), [])))
+
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(told(tx->Sql.execute(insert(4), [])))
+    Console.log(told(tx->Sql.execute("insert or rollback into t values (3)", [])))
+    Console.log(told(tx->Sql.execute(insert(5), [])))
+    Ok()
+  })))
+  Console.log(told(db->Sql.transaction(tx => {
+    Console.log(told(tx->Sql.execute("rollback", [])))
+    let _ = tx->Sql.execute(insert(6), [])
+    Error(Sql.Connection("mine"))
+  })))
+
+  // One that begins another: what ran before it and after it was told as
+  // one transaction (attack round 23, D479).
+  for again in ["rollback; begin", "commit; begin", "commit; begin; insert into nosuch values (1)"] {
+    Console.log(again)
+    Console.log(told(db->Sql.transaction(tx => {
+      let _ = tx->Sql.execute(insert(7), [])
+      Console.log(told(tx->Sql.executeMultiple(again)))
+      Console.log(told(tx->Sql.execute(insert(8), [])))
+      Ok()
+    })))
+    let _ = try db->Sql.execute("delete from t where k = 7", [])
+  }
+  Console.log(told(db->Sql.transaction(tx => {
+    try tx->Sql.executeMultiple(`savepoint a; ${insert(9)}; rollback to a; ${insert(10)}; release a`)
+    tx->Sql.execute(insert(11), [])
+  })))
+  Sql.close(db)
+
+  let again = try Sqlite.connect(url)
+  Console.log((try again->Sql.execute("select k from t order by k", [])).rows)
+  Ok()
+}
+"##,
+        &[&url],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_task_cancelled_as_its_turn_ends_gives_back_its_place() {
+    // A cancelled task also stops where its turn ends (D30), which is any
+    // call or loop round: also in the calls that give back its place in a
+    // pool. Each task here has another part of its turn left when it is
+    // cancelled, while it uses a connection or while it opens one; about
+    // four of each kind lost their place.
+    let run = run(
+        "sqlturnends",
+        r##"let late = (f: () => 'a): bool =>
+  switch Task.timeout(~ms=300, f) {
+  | Ok(_) => false
+  | Error(Timeout) => true
+  }
+
+let wait = (rounds: int): int => {
+  let mut n = 0
+  while n < rounds { n = n + 1 }
+  Task.sleep(~ms=60000)
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let rounds = Array.fromInitializer(700, i => 19400 + i)
+  let lost = rounds->Task.map(n => {
+    let used = Sql.Pool.make(~max=1, () => Ok(1))
+    let first = Shared.make(true)
+    let opened = Sql.Pool.make(~max=1, () => {
+      let before = first->Shared.get
+      let _ = first->Shared.update(_ => false)
+      Ok(if before { wait(n) } else { 1 })
+    })
+    let (a, b) = Task.both(
+      () => late(() => used->Sql.Pool.use(c => Ok(c + wait(n)))),
+      () => late(() => opened->Sql.Pool.use(c => Ok(c))),
+    )
+    let (c, d) = Task.both(
+      () => late(() => used->Sql.Pool.use(c => Ok(c))),
+      () => late(() => opened->Sql.Pool.use(c => Ok(c))),
+    )
+    a && b && !c && !d
+  })
+  Console.log(lost->Array.filter(kept => !kept)->Array.length)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "0\n");
 }
 
 #[test]
@@ -19504,6 +22417,45 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     }
     let _ = std::fs::remove_dir_all(&dir);
     insta::assert_snapshot!(transcript);
+}
+
+#[test]
+fn a_profiled_program_gets_its_locks() {
+    // Attack round 40 (D499): on macOS the signal that samples a thread made
+    // the system lose the threads that wait for a lock of aws-lc, which each
+    // thread takes for its first random bytes. Half of the runs never ended.
+    let dir = workdir("prof_locks");
+    let file = dir.join("prof_locks.hex");
+    let source = r#"pub let main = (_: array<string>): result<unit, string> => {
+  let sizes = Array.fromInitializer(40, i => i)->Task.map(i => {
+    let mut x = i
+    for k in 1 to 20000 { x = (x * 31 + k) % 1000003 }
+    let key = Crypto.P256.keyPair()
+    (x - x) + Bytes.length(Crypto.P256.publicKeyBytes(key.publicKey))
+  })
+  Console.log(`${Array.length(sizes)} ${sizes->Array.every(size => size == 65)}`)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    for _ in 0..12 {
+        let mut child = Command::new(dir.join("prof_locks"))
+            .env("HEX_PROF", dir.join("locks.prof"))
+            .env("HEX_PROF_HZ", "10000")
+            .env("HEX_WORKERS", "11")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ended = eventually(|| child.try_wait().unwrap().is_some());
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
+        assert!(ended, "it waits for good");
+        assert_eq!(text(&output).0, "40 true\n");
+    }
+    let profile = std::fs::read_to_string(dir.join("locks.prof")).unwrap();
+    assert!(profile.contains("\ncpu "), "{profile}");
 }
 
 #[test]
@@ -21216,6 +24168,93 @@ fn regex_like_node() {
 }
 
 #[test]
+fn libraries_with_large_frames_run_near_the_end_of_a_stack() {
+    // D429: compiled code leaves 64 KB of the stack, and these need more:
+    // the end of the stack was a bus error, or the end of the program. They
+    // now run on the stack of the worker, so each either works or its task
+    // panics with `stack overflow`. The last lines are what nests too deep
+    // to be given to a library that recurses.
+    let run = run(
+        "largeframes",
+        r##"let rec at = (depth: int, f: () => bool): bool =>
+  if depth == 0 { f() } else { at(depth - 1, f) == true }
+
+let fits = (depth: int, f: () => bool): bool =>
+  switch Task.isolate(() => at(depth, f)) {
+  | Ok(ok) => ok
+  | Error({message: "stack overflow"}) => false
+  | Error({message}) => panic(message)
+  }
+
+let deepest = (): int => {
+  let mut low = 0
+  let mut high = 1000000
+  while high - low > 1 {
+    let middle = (low + high) / 2
+    if fits(middle, () => true) { low = middle } else { high = middle }
+  }
+  low
+}
+
+let nested = (n: int): string => `${String.repeat("(", n)}a${String.repeat(")", n)}`
+
+let rec list = (n: int): Toml.t =>
+  if n == 0 { Toml.int(1) } else { Toml.array([list(n - 1)], x => x) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let data = Bytes.fromString(String.repeat("hello world ", 2000))
+  let small = Compress.gzip(data)
+  let smaller = Compress.brotliCompress(data)
+  let toml = `a = ${String.repeat("[", 60)}1${String.repeat("]", 60)}`
+  let pattern = nested(100)
+  let cases: array<(string, () => bool)> = [
+    ("gzip", () => Compress.gzip(data)->Bytes.length < 2000),
+    ("gunzip", () => Compress.gunzip(small) == Ok(data)),
+    ("brotli", () => Compress.brotliDecompress(smaller) == Ok(data)),
+    ("toml", () => Toml.parse(toml)->Result.isOk),
+    ("regex", () => Regex.make(pattern)->Result.isOk),
+  ]
+  let end = deepest()
+  for (name, f) in cases {
+    // From 0 to some 100 KB away from the end.
+    let fit = Array.fromInitializer(60, i => i)->Array.filter(i => fits(end - i * 20, f))
+    Console.log(`${name} ${f()} ${Array.length(fit) > 30}`)
+  }
+
+  Console.log(Regex.make(nested(250))->Result.isOk)
+  for depth in [251, 100000] {
+    switch Regex.make(nested(depth)) {
+    | Ok(_) => Console.log("taken")
+    | Error(e) => Console.log(Regex.message(e))
+    }
+  }
+  for depth in [499, 501] {
+    let written = Task.isolate(() => Toml.stringify(Toml.table([("a", list(depth))])))
+    Console.log(written->Result.map(r => Result.isOk(r)))
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn cryptography_fits_the_end_of_a_stack() {
+    // D429, D465: `Crypto` calls C code on the stack of the task, which has
+    // 64 KB left at least. A function there whose frames are larger would
+    // end the program.
+    let run = run("cryptoframes", include_str!("crypto_frames.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout.lines().count(), 19);
+    for line in run.stdout.lines() {
+        assert!(line.ends_with(" true true"), "{line}");
+    }
+}
+
+#[test]
 fn regex_stays_linear_on_big_input() {
     // T157 (D107): patterns that take a backtracking engine such as
     // Node's exponential time finish at once on 200,000 characters,
@@ -21596,6 +24635,859 @@ pub let kid = (): string => {
     let run = run_file(&dir, &dir.join("src/main.hex"), &[]);
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert_eq!(run.stdout, "ab1 true\n");
+}
+
+#[test]
+fn limits_of_a_database_that_no_program_reaches() {
+    // A pool made a place for each connection it could ever open, which with
+    // the largest number filled the memory, and a timeout of more seconds
+    // than a duration holds panicked.
+    let run = run(
+        "poollimits",
+        r#"pub let main = (_args: array<string>): result<unit, string> => {
+  let pool = Sql.Pool.make(~max=9_223_372_036_854_775_807, () => Ok(1))
+  Console.log(`${Sql.Pool.connect(pool)}`)
+  for seconds in ["x", "9999999999", "99999999999999999999"] {
+    let url = `postgres://postgres@127.0.0.1:1/x?connect_timeout=${seconds}`
+    Console.log(`${Postgres.connect(url)->Result.map(_ => ())}`)
+  }
+  // What came after a zero was read as the server's own settings.
+  for place in ["u%00x:p@127.0.0.1:1/d", "u:p%00@127.0.0.1:1/d", "u:p@127.0.0.1:1/d%00search_path%00x"] {
+    Console.log(`${Postgres.connect(`postgres://${place}`)->Result.map(_ => ())}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(1)
+Error(connect_timeout=x is not a number of seconds)
+Error(connect_timeout=9999999999 is not a number of seconds)
+Error(connect_timeout=99999999999999999999 is not a number of seconds)
+Error(the user in the URL has U+0000 in it, which PostgreSQL does not take)
+Error(the password in the URL has U+0000 in it, which PostgreSQL does not take)
+Error(the database in the URL has U+0000 in it, which PostgreSQL does not take)
+"#);
+}
+
+#[test]
+fn a_key_that_is_not_for_checking_a_token() {
+    // `use` said so, and `key_ops`, the other way to say it, was not read.
+    let run = run(
+        "jwtkeyops",
+        r##"pub let main = (_args: array<string>): result<unit, string> => {
+  for more in [
+    "", `,"use":"sig"`, `,"use":"enc"`, `,"key_ops":["verify"]`, `,"key_ops":["sign","verify"]`,
+    `,"key_ops":["encrypt","wrapKey"]`, `,"key_ops":[]`, `,"key_ops":"verify"`, `,"use":"enc","key_ops":["verify"]`,
+  ] {
+    let text = `{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"a","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"${more}}]}`
+    let count = Jwt.parseKeySet(text)->Result.map(keys => Json.print(Jwt.keySetToJson(keys))->String.split("Ed25519")->Array.length - 1)
+    Console.log(`${count} ${more}`)
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(1) 
+Ok(1) ,"use":"sig"
+Ok(0) ,"use":"enc"
+Ok(1) ,"key_ops":["verify"]
+Ok(1) ,"key_ops":["sign","verify"]
+Ok(0) ,"key_ops":["encrypt","wrapKey"]
+Ok(0) ,"key_ops":[]
+Ok(0) ,"key_ops":"verify"
+Ok(0) ,"use":"enc","key_ops":["verify"]
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn static_files_of_a_folder_that_is_swapped() {
+    // The folder is a link, moved to a new version by a rename: a request
+    // that had looked up the old one was answered with 404, though the file
+    // is in both.
+    let dir = workdir("staticswap");
+    for version in ["one", "two"] {
+        std::fs::create_dir_all(dir.join(version)).unwrap();
+        std::fs::write(dir.join(version).join("x.txt"), version).unwrap();
+    }
+    std::os::unix::fs::symlink("one", dir.join("site")).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let swaps = std::thread::spawn({
+        let (dir, done) = (dir.clone(), done.clone());
+        move || {
+            for version in ["two", "one"].iter().cycle() {
+                if done.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                std::os::unix::fs::symlink(version, dir.join("next")).unwrap();
+                std::fs::rename(dir.join("next"), dir.join("site")).unwrap();
+                std::thread::sleep(Duration::from_micros(400));
+            }
+        }
+    });
+    let run = run(
+        "staticswapped",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let app: Http.router<string> = Http.router()->Http.static(args->Array.unsafeGet(0))
+  let mut counts = Map.make()
+  for _ in 1 to 4000 {
+    let status = Http.test(app, Http.Request.get("/x.txt")).status
+    counts->Map.set(status, counts->Map.get(status)->Option.getOr(0) + 1)
+  }
+  Console.log(`${counts}`)
+  Ok()
+}
+"#,
+        &[dir.join("site").to_str().unwrap()],
+    );
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    swaps.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        ("", "Map.fromEntries([(200, 4000)])\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_static_file_that_cannot_be_opened() {
+    // With no descriptor left, the file was passed over and the answer was
+    // a 404, which a browser or a proxy may keep, and nothing was logged.
+    let dir = workdir("staticopen");
+    std::fs::write(
+        dir.join("staticopen.hex"),
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let app: Http.router<string> = Http.router()->Http.static(dir)
+  // The same folder, from where the program runs: macOS finds that out only
+  // with a descriptor.
+  let beside: Http.router<string> = Http.router()->Http.static("site")
+  let status = () => {
+    let get = Http.Request.get("/x.txt")
+    (Http.test(app, get).status, Http.test(beside, get).status)
+  }
+  Console.log(`${status()}`)
+  let mut files = []
+  while true {
+    switch Fs.openFile(Path.join([dir, "x.txt"])) {
+    | Ok(f) => files->Array.push(f)
+    | Error(_) => break
+    }
+  }
+  Console.log(`${status()} ${Http.test(app, Http.Request.get("/y.txt")).status}`)
+  // They are closed after this, their last use.
+  Console.log(`${Array.length(files) > 10}`)
+  Console.log(`${status()}`)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("x.txt"), "x").unwrap();
+    let built = hex_build_with(&dir, Path::new("staticopen.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let output = Command::new("sh")
+        .args(["-c", "ulimit -n 64; exec \"$0\" \"$1\""])
+        .args([dir.join("staticopen"), site])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(
+        stdout, "(200, 200)\n(500, 500) 404\ntrue\n(200, 200)\n",
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 2, "{stderr}");
+    assert!(stderr.contains("file not served"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compressed_file_that_cannot_be_opened() {
+    // The file itself is there: its answer was a 404 when only `x.js.gz`
+    // went away between the look at it and its opening.
+    use std::os::unix::fs::PermissionsExt;
+    let dir = workdir("staticgz");
+    std::fs::write(dir.join("x.js"), "plain").unwrap();
+    std::fs::write(dir.join("x.js.gz"), "packed").unwrap();
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(dir.join("x.js.gz"), closed).unwrap();
+    let run = run(
+        "staticgzapp",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let app: Http.router<string> = Http.router()->Http.static(args->Array.unsafeGet(0))
+  let res = Http.test(app, Http.Request.get("/x.js", ~headers=[("accept-encoding", "gzip")]))
+  let encoding = res.headers->Http.Headers.get("content-encoding")
+  Console.log(`${res.status} ${encoding == None || encoding == Some("gzip")} ${res->Http.Response.text}`)
+  Ok()
+}
+"#,
+        &[dir.to_str().unwrap()],
+    );
+    // One who may read every file gets it as it is.
+    let may = std::fs::read(dir.join("x.js.gz")).is_ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    let body = if may { "packed" } else { "plain" };
+    assert_eq!(
+        (&*run.stderr, run.stdout),
+        ("", format!("200 true {body}\n"))
+    );
+}
+
+#[test]
+fn a_rate_limit_when_the_clock_is_set_back() {
+    // The windows were counted by the time of day: set back an hour, a key
+    // that may make one request a second was refused for that hour.
+    let run = run(
+        "rateback",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let limit = Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=_ => "k")
+  let app = Http.router()->Http.use(limit)->Http.get("/", _ => Ok(Http.text("hi")))
+  let ask = (): (int, option<string>) => {
+    let (res, _) = Log.collect(() => Http.test(app, Http.Request.get("/")))
+    (res.status, res.headers->Http.Headers.get("retry-after"))
+  }
+  Console.log(ask())
+  Time.withFixed(Time.fromDate(Date.fromTime(Date.now() - 3600000)), () => {
+    Console.log(ask())
+    Console.log(ask())
+    Time.advance(Duration.seconds(1))
+    Console.log(ask())
+  })
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "(200, None)\n(200, None)\n(429, Some(\"1\"))\n(200, None)\n"
+        )
+    );
+}
+
+#[test]
+fn a_pool_takes_an_open_connection_first() {
+    // It opened a new one for each use until `~max` were open, while others
+    // were free: a program that asks one query at a time held 10, and paid
+    // for opening them.
+    let run = run(
+        "poolfirst",
+        r#"pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let opened = Shared.make(0)
+  let pool = Sql.Pool.make(~max=5, () => Ok(Shared.update(opened, n => n + 1)))
+  let uses = [1, 2, 3, 4]->Array.map(_ => pool->Sql.Pool.use(c => Ok(c))->Result.getOr(0))
+  Console.log(`${uses} ${Shared.get(opened)}`)
+  // Two at once need another; the one given back broken is not used again.
+  let first = try Sql.Pool.connect(pool)
+  let second = try Sql.Pool.connect(pool)
+  pool->Sql.Pool.release(first, ~broken=true)
+  pool->Sql.Pool.release(second)
+  let mut held = []
+  for _ in 1 to 5 { held->Array.push(try Sql.Pool.connect(pool)) }
+  Console.log(`${first} ${second} ${held} ${Shared.get(opened)}`)
+  // No more than five are open.
+  let sixth = Task.timeout(~ms=20, () => Sql.Pool.connect(pool))
+  held->Array.forEach(c => pool->Sql.Pool.release(c))
+  Console.log(`${sixth} ${Sql.Pool.connect(pool)} ${Shared.get(opened)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "[1, 1, 1, 1] 1\n1 2 [2, 3, 4, 5, 6] 6\nError(Timeout) Ok(2) 6\n"
+        )
+    );
+}
+
+#[test]
+fn a_connection_goes_back_to_its_pool_once() {
+    // Given back twice, a connection was lent to two tasks at once, or the
+    // second `release` waited for good.
+    let run = run(
+        "poolonce",
+        r#"type conn = {id: int, mut uses: int}
+
+let refused = (f: () => unit): bool => Task.isolate(f)->Result.isError
+
+let count = (name: string, pool: Sql.pool<'c>, max: int): result<unit, Sql.sqlError> => {
+  let mut held = []
+  for _ in 1 to max { held->Array.push(try Sql.Pool.connect(pool)) }
+  let one = held->Array.unsafeGet(0)
+  pool->Sql.Pool.release(one)
+  // The others are out still.
+  let again = refused(() => pool->Sql.Pool.release(one))
+  for i in 1 to max - 1 { pool->Sql.Pool.release(held->Array.unsafeGet(i)) }
+  let after = refused(() => pool->Sql.Pool.release(one, ~broken=true))
+  // Each is there once.
+  for _ in 1 to max { let _ = try Sql.Pool.connect(pool) }
+  let more = Task.timeout(~ms=20, () => Sql.Pool.connect(pool)->Result.isOk)
+  Console.log(`${name}: ${again} ${after} ${more}`)
+  Ok()
+}
+
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let made = Shared.make(0)
+  let next = () => made->Shared.update(n => n + 1)
+  try count("records", Sql.Pool.make(~max=3, () => Ok({id: next(), uses: 0})), 3)
+  try count("numbers", Sql.Pool.make(~max=3, () => Ok(next())), 3)
+  try count("floats", Sql.Pool.make(~max=3, () => Ok(Int.toFloat(next()))), 3)
+
+  // One value for all of them is given back as often as it was lent.
+  let same = Sql.Pool.make(~max=2, () => Ok("connection"))
+  let a = try Sql.Pool.connect(same)
+  let b = try Sql.Pool.connect(same)
+  same->Sql.Pool.release(a)
+  same->Sql.Pool.release(b)
+  Console.log(refused(() => same->Sql.Pool.release(b)))
+
+  // A connection that its holder changed is that connection still.
+  let pool = Sql.Pool.make(~max=2, () => Ok({id: next(), uses: 0}))
+  let other = try Sql.Pool.connect(pool)
+  let mut mine = try Sql.Pool.connect(pool)
+  let before = mine
+  mine.uses = 1
+  pool->Sql.Pool.release(mine)
+  pool->Sql.Pool.release(other)
+  Console.log((mine.id == before.id, before.uses, refused(() => pool->Sql.Pool.release(other))))
+  // Inside `use` too, which gives it back itself.
+  Console.log(refused(() => {
+    let _ = pool->Sql.Pool.use(c => {
+      pool->Sql.Pool.release(c)
+      Ok()
+    })
+  }))
+  // Packed into an object each time: only counted.
+  let small = Sql.Pool.make(~max=2, () => Ok(1.5f32))
+  let c = try Sql.Pool.connect(small)
+  let d = try Sql.Pool.connect(small)
+  small->Sql.Pool.release(c)
+  small->Sql.Pool.release(d)
+  Console.log((c, refused(() => small->Sql.Pool.release(c)), Sql.Pool.connect(small)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "records: true true Error(Timeout)\n\
+             numbers: true true Error(Timeout)\n\
+             floats: true true Error(Timeout)\n\
+             true\n(true, 0, true)\ntrue\n(1.5, true, Ok(1.5))\n"
+        )
+    );
+}
+
+#[test]
+fn a_cancelled_transaction_waits_for_a_shared_that_another_task_holds() {
+    // The end of a transaction runs in a task that is cancelled already. It
+    // stopped at an update that another task was in the middle of, and the
+    // pool lost the connection for good.
+    let run = run(
+        "undoshared",
+        r#"type dialect = Mine
+let rec driver = (log: Shared.t<int>, pool: Sql.pool<int>): Sql.t<dialect> => {
+  let empty: Sql.resultSet = {columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None}
+  {
+    dialect: "mine",
+    execute: (_, _, _) => Ok(empty),
+    executeMultiple: _ => Ok(),
+    begin: () => {
+      let conn = try pool->Sql.Pool.connect
+      let finish = (_commit: bool): result<unit, Sql.sqlError> => {
+        log->Shared.modify((mut n) => n = n + 1)
+        pool->Sql.Pool.release(conn)
+        Ok()
+      }
+      Ok((driver(log, pool), finish))
+    },
+    close: () => (),
+  }
+}
+
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let log = Shared.make(0)
+  let pool = Sql.Pool.make(~max=1, () => Ok(1))
+  let db = driver(log, pool)
+  let begun = Shared.make(false)
+  Task.scope(s => {
+    s->Task.spawn(() => {
+      while !Shared.get(begun) { Task.sleep(~ms=1) }
+      let _ = log->Shared.update(n => {
+        Task.sleep(~ms=300)
+        n + 10
+      })
+    })
+    s->Task.spawn(() => {
+      let late = Task.timeout(~ms=100, () =>
+        Sql.transaction(db, _ => {
+          let _ = begun->Shared.update(_ => true)
+          Task.sleep(~ms=60_000)
+          Ok()
+        }))
+      Console.log(late->Result.isError)
+    })
+  })
+  Console.log((Shared.get(log), Task.timeout(~ms=5_000, () => pool->Sql.Pool.connect)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        ("", "true\n(11, Ok(Ok(1)))\n")
+    );
+}
+
+#[test]
+fn a_panic_in_a_transaction_is_told_where_it_happened() {
+    // It was raised again once the transaction was rolled back, and told as a
+    // panic of `Task.hex`.
+    let run = run(
+        "panicintransaction",
+        r#"let work = (tx: Sql.t<Sqlite.dialect>): result<unit, Sql.sqlError> => {
+  let _ = try Sql.execute(tx, "insert into t values (1)", [])
+  let Some(n) = [1, 2]->Array.at(7) else { panic("nothing at 7") }
+  Console.log(n)
+  Ok()
+}
+pub let main = (_: array<string>): result<unit, Sql.sqlError> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try Sql.execute(db, "create table t (n int)", [])
+  Console.log(Task.isolate(() => Sql.transaction(db, work)))
+  Console.log((try Sql.execute(db, "select count(*) from t", [])).rows)
+  let _ = Sql.transaction(db, work)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stdout, run.status),
+        ("Error({message: \"nothing at 7\"})\n[[Int(0)]]\n", 101)
+    );
+    assert!(run.stderr.starts_with("panic: nothing at 7\n  at "));
+    let place = "panicintransaction.hex:3:44\n";
+    assert!(run.stderr.ends_with(place), "{}", run.stderr);
+}
+
+#[test]
+fn the_files_of_a_form_go_when_its_server_is_cancelled() {
+    // The first was removed, which stopped the task that was to remove the
+    // others: an upload whose client left kept them on the disk for good.
+    use std::io::Write;
+    let source = r#"let kept = (): int => {
+  let Ok(entries) = Fs.readDir(Env.get("TMPDIR")->Option.getOr(".")) else { return -1 }
+  entries->Array.filter(e => e.name->String.startsWith("hex-upload-"))->Array.length
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.post("/", req => {
+    let form = req->Http.Request.formData
+    Ok(Http.text(`${form->Result.isOk}`))
+  })
+  let ran = Task.isolate(() => Task.scope(s => {
+    s->Task.spawn(() => { let _ = Http.serve(app, ~port) })
+    s->Task.spawn(() => {
+      while kept() < 4 { Task.sleep(~ms=5) }
+      panic("four files")
+    })
+  }))
+  Console.log((ran, kept()))
+  Ok()
+}
+"#;
+    let temp = workdir("formfilesgo-temp");
+    let env = [("TMPDIR", temp.to_str().unwrap())];
+    let server = Served::start_with("formfilesgo", source, &env);
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    let mut body = Vec::new();
+    for i in 0..5 {
+        body.extend_from_slice(
+            format!(
+                "--b\r\ncontent-disposition: form-data; name=\"f\"; filename=\"{i}\"\r\n\r\n{}\r\n",
+                "x".repeat(100_000)
+            )
+            .as_bytes(),
+        );
+    }
+    // Its end never comes.
+    let head = "POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 1000000\r\n\
+                content-type: multipart/form-data; boundary=b\r\n\r\n";
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(&body).unwrap();
+    let run = server.ended();
+    drop(stream);
+    assert_eq!(
+        (&*run.stdout, run.status),
+        ("(Error({message: \"four files\"}), 0)\n", 0),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn an_update_inside_its_own_panics_in_its_own_task() {
+    // Whether the lock was the task's own was kept for the thread, and the
+    // task could move to another one before it asked: the panic was lost, and
+    // the task ended as if it were cancelled. A turn is 20,000 steps, so some
+    // of these end theirs in between.
+    let run = run(
+        "updateinupdate",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let caught = Shared.make(0)
+  Task.scope(s => for t in 1 to 10_000 {
+    s->Task.spawn(() => {
+      let cell = Shared.make([1])
+      let mut x = 0
+      for i in 1 to 19_900 + t % 100 { x = x + i }
+      let r = Task.isolate(() => cell->Shared.update(_ => cell->Shared.update(w => w)))
+      if Result.isError(r) && x > 0 { let _ = caught->Shared.update(n => n + 1) }
+    })
+  })
+  Console.log(Shared.get(caught))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "10000\n"));
+}
+
+#[test]
+fn a_map_that_was_large_costs_what_it_holds() {
+    // Its slots never became fewer, and with few keys every ninth `delete`
+    // made and filled them anew: 0.4 ms for a `set` and a `delete` in a map
+    // of ten keys that once had a million (D486).
+    let run = run(
+        "maponce",
+        r#"let took = (peak: int): (int, int) => {
+  let mut m = Map.make()
+  for i in 1 to peak { m->Map.set(i, i) }
+  for i in 11 to peak { let _ = m->Map.delete(i) }
+  let start = Time.now()
+  for i in 1 to 20000 {
+    m->Map.set(-i, i)
+    let _ = m->Map.delete(-i)
+  }
+  (Duration.toMilliseconds(Time.since(start)), m->Map.values->Array.reduce(0, (a, b) => a + b))
+}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let (small, sum) = took(10)
+  let (large, same) = took(300000)
+  Console.log((sum, same, large < 20 * small + 1000))
+  // It grows again, keeps the order, and loses nothing.
+  let mut m = Map.make()
+  for round in 1 to 3 {
+    for i in 1 to 5000 { m->Map.set(round * 10000 + i, i) }
+    for i in 1 to 4990 { let _ = m->Map.delete(round * 10000 + i) }
+  }
+  Console.log((Map.size(m), m->Map.values->Array.slice(8, 12)))
+  Console.log(m->Map.keys->Array.every(k => m->Map.get(k) == Some(k % 10000)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(55, 55, true)
+(30, [4999, 5000, 4991, 4992])
+true
+"#);
+}
+
+/// macOS closes the sockets of any program when it is short of network
+/// memory, and tells nobody: a server waited for good, and every client was
+/// refused. Now it ends with an error, so that whoever runs it may start it
+/// again (D486).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_ends_when_the_system_closes_its_socket() {
+    let mut served = Served::start(
+        "sockettaken",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("hi")))
+  let waiting = try Net.listen(~port=0, ~host="127.0.0.1")
+  let free = (try Net.listen(~port=0, ~host="127.0.0.1"))->Net.Server.address
+  let ((http, net), accepted) = Task.both(
+    () => Task.both(() => Http.serve(app, ~port), () => Net.serve(_ => Ok(), ~port=free.port)),
+    () => Net.Server.accept(waiting)->Result.isError,
+  )
+  Console.log(http)
+  Console.log(net)
+  Console.log(accepted)
+  Ok()
+}
+"#,
+    );
+    assert!(served
+        .send("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n")
+        .ends_with("hi"));
+    // `pid_shutdown_sockets`, which the system itself calls, with the level
+    // that leaves none.
+    #[allow(deprecated)]
+    let taken = unsafe { libc::syscall(436, served.child.id(), 2) };
+    assert_eq!(taken, 0, "{}", std::io::Error::last_os_error());
+    let start = Instant::now();
+    while served.child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(40) {
+            let _ = served.child.kill();
+            panic!("the server goes on without its socket");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let run = served.ended();
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Io("the system closed the listening socket"))
+Error(the system closed the listening socket)
+true
+"#);
+}
+
+#[test]
+fn a_rate_limit_counts_many_keys() {
+    // Each request copied the map of all keys: a millisecond at 50,000 of
+    // them, and the whole server waited for it (D486). A full table takes no
+    // new key, and says so once; a known one, long or short, is still
+    // counted; and the next window has room again.
+    let run = run(
+        "ratemany",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let byKey = (req: Http.request) =>
+    Http.Request.headers(req)->Http.Headers.get("x-key")->Option.getOr("")
+  let app = Http.router()
+    ->Http.use(Http.Middleware.rateLimit(~limit=2, ~window=Duration.seconds(3600), ~key=byKey))
+    ->Http.get("/", _ => Ok(Http.text("hi")))
+  let ask = (key: string): (int, option<string>) => {
+    let res = Http.test(app, Http.Request.get("/", ~headers=[("x-key", key)]))
+    (res.status, res.headers->Http.Headers.get("ratelimit-remaining"))
+  }
+  let long = String.repeat("k", 10000)
+  Time.withFixed(Time.now(), () => {
+    let (_, entries) = Log.collect(() => {
+      Console.log((ask("first"), ask(long)))
+      let mut through = 0
+      for i in 1 to 100000 {
+        if ask(`key ${i}`) == (200, Some("1")) { through = through + 1 }
+      }
+      Console.log(through)
+      Console.log((ask("first"), ask(long), ask(`${long}!`)))
+      Console.log((ask("first"), ask(long), ask("key 99999")))
+    })
+    Console.log(entries->Array.map(e => e.msg))
+    Time.advance(Duration.seconds(3600))
+    Console.log((ask("first"), ask(`${long}!`), ask("key 99999")))
+  })
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+((200, Some("1")), (200, Some("1")))
+99998
+((200, Some("0")), (200, Some("0")), (429, Some("0")))
+((429, Some("0")), (429, Some("0")), (429, Some("0")))
+["rate limit table full", "rate limited", "rate limited"]
+((200, Some("1")), (200, Some("1")), (200, Some("1")))
+"#);
+}
+
+#[test]
+fn a_rate_limit_as_its_window_ends() {
+    // A request that read the time just before the window ended, and got
+    // the table after another had begun the next, emptied the counts.
+    let run = run(
+        "rateturn",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let start = Time.now()
+  let limit = Http.Middleware.rateLimit(~limit=100, ~window=Duration.seconds(1), ~key=_ => "k")
+  let app = Http.router()->Http.use(limit)->Http.get("/", _ => Ok(Http.text("hi")))
+  let since = () => Duration.toMilliseconds(Time.since(start))
+  let through = Shared.make([])
+  let _ = Log.collect(() => Task.scope(s => {
+    for _ in 1 to 32 {
+      s->Task.spawn(() => while since() < 2500 {
+        if Http.test(app, Http.Request.get("/")).status == 200 {
+          let at = since()
+          let _ = through->Shared.update(all => all->Array.concat([at]))
+        } else {
+          Task.sleep(~ms=1)
+        }
+      })
+    }
+  }))
+  let at = through->Shared.get
+  // Those near a window's start, before or after, are of that window.
+  let counts = [0, 1, 2]->Array.map(w => at->Array.filter(ms => (ms + 500) / 1000 == w)->Array.length)
+  Console.log(counts->Array.every(n => n <= 100) && counts->Array.at(0) == Some(100))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "true\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_static_folder_that_leads_nowhere() {
+    // Not there, as any other folder that is not: since a full table of
+    // files is told from that, every `GET` was a 500, the routes' too.
+    let dir = workdir("staticnowhere-dir");
+    std::fs::write(dir.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink("round", dir.join("round")).unwrap();
+    let run = run(
+        "staticnowhere",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let folders = ["none", "file", "file/public", "round", "round/public", "a\u{0}b", "n"->String.repeat(300)]
+  let seen = folders->Array.map(name => {
+    let app = Http.router()->Http.static(`${dir}/${name}`)->Http.get("/hi", _ => Ok(Http.text("hi")))
+    let status = (path: string): int => Http.test(app, Http.Request.get(path)).status
+    (status("/hi"), status("/x.js"))
+  })
+  Console.log(seen->Array.every(s => s == (200, 404)))
+  Console.log(seen->Array.length)
+  Ok()
+}
+"#,
+        &[&dir.display().to_string()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "true\n7\n"));
+}
+
+#[test]
+fn postgres_connects_as_its_url_says() {
+    // `connect_timeout` was only the time to open the socket, and a server
+    // that said nothing held the program for good. The brackets around an
+    // IPv6 address stayed in the name of the host.
+    let run = run(
+        "pgconnect",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let quiet = try Net.listen(~host="127.0.0.1", ~port=0)
+  let port = Net.Server.address(quiet).port
+  let started = Time.now()
+  let out = Task.timeout(~ms=20000, () =>
+    Postgres.connect(`postgres://u:p@127.0.0.1:${port}/d?connect_timeout=1`)->Result.map(_ => ())
+  )
+  Console.log(`${out}`->String.replace(`${port}`, "PORT"))
+  Console.log(Duration.toMilliseconds(Time.since(started)) >= 1000)
+  // It listens until here.
+  let _ = Net.Server.address(quiet)
+  switch Postgres.connect("postgres://u:p@[::1]:1/d") {
+  | Error(e) => Console.log(Sql.message(e)->String.startsWith("cannot connect to ::1:1: "))
+  | Ok(_) => ()
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "Ok(Error(cannot connect to 127.0.0.1:PORT: no answer within connect_timeout=1))\n\
+             true\ntrue\n"
+        )
+    );
+}
+
+#[test]
+fn a_fixed_clock_does_not_hold_up_a_limit_of_the_library() {
+    // Attack round 37 (D497): a test's fixed clock stands still, and the
+    // library's own limits for a name server and for Postgres, which are
+    // about the network, counted on it: a silent server was waited for for
+    // good. `Task.timeout` itself still goes by the fixed clock.
+    let run = run(
+        "fixedlimits",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let quiet = try Net.listen(~host="127.0.0.1", ~port=0)
+  let port = Net.Server.address(quiet).port
+  let out = Time.withFixed(Time.now(), () => {
+    let fixed = Time.now()
+    let answer =
+      Postgres.connect(`postgres://u:p@127.0.0.1:${port}/d?connect_timeout=1`)->Result.map(_ => ())
+    Console.log(Duration.toMilliseconds(Time.since(fixed)) < 1000)
+    answer
+  })
+  Console.log(`${out}`->String.replace(`${port}`, "PORT"))
+  let _ = Net.Server.address(quiet)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (&*run.stderr, &*run.stdout),
+        (
+            "",
+            "true\nError(cannot connect to 127.0.0.1:PORT: no answer within connect_timeout=1)\n"
+        )
+    );
+}
+
+#[test]
+fn a_pool_goes_round() {
+    // D451: a job that uses the pool again and again was always quicker
+    // than the tasks that waited for it, so they had their connection when
+    // the job was done.
+    let run = run(
+        "poolround",
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let pool = Sql.Pool.make(~max=1, () => Ok("connection"))
+  let uses = Shared.make(0)
+  let latest = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => for _ in 1 to 500 {
+      let _ = Sql.Pool.use(pool, _ => {
+        Task.sleep(~ms=1)
+        Ok()
+      })
+      let _ = Shared.update(uses, n => n + 1)
+    })
+    for _ in 1 to 3 {
+      s->Task.spawn(() => {
+        Task.sleep(~ms=20)
+        let _ = Sql.Pool.use(pool, _ => Ok())
+        let _ = Shared.update(latest, n => Math.max(n, Shared.get(uses)))
+      })
+    }
+  })
+  Console.log(`${Shared.get(uses)} ${Shared.get(latest) < 250}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!((&*run.stderr, &*run.stdout), ("", "500 true\n"));
 }
 
 #[test]
@@ -22002,6 +25894,192 @@ pub let main = (_a: array<string>): result<unit, Error.t> => {
 }"#;
 
 #[test]
+fn numbers_and_names_a_client_sends_at_their_limits() {
+    // A year or an hour that no date has made the request's task panic, and
+    // a range past the end of every file was answered with the whole file.
+    // Two cookies whose paths differ by the case of a letter are two.
+    let run = run(
+        "clientlimits",
+        r##"let get = (name: string, value: string): unit => {
+  let app: Http.router<string> = Http.router()->Http.static("public")
+  let files = Map.fromEntries([("public/a.txt", "0123456789")])
+  let (res, _) = Fs.withMemory(files, () =>
+    Http.test(app, Http.Request.get("/a.txt", ~headers=[(name, value)]))
+  )
+  Console.log(`${value}: ${res.status} ${Http.Response.text(res)}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for date in [
+    "Sun, 06 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 300000 08:49:37 GMT",
+    "Sun, 06 Nov 1994 9223372036854775807:49:37 GMT",
+    "Sun, 9223372036854775807 Nov 1994 08:49:37 GMT",
+    "Sun, 06 Nov 1994 08:60:37 GMT",
+  ] {
+    get("if-modified-since", date)
+  }
+  for range in [
+    "bytes=10-", "bytes=9223372036854775808-", "bytes=8-9223372036854775808",
+    "bytes=-9223372036854775808", "bytes=9223372036854775808-9223372036854775808",
+  ] {
+    get("range", range)
+  }
+  let res = Http.text("ok")
+    ->Http.Cookie.set("theme", "one", ~path="/Admin")
+    ->Http.Cookie.set("theme", "two", ~path="/admin", ~domain="A.example")
+    ->Http.Cookie.set("theme", "three", ~path="/admin")
+    ->Http.Cookie.set("theme", "four", ~path="/admin", ~domain="a.example")
+    // The name of the cookie is no attribute of it.
+    ->Http.Cookie.set("Path", "five")
+    ->Http.Cookie.set("Path", "six")
+    ->Http.Cookie.set("Domain", "seven")
+    ->Http.Cookie.set("Domain", "eight")
+  for (name, value) in Http.Headers.entries(res.headers) {
+    if name == "set-cookie" { Console.log(value) }
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+Sun, 06 Nov 1994 08:49:37 GMT: 304 
+Sun, 06 Nov 300000 08:49:37 GMT: 200 0123456789
+Sun, 06 Nov 1994 9223372036854775807:49:37 GMT: 200 0123456789
+Sun, 9223372036854775807 Nov 1994 08:49:37 GMT: 200 0123456789
+Sun, 06 Nov 1994 08:60:37 GMT: 200 0123456789
+bytes=10-: 416 
+bytes=9223372036854775808-: 416 
+bytes=8-9223372036854775808: 206 89
+bytes=-9223372036854775808: 206 0123456789
+bytes=9223372036854775808-9223372036854775808: 416 
+theme=one; Path=/Admin; HttpOnly; SameSite=Lax
+theme=three; Path=/admin; HttpOnly; SameSite=Lax
+theme=four; Domain=a.example; Path=/admin; HttpOnly; SameSite=Lax
+Path=six; Path=/; HttpOnly; SameSite=Lax
+Domain=eight; Path=/; HttpOnly; SameSite=Lax
+"#);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn prerender_on_a_disk_that_has_one_file_for_two_names() {
+    // `/about` and `/About` are one file there: the last page stood in both
+    // places, and the answer was `Ok`.
+    let dir = workdir("prerender_case_out");
+    let run = run(
+        "prerender_case",
+        r##"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let page = (text: string) => (_: Http.request): result<Http.response, string> => Ok(Http.text(text))
+  let app = Http.router()->Http.get("/about", page("small"))->Http.get("/About", page("BIG"))
+  let outDir = args->Array.at(0)->Option.getOr("")
+  Console.log(switch Http.prerender(app, ~paths=["/about", "/About"], ~outDir) {
+  | Error(Http.SameFile({path, other, file: _})) => `${path} is ${other}`
+  | other => `${other}`
+  })
+  // The two spellings of `é` are one name there too.
+  let names = Http.router()->Http.get("/:name", req => Ok(Http.text(Http.param(req, "name"))))
+  Console.log(switch Http.prerender(names, ~paths=["/caf%C3%A9", "/cafe%CC%81"], ~outDir) {
+  | Error(Http.SameFile({path, other, file: _})) => `${path} is ${other}`
+  | other => `${other}`
+  })
+  let (both, files) = Fs.withMemory(Map.make(), () =>
+    Http.prerender(app, ~paths=["/about", "/About"], ~outDir="dist")
+  )
+  Console.log(`${both} ${Map.keys(files)}`)
+  Ok()
+}
+"##,
+        &[dir.to_str().unwrap()],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+/About is /about
+/cafe%CC%81 is /caf%C3%A9
+Ok() ["dist/About/index.html", "dist/about/index.html"]
+"#);
+}
+
+#[test]
+fn urls_of_files_and_setters_as_a_browser() {
+    // A `file` URL without a host became `https:///admin/x`, which is read
+    // back as the host `admin`. A Windows drive stays the root of its path,
+    // `file:/a` is on the host of its base, and a setter drops tabs and
+    // newlines, as `Url.parse` does.
+    let run = run(
+        "urlfiles",
+        r##"let set = (text: string, what: string, value: string): unit =>
+  switch Url.parse(text) {
+  | Error(e) => Console.log(`${e}`)
+  | Ok(parsed) => {
+    let mut u = parsed
+    switch what {
+    | "protocol" => u->Url.setProtocol(value)
+    | "hostname" => u->Url.setHostname(value)
+    | "pathname" => u->Url.setPathname(value)
+    | "search" => u->Url.setSearch(value)
+    | _ => u->Url.setHash(value)
+    }
+    Console.log(`${text} ${what} ${Url.encodeURI(value)}: ${u}`)
+  }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  set("file:///admin/x", "protocol", "https")
+  set("file://h/x", "protocol", "https")
+  set("ftp://h/x", "protocol", "file")
+  set("ftp://u@h/x", "protocol", "file")
+  set("http://h/x", "protocol", "ht\ntps")
+  set("http://h/x", "hostname", "a\t.b\n")
+  set("http://h/x", "pathname", "/a\tb\n/c")
+  set("http://h/x", "search", "a\t=b")
+  set("http://h/x", "hash", "\nc")
+  set("file:///q", "pathname", "C|/a/../../b")
+  set("foo:/p", "pathname", "")
+  for (text, base) in [
+    ("file:///C|/a", "http://h"), ("file:///C:/../x", "http://h"), ("file://C:/a", "http://h"),
+    ("file:C|/a", "file:///x/y"), ("../../y", "file:///C:/a/b"), ("/z", "file:///C:/a/b"),
+    ("D:/z", "file:///C:/a/b"), ("/D|/z", "file:///C:/a/b"), ("file:/a", "file://h/b"),
+    ("a", "file:///C:"), ("mailto:a b ?c", "http://h"),
+  ] {
+    Console.log(`${text} on ${base}: ${Url.parse(text, ~base)->Result.map(Url.href)}`)
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+file:///admin/x protocol https: file:///admin/x
+file://h/x protocol https: https://h/x
+ftp://h/x protocol file: file://h/x
+ftp://u@h/x protocol file: ftp://u@h/x
+http://h/x protocol ht%0Atps: https://h/x
+http://h/x hostname a%09.b%0A: http://a.b/x
+http://h/x pathname /a%09b%0A/c: http://h/ab/c
+http://h/x search a%09=b: http://h/x?a=b
+http://h/x hash %0Ac: http://h/x#c
+file:///q pathname C%7C/a/../../b: file:///C:/b
+foo:/p pathname : foo:/
+file:///C|/a on http://h: Ok("file:///C:/a")
+file:///C:/../x on http://h: Ok("file:///C:/x")
+file://C:/a on http://h: Ok("file:///C:/a")
+file:C|/a on file:///x/y: Ok("file:///C:/a")
+../../y on file:///C:/a/b: Ok("file:///C:/y")
+/z on file:///C:/a/b: Ok("file:///C:/z")
+D:/z on file:///C:/a/b: Ok("d:/z")
+/D|/z on file:///C:/a/b: Ok("file:///D:/z")
+file:/a on file://h/b: Ok("file://h/a")
+a on file:///C:: Ok("file:///C:/a")
+mailto:a b ?c on http://h: Ok("mailto:a b%20?c")
+"#);
+}
+
+#[test]
 fn prerender_paths_and_errors() {
     // T205 (stdlib §5, D123, D164): `Http.prerender` writes what the
     // router answers. `/` is `index.html`, a name is a folder with one,
@@ -22315,6 +26393,48 @@ fn queries_write_rows() {
 }
 
 #[test]
+fn queries_read_what_they_write_themselves() {
+    // `query_cases/alone.hex` on SQLite: numbers and strings written in
+    // `Query.map`, and rows found by the time they were made.
+    // `scripts/postgres.sh` runs the same on PostgreSQL, where they had
+    // other types and other digits
+    // (`postgres_and_sqlite_read_what_a_query_writes`).
+    let dir = workdir("queryalone");
+    std::fs::write(dir.join("alone.hex"), include_str!("query_cases/alone.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Alone.alone(db, Alone.sqliteTables) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        build_and_run(&dir, "app.hex"),
+        include_str!("query_cases/alone.expected")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_compare_a_uuid_as_its_text() {
+    // `query_cases/uuids.hex` on SQLite, which stores a UUID as text. On
+    // PostgreSQL (`postgres_and_sqlite_read_what_a_query_writes`) a string
+    // that is no UUID was an error of the database, and one in capitals was
+    // equal (D448).
+    let dir = workdir("queryuuids");
+    std::fs::write(dir.join("uuids.hex"), include_str!("query_cases/uuids.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Uuids.differences(db, Uuids.sqliteTables) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "270 conditions on a UUID\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn queries_write_limited_rows() {
     // T240 (D182 (b)): the rows of `query_cases/limited.hex` on SQLite:
     // `update` and `delete` after `sortBy`, `take` and `skip`, written by
@@ -22389,6 +26509,34 @@ fn queries_join_and_are_built_while_running() {
         build_and_run(&dir, "app.hex"),
         include_str!("query_cases/joins.expected")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn queries_in_steps_give_what_arrays_give() {
+    // Attack round 30 (D486): each step of a query read and sorted the whole
+    // table, as it numbered the rows of the one before. Now a step has the
+    // sort keys and the UUIDs of the one before, and a choice by whether a
+    // parameter is NULL. `postgres_runs_queries_in_steps` runs the same on
+    // PostgreSQL. Round 31 (D487): a second limit forgot the order of before
+    // for rows its own order does not tell apart, as two keys had one name.
+    let dir = workdir("querysteps");
+    std::fs::write(dir.join("steps.hex"), include_str!("query_cases/steps.hex")).unwrap();
+    std::fs::write(
+        dir.join("app.hex"),
+        "pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {\n  \
+           let db = try Sqlite.connect(\"sqlite::memory:\")\n  \
+           for line in try Steps.steps(db, false) { Console.log(line) }\n  \
+           for line in try Steps.ties(db) { Console.log(line) }\n  \
+           for line in try Steps.names(db) { Console.log(line) }\n  Ok()\n}\n",
+    )
+    .unwrap();
+    insta::assert_snapshot!(build_and_run(&dir, "app.hex"), @r#"
+1008 queries, 2890 rows
+ties looked at
+light [3], low [3]
+marks ["\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "\u{6}1\u{7}null\u{7}it's\u{6}\u{1}", "given"]
+"#);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -22688,6 +26836,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let deep = 100000
   let quotes = Markdown.parse(`${String.repeat(">", deep)} x`)
   Console.log(`${quoteDepth(quotes)}`)
+  Console.log(quotes->Markdown.toHtml->Html.toString->String.length)
   let stars = String.repeat("*", deep)
   Console.log(`${Array.length(Markdown.parse(`${stars}x${stars}`))}`)
   let links = `${String.repeat("[", deep)}x${String.repeat("](y)", deep)}`
@@ -22706,7 +26855,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         &[],
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
-    assert_eq!(run.stdout, "true true\n70000\n100000\n1\n1\n1\n3000\n");
+    assert_eq!(run.stdout, "true true\n70000\n100\n2709\n1\n1\n1\n50\n");
 }
 
 #[test]
@@ -23007,6 +27156,86 @@ fn pipelined(port: u16, requests: &str) -> Vec<(String, Vec<u8>)> {
 /// asks for `/head/...`, a route that answers with that header).
 fn requests_head_only(lines: &[&str]) -> bool {
     lines.contains(&"x-test-head: 1")
+}
+
+#[test]
+fn static_files_that_change_or_are_no_files() {
+    // A named pipe in the folder is not served: each request for one waited
+    // for a writer on a thread of its own, and after 128 of them no file was
+    // served and the program did not stop. A file that is replaced while it
+    // is asked for is one of its versions, whole: the size and the tag came
+    // from the path and the content from it a moment later.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = workdir("staticchanges-files");
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("hello.txt"), "hello").unwrap();
+    let pipe = Command::new("mkfifo").arg(site.join("pipe")).status();
+    assert!(pipe.unwrap().success());
+    // The small one is read whole and the large one is a stream.
+    let versions = [
+        ("small.txt", vec![b'a'; 100_000], vec![b'b'; 120_000]),
+        ("large.txt", vec![b'a'; 1_500_000], vec![b'b'; 1_600_000]),
+    ];
+    for (name, first, _) in &versions {
+        std::fs::write(site.join(name), first).unwrap();
+    }
+    let served = Served::start_with(
+        "staticchanges",
+        r##"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.static(Env.get("SITE")->Option.getOr("site"))
+  Console.log("listening")
+  try Http.serve(app, ~port=port)
+  Console.log("stopped")
+  Ok()
+}
+"##,
+        &[("SITE", site.to_str().unwrap())],
+    );
+    let port = served.port;
+    let get = |path: &str| format!("GET /{path} HTTP/1.1\r\nhost: x\r\n");
+    let last = |path: &str| format!("{}connection: close\r\n\r\n", get(path));
+    let many: String = (0..150).map(|_| format!("{}\r\n", get("pipe"))).collect();
+    let answers = pipelined(port, &format!("{many}{}", last("hello.txt")));
+    assert_eq!(answers.len(), 151);
+    for (head, _) in &answers[..150] {
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    }
+    assert!(answers[150].1 == b"hello", "{}", answers[150].0);
+
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut at = 0;
+            while !stop.load(Ordering::Relaxed) {
+                at += 1;
+                for (name, first, second) in &versions {
+                    let next = site.join("next");
+                    std::fs::write(&next, if at % 2 == 0 { first } else { second }).unwrap();
+                    std::fs::rename(&next, site.join(name)).unwrap();
+                }
+            }
+        });
+        let wrong: Vec<String> = (0..60)
+            .flat_map(|_| {
+                versions.iter().filter_map(|(name, first, second)| {
+                    let (head, body) = pipelined(port, &last(name)).remove(0);
+                    let whole = &body == first || &body == second;
+                    (!whole).then(|| format!("{name}: {} bytes\n{head}", body.len()))
+                })
+            })
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+    let server = served.stop();
+    assert_eq!(server.stderr, "");
+    assert_eq!(
+        (server.status, &*server.stdout),
+        (0, "listening\nstopped\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -25481,7 +29710,7 @@ fn derives_written_in_hex_round_trip_variants() {
     // recursive variant; and decoding says where it failed.
     let run = run(
         "derives_in_hex_round_trip",
-        r#"type rec value =
+        r#"pub type rec value =
   | Num(int)
   | Text(string)
   | List(array<value>)
@@ -26686,6 +30915,94 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn an_opaque_answer_of_a_contract_is_a_type_of_its_own() {
+    // An `opaque` type that stands for a `result` has its own `Json.Codec`
+    // and `Http.Schema`. The contract sent what it stands for instead, with
+    // what the module hides, and 422 for its `Error`.
+    let dir = workdir("contract-opaque");
+    for (name, source) in [
+        (
+            "Kinds.hex",
+            r#"@deriving(Json, Http.Schema)
+pub type note = {id: int, secret: string}
+pub opaque type outcome = result<note, string>
+pub let good = (n: int): outcome => Ok({id: n, secret: "hush"})
+pub let bad = (): outcome => Error("inside")
+impl Json.Codec for outcome = {
+  let toJson = o => switch o {
+    | Ok(n) => Json.string(`note ${n.id}`)
+    | Error(_) => Json.string("bad")
+  }
+  let fromJson = json => Ok(if Json.print(json) == "\"bad\"" { bad() } else { good(9) })
+}
+impl Http.Schema for outcome = {
+  let schema = _ => {
+    let text: Type.t<string> = Type.make()
+    Http.Schema.schema(text)
+  }
+}
+"#,
+        ),
+        (
+            "Api.hex",
+            r#"@deriving(Http.Route)
+pub type route =
+  | @Http.Route.get("/a") A
+  | @Http.Route.get("/b") B
+
+@deriving(Http.Contract)
+@routes(route)
+pub type t = {a: Kinds.outcome, b: result<Kinds.outcome, string>}
+"#,
+        ),
+        (
+            "main.hex",
+            r#"let app = (answer: Kinds.outcome) => {
+  let handlers: Api.handlers<string> = {a: _ => Ok(answer), b: _ => Ok(Ok(answer))}
+  Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.contract(handlers)
+}
+
+let show = (answer: Kinds.outcome, path: string) => {
+  let res = Http.test(app(answer), Http.Request.get(path))
+  Console.log(`${path}: ${res.status} ${res->Http.Response.text}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(Kinds.good(3), "/a")
+  show(Kinds.bad(), "/a")
+  show(Kinds.good(3), "/b")
+  let api: Type.t<Api.t> = Type.make()
+  let document = Http.Contract.openapi(api, ~title="t", ~version="1")
+  Console.log(String.includes(document, "secret"))
+  let sent = Http.test(app(Kinds.bad()), Http.Request.get("/a"))
+  let routes = [("http://localhost/a", sent), ("http://localhost/b", sent)]
+  let ((), _) = Http.withMock(routes, () => {
+    let client: Api.client = Http.client("http://localhost")
+    Console.log(client.a()->Result.map(answer => Json.print(Json.toJson(answer))))
+    Console.log(client.b()->Result.map(r => r->Result.map(a => Json.print(Json.toJson(a)))))
+  })
+  Ok()
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    let run = run_file(&dir, &dir.join("main.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "/a: 200 \"note 3\"\n\
+         /a: 200 \"bad\"\n\
+         /b: 200 \"note 3\"\n\
+         false\n\
+         Ok(\"\\\"bad\\\"\")\n\
+         Ok(Ok(\"\\\"bad\\\"\"))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn clients_read_the_answers_of_their_contract() {
     // D330, T426: `Http.client` gives the `client` of a contract: each
     // route is a function over `Http.fetch`, from its parameters, then its
@@ -26707,12 +31024,15 @@ type rejected = TitleEmpty
 type route =
   | @Http.Route.get("/users/:id") User({id: int})
   | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.delete("/tags/:name") DropTag({name: string})
+  | @Http.Route.delete("/") DropAll
   | @Http.Route.get("/") Home
 
 @deriving(Http.Contract)
 @routes(route)
 type api = {
   user: user,
+  dropTag: bool,
   addTodo: todoInput => result<todo, rejected>,
 }
 
@@ -26724,12 +31044,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     ("http://api.test/users/8", Http.text("{\"id\":\"x\"}")),
     ("http://api.test/users/9", Http.text("gone", ~status=404)),
     ("http://api.test/todos", Http.text("\"TitleEmpty\"", ~status=422)),
+    ("http://api.test/tags/...", Http.text("true")),
+    ("http://api.test/", Http.text("true")),
   ]
   let (got, sent) = Http.withMock(routes, () => {
     Console.log(`${api.user({id: 7})}`)
     Console.log(`${api.user({id: 8})}`)
     Console.log(`${api.user({id: 9})}`)
     Console.log(`${api.addTodo({title: ""})}`)
+    // `DELETE /tags/..` would be `DELETE /`, another route (D476).
+    for name in ["...", "..", ".", ""] { Console.log(`${api.dropTag({name: name})}`) }
     1
   })
   Console.log(`${got}`)
@@ -26748,11 +31072,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
          Error(Decode(expected int at $.id, found string))\n\
          Error(Status({status: 404, body: \"gone\"}))\n\
          Ok(Error(TitleEmpty))\n\
+         Ok(true)\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\"..\\\"\")))\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\".\\\"\")))\n\
+         Error(Transport(InvalidUrl(\"the path of a route cannot carry the parameter \\\"\\\"\")))\n\
          1\n\
          GET http://api.test/users/7 Ok(\"\")\n\
          GET http://api.test/users/8 Ok(\"\")\n\
          GET http://api.test/users/9 Ok(\"\")\n\
-         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n"
+         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n\
+         DELETE http://api.test/tags/... Ok(\"\")\n"
     );
     assert_eq!(run.status, 0);
 }
@@ -27110,6 +31439,6743 @@ fn m7_acceptance() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&golden).unwrap(),
         serde_json::from_str::<serde_json::Value>(&kept).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A bounds check that cannot fail is left out of a release build, and with
+/// `HEX_KEEP_CHECKS=1` stays as an assertion (D423), also when the program
+/// was built without just before. The two print the same.
+#[test]
+fn a_release_build_can_keep_the_checks_that_cannot_fail() {
+    let dir = workdir("keep-checks");
+    let file = dir.join("sum.hex");
+    let program = "let total = (xs: array<int>): int => {\n  let mut t = 0\n  \
+         for i in 0 to Array.length(xs) - 1 { t = t + xs->Array.unsafeGet(i) }\n  t\n}\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(total([1, 2, Array.length(args)]))\n  Ok()\n}\n";
+    std::fs::write(&file, program).unwrap();
+    let built = |keep: &str| {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release"])
+            .arg(&file)
+            .current_dir(&dir)
+            .env("HEX_KEEP_CHECKS", keep)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", text(&built).1);
+        let binary = std::fs::read(dir.join("sum")).unwrap();
+        let ran = Command::new(dir.join("sum")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "3\n");
+        let said = b"was left out as one that cannot fail, and it fails";
+        binary.windows(said.len()).any(|part| part == said)
+    };
+    assert!(!built("0"), "the check is left out");
+    assert!(built("1"), "the check stays");
+    assert!(!built("0"), "the check is left out again");
+}
+
+#[test]
+fn runtime_functions_run_a_closure_on_the_spot() {
+    // The list `ON_THE_SPOT` of `hex_codegen::spot`, taken on trust there:
+    // what each closure changed is there when the call returns, in order,
+    // also when the closure panics after it.
+    let run = run(
+        "onthespot",
+        r##"let start = Time.now()
+let boom = (xs: array<string>) => if Array.length(xs) > 1000 { () } else { panic("boom") }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut xs = []
+  Task.scope(_ => { xs->Array.push("scope") })
+  xs->Array.push("1")
+  let _ = Fs.withMemory(Map.make(), () => { xs->Array.push("memory") })
+  xs->Array.push("2")
+  let _ = Process.withMock([], () => { xs->Array.push("process") })
+  xs->Array.push("3")
+  Time.withFixed(start, () => { xs->Array.push("time") })
+  xs->Array.push("4")
+  Env.withVars([], () => { xs->Array.push("env") })
+  xs->Array.push("5")
+  let _ = Log.collect(() => { xs->Array.push("log") })
+  xs->Array.push("6")
+  let _ = Http.withMock([], () => { xs->Array.push("http") })
+  xs->Array.push("7")
+  Crypto.withSeed(1, () => { xs->Array.push("crypto") })
+  xs->Array.push("8")
+  let pool = Sql.Pool.make(~max=1, () => Ok(1))
+  let _ = Sql.Pool.use(pool, n => {
+    xs->Array.push("pool")
+    Ok(n)
+  })
+  xs->Array.push("9")
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = Sql.transaction(db, _tx => {
+    xs->Array.push("transaction")
+    let r: result<int, string> = Ok(1)
+    r
+  })
+  Console.log(xs->Array.join(" "))
+  // Nothing of a call that failed holds the closure, or changes `ys` later.
+  let caught = Task.isolate(() => {
+    let mut ys = []
+    let _ = Fs.withMemory(Map.make(), () => {
+      ys->Array.push("in")
+      boom(ys)
+    })
+    ys->Array.length
+  })
+  Console.log(caught)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "scope 1 memory 2 process 3 time 4 env 5 log 6 http 7 crypto 8 pool 9 transaction\n\
+         Error({message: \"boom\"})\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn the_default_of_a_parameter_uses_what_is_around_it() {
+    // What a default reads was no part of the closure: the program did not
+    // build. A variable that a closure in it changes, and one of a
+    // top-level value, had no box, and gave a wrong value.
+    let run = run(
+        "defaultsaround",
+        r#"let total = (~from: int={
+  let mut n = 1
+  [1, 2]->Array.forEach(i => n = n + i)
+  n
+}, x: int): int => from + x
+
+let seven = {
+  let mut n = 1
+  [1, 2, 3]->Array.forEach(i => n = n + i)
+  n
+}
+
+let greetAll = (names: array<string>, usual: string): array<string> => {
+  let greet = (~greeting=usual, name: string) => `${greeting}, ${name}`
+  names->Array.map(name => if name == "Bo" { greet(~greeting="Hey", name) } else { greet(name) })
+}
+
+let nested = (s: string): array<string> => {
+  let twice = (t: string) => `${s}${t}`
+  let one = (~k=twice("z"), x: string) => `${k}-${x}`
+  let two = (~k=() => s, x: string) => `${k()}-${x}`
+  let three = (x: string, ~k: string) => {
+    let four = (~j=`${k}${x}`, y: string) => `${j}${y}`
+    four("e")
+  }
+  [one("a"), one(~k="b", "c"), two("d"), three("x", ~k="k")]
+}
+
+let generic = (s: string) => {
+  let pair = (~k=s, x: 'a): (string, 'a) => (k, x)
+  (pair(1), pair("a"))
+}
+
+let recursive = (s: string): (string, string) => {
+  let rec a = (~k=b(0), n: int): string => if n == 0 { k } else { a(n - 1) }
+  and b = (n: int): string => if n == 0 { s } else { a(~k="q", n) }
+  (a(2), b(2))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((total(3), total(~from=1, 3), seven))
+  Console.log(greetAll(["Al", "Bo"], "Hello"))
+  Console.log(nested("s"))
+  Console.log(generic("s"))
+  Console.log(recursive("s"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(7, 4, 7)
+["Hello, Al", "Hey, Bo"]
+["sz-a", "b-c", "s-d", "kxe"]
+(("s", 1), ("s", "a"))
+("s", "s")
+"#);
+}
+
+#[test]
+fn a_route_parameter_may_be_an_option() {
+    // `w: option<int>` is the same as `w?: int` to a derive (D335). It was
+    // read as a variant without payloads: `GET /i?w=Some` crashed the server.
+    let run = run(
+        "routeoption",
+        r#"@deriving(Http.Route)
+type route =
+  | @get("/i") Whole({w: option<int>})
+  | @get("/s") Text({w: option<string>, x?: string})
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let app = Http.router()->Http.routes((_: Http.request, r: route) => Ok(Http.text(`${r}`)))
+  let go = (url: string) => {
+    let answer = Http.test(app, Http.Request.get(url))
+    Console.log(`${url}: ${answer.status} ${answer->Http.Response.text}`)
+  }
+  go(Http.href(Whole({w: Some(3)})))
+  go(Http.href(Whole({w: None})))
+  go("/i?w=Some")
+  go("/i?w=None")
+  go(Http.href(Text({w: Some("x y"), x: "z"})))
+  go(Http.href(Text({w: Some("")})))
+  go("/s")
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+/i?w=3: 200 Whole({w: Some(3)})
+/i: 200 Whole({w: None})
+/i?w=Some: 404 not found
+/i?w=None: 404 not found
+/s?w=x+y&x=z: 200 Text({w: Some("x y"), x: Some("z")})
+/s?w=: 200 Text({w: Some(""), x: None})
+/s: 200 Text({w: None, x: None})
+"#);
+}
+
+#[test]
+fn queries_on_sqlite_read_text_and_dates_as_hex_does() {
+    // Text with a NUL was cut there by `length`, `substr` and in the SQL
+    // itself. Dates are stored as ISO 8601, where a year outside 0 to 9999
+    // has a sign and sorts before the digits: such a date is no column's.
+    let run = run(
+        "sqlitetext",
+        r#"@deriving(Query.Table)
+@name("ts")
+type t = {@primary id: int, s: string, d: Date.t}
+
+let nul = "a\u{0}B"
+let rows: array<t> = [
+  {id: 1, s: nul, d: Date.fromTime(1700000000000)},
+  {id: 2, s: "a", d: Date.fromTime(253402300799999)},
+  {id: 3, s: "\u{0}", d: Date.fromTime(-62167219200000)},
+  {id: 4, s: "", d: Date.fromTime(0)},
+  {id: 5, s: "éB", d: Date.fromTime(1)},
+]
+
+let same = (name: string, there: array<int>, here: array<t>) => {
+  let here = here->Array.map(r => r.id)
+  Console.log(if there == here { `${name}: ${here}` } else { `${name}: ${there}, not ${here}` })
+}
+
+let go = (db: Sqlite.t): result<unit, Sql.sqlError> => {
+  let _ = try db->Sql.execute(
+    "create table ts (id integer primary key, s text not null, d text not null)",
+    [],
+  )
+  for r in rows {
+    let _ = try db->Query.run(Query.insert(ts, {id: r.id, s: r.s, d: r.d}))
+  }
+  let ids = (q: Query.query<t>) => db->Query.all(q->Query.sortBy(r => r.id, Query.Asc)->Query.map(r => r.id))
+  for p in ["", "a", "B", "\u{0}", "a\u{0}", "\u{0}B", nul, "é", "xéB"] {
+    let shown = p->String.replaceAll("\u{0}", "0")
+    same(`starts "${shown}"`, try ids(ts->Query.filter(r => r.s->String.startsWith(p))), rows->Array.filter(r => r.s->String.startsWith(p)))
+    same(`ends "${shown}"`, try ids(ts->Query.filter(r => r.s->String.endsWith(p))), rows->Array.filter(r => r.s->String.endsWith(p)))
+    same(`no end "${shown}"`, try ids(ts->Query.filter(r => !(r.s->String.endsWith(p)))), rows->Array.filter(r => !(r.s->String.endsWith(p))))
+    same(`has "${shown}"`, try ids(ts->Query.filter(r => r.s->String.includes(p))), rows->Array.filter(r => r.s->String.includes(p)))
+    same(`is "${shown}"`, try ids(ts->Query.filter(r => r.s == p)), rows->Array.filter(r => r.s == p))
+  }
+  same("a literal", try ids(ts->Query.filter(r => r.s == "a\u{0}B")), rows->Array.filter(r => r.s == nul))
+  same("lower", try ids(ts->Query.filter(r => r.s->String.toLowerCase == "a\u{0}b")), rows->Array.filter(r => r.s->String.toLowerCase == "a\u{0}b"))
+  let epoch = Date.fromTime(0)
+  same("after 1970", try ids(ts->Query.filter(r => r.d > epoch)), rows->Array.filter(r => r.d > epoch))
+  let sorted = try db->Query.all(ts->Query.sortBy(r => r.d, Query.Asc)->Query.map(r => r.id))
+  same("sorted", sorted, rows->Array.toSorted((a, b) => compare(a.d, b.d)))
+  // A row that names no column.
+  let fixed: array<(int, string)> =
+    try db->Query.all(ts->Query.map(_ => (Array.length(rows), "x"))->Query.take(2))
+  Console.log(fixed)
+
+  let late = Date.fromTime(253402300800000)
+  let early = Date.fromTime(-62167219200001)
+  let said = (what: result<'a, Sql.sqlError>) =>
+    Console.log(switch what {
+    | Ok(_) => "taken"
+    | Error(e) => Sql.message(e)
+    })
+  said(db->Query.run(Query.insert(ts, {id: 6, s: "", d: late})))
+  said(db->Query.run(ts->Query.filter(r => r.id == 1)->Query.update(r => {...r, d: early})))
+  said(db->Query.all(ts->Query.filter(r => r.d < late)))
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  switch go(db) {
+  | Ok(_) => ()
+  | Error(e) => Console.log(Sql.message(e))
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+starts "": [1, 2, 3, 4, 5]
+ends "": [1, 2, 3, 4, 5]
+no end "": []
+has "": [1, 2, 3, 4, 5]
+is "": [4]
+starts "a": [1, 2]
+ends "a": [2]
+no end "a": [1, 3, 4, 5]
+has "a": [1, 2]
+is "a": [2]
+starts "B": []
+ends "B": [1, 5]
+no end "B": [2, 3, 4]
+has "B": [1, 5]
+is "B": []
+starts "0": [3]
+ends "0": [3]
+no end "0": [1, 2, 4, 5]
+has "0": [1, 3]
+is "0": [3]
+starts "a0": [1]
+ends "a0": []
+no end "a0": [1, 2, 3, 4, 5]
+has "a0": [1]
+is "a0": []
+starts "0B": []
+ends "0B": [1]
+no end "0B": [2, 3, 4, 5]
+has "0B": [1]
+is "0B": []
+starts "a0B": [1]
+ends "a0B": [1]
+no end "a0B": [2, 3, 4, 5]
+has "a0B": [1]
+is "a0B": [1]
+starts "é": [5]
+ends "é": []
+no end "é": [1, 2, 3, 4, 5]
+has "é": [5]
+is "é": []
+starts "xéB": []
+ends "xéB": []
+no end "xéB": [1, 2, 3, 4, 5]
+has "xéB": []
+is "xéB": []
+a literal: [1]
+lower: [1]
+after 1970: [1, 2, 5]
+sorted: [3, 4, 5, 1, 2]
+[(5, "x"), (5, "x")]
+a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z
+a database column holds dates of the years 0 to 9999, not -000001-12-31T23:59:59.999Z
+a database column holds dates of the years 0 to 9999, not +010000-01-01T00:00:00.000Z
+"#);
+}
+
+#[test]
+fn sqlite_says_what_it_would_change_without_a_word() {
+    // SQLite takes `"name"` for a text when no column has that name, so a
+    // table that lacks a column, as before its migration has run, gave the
+    // name of the column for its value in each row. It stores NULL for NaN.
+    let run = run(
+        "sqlitesays",
+        r#"@deriving(Query.Table)
+@name("notes")
+type note = {@primary id: int, title: string, tag: string}
+
+@deriving(Query.Table)
+@name("points")
+type point = {@primary id: int, x: float, y?: float}
+
+let said = (what: result<'a, Sql.sqlError>) where 'a: Show =>
+  Console.log(switch what {
+  | Ok(v) => `${v}`
+  | Error(e) => Sql.message(e)
+  })
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  let _ = try db->Sql.execute("create table notes (id integer primary key, title text not null)", [])
+  let _ = try db->Sql.execute("insert into notes values (1, 'a')", [])
+  let _ = try db->Sql.execute("create table points (id integer primary key, x real not null, y real)", [])
+  said(db->Query.all(notes))
+  said(db->Query.all(notes->Query.filter(n => n.tag == "tag")))
+  said(db->Sql.execute("insert into points values (1, 2, ?)", [Sql.Float(Float.nan)])->Result.map(r => r.rowsAffected))
+  let nan = Float.nan
+  said(db->Query.run(points->Query.insert({id: 1, x: 1.0, y: nan})))
+  said(db->Query.all(points->Query.filter(p => p.y == Some(nan))))
+  said(db->Query.run(points->Query.insert({id: 1, x: Float.infinity, y: -0.0})))
+  said(db->Query.all(points))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+no such column: "tag" - should this be a string literal in single-quotes? (SQLITE_ERROR)
+no such column: "tag" - should this be a string literal in single-quotes? (SQLITE_ERROR)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+an argument is NaN, which SQLite cannot store (SQLITE_MISMATCH)
+1
+[{id: 1, x: Infinity, y: Some(0.0)}]
+"#);
+}
+
+#[test]
+fn a_timeout_of_hundreds_of_years_ends_with_its_task() {
+    // kqueue refuses to wait that long, which ended the whole program.
+    let run = run(
+        "longwait",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for ms in [Int.maxValue, 9000000000000, 100000000000, 200000000] {
+    Console.log(Task.timeout(~ms, () => {
+      Task.sleep(~ms=5)
+      ms
+    }))
+  }
+  // A sleep that is cancelled, and a timer of now beside it.
+  Console.log(Task.timeout(~ms=20, () => Task.sleep(~ms=Int.maxValue)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok(9223372036854775807)
+Ok(9000000000000)
+Ok(100000000000)
+Ok(200000000)
+Error(Timeout)
+"#);
+}
+
+#[test]
+fn text_is_cut_between_characters() {
+    // `Flag.parse` and the messages of `PageTest` cut text at a byte, and
+    // panicked inside a character, as did the check of a cookie's path.
+    let run = run(
+        "flagcut",
+        r#"@deriving(Flag)
+type options = {label: string, @Flag.short("v") verbose: bool, count?: int}
+
+let ask = (args: array<string>) => {
+  let read: result<options, Flag.flagError> = Flag.parse(args)
+  Console.log(switch read {
+  | Ok(o) => `${args}: ${o.label}`
+  | Error(e) => `${args}: ${e}`
+  })
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  ask(["--label", "-é"])
+  ask(["--label", "-v"])
+  ask(["-é"])
+  ask(["--label=–", "-v"])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+["--label", "-é"]: -é
+["--label", "-v"]: --label needs a value; run with --help to see the flags
+["-é"]: unknown flag -é; run with --help to see the flags
+["--label=–", "-v"]: –
+"#);
+
+    let dir = workdir("pagecut");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for (name, text) in [
+        (
+            "hex.toml",
+            "[package]\nname = \"cut\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        ),
+        (
+            "src/main.hex",
+            r#"pub let app = () =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Html.div([], [
+    Html.button([], [Html.text("Batal")]),
+    Html.p([], [Html.text(String.repeat("é", 150))]),
+  ]))))
+  ->Http.get("/a/login", _ => Ok({
+    ...Http.text("in"),
+    headers: Http.Headers.fromArray([("set-cookie", "k=1; Path=/a")]),
+  }))
+  ->Http.get("/aé", req => Ok(Http.html(Html.h1([], [Html.text(`${Http.Cookie.get(req, "k")}`)]))))
+  ->Http.get("/a/é", req => Ok(Http.html(Html.h1([], [Html.text(`${Http.Cookie.get(req, "k")}`)]))))
+pub let main = (_args: array<string>): result<unit, Error.t> => Ok()
+"#,
+        ),
+        (
+            "src/cut.test.hex",
+            r#"let testName = () =>
+  PageTest.visit(Main.app(), "/")
+  ->PageTest.expect(PageTest.Role(PageTest.Button, `${String.repeat("a", 56)}éaaaaaaaa`))
+
+let testPage = () => PageTest.visit(Main.app(), "/")->PageTest.expect(PageTest.Text("nope"))
+
+let testCookie = () => {
+  let s = PageTest.visit(Main.app(), "/a/login")
+  s->PageTest.goto("/aé")->PageTest.expect(PageTest.Text("None"))
+  s->PageTest.goto("/a/é")->PageTest.expect(PageTest.Text("Some(\"1\")"))
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let tested = hex_test_in(&dir, &[]);
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(tested.stdout, @r#"
+--- FAIL: testName
+    src/cut.test.hex:2:3: no button named "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+      buttons here: "Batal"
+      steps: visit /
+      GET / answered 200
+--- FAIL: testPage
+    src/cut.test.hex:5:22: no element with the text "nope"
+      text here: "Batal ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
+      steps: visit /
+      GET / answered 200
+FAIL  cut  2 of 3 tests failed  <t>
+"#);
+}
+
+#[test]
+fn an_openapi_document_has_a_schema_for_each_use_of_a_generic_type() {
+    // `page<int>` and `page<string>` shared the schema `page`, and the one of
+    // `page<page<int>>` was made of itself.
+    let run = run(
+        "openapigeneric",
+        r#"@deriving(Json, Http.Schema)
+type page<'a> = {items: array<'a>}
+
+@deriving(Json, Http.Schema)
+type user = {name: string}
+
+@deriving(Http.Route)
+type route =
+  | @post("/both") Both
+  | @post("/deep") Deep
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  both: page<int> => page<string>,
+  deep: page<page<int>> => page<user>,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let contract: Type.t<api> = Type.make()
+  Console.log(Http.Contract.openapi(contract, ~title="t", ~version="1"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn a_date_that_no_time_zone_has_panics() {
+    // The time zone's arithmetic overflowed in the runtime, which ends the
+    // whole program and not the task.
+    let run = run_with_env(
+        "datefar",
+        r#"let set = (ms: int): Date.t => {
+  let mut d = Date.fromTime(0)
+  d->Date.setMilliseconds(ms)
+  d
+}
+
+let far = [
+  () => set(-9223372036854775807 - 1),
+  () => set(9223372036854775807),
+  () => Date.local(2024, 0, ~ms=9223372036854775807),
+  () => Date.local(275760, 8, ~day=14),
+  () => Date.local(9223372036854775807, 0),
+]
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for make in far {
+    switch Task.isolate(() => make()) {
+    | Ok(d) => Console.log(d)
+    | Error({message}) => Console.log(message)
+    }
+  }
+  Ok()
+}
+"#,
+        &[],
+        &[("TZ", "America/New_York")],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+integer overflow
+the date is out of range: 9223372036851175807 ms from 1970, more than 8.64e15
+integer overflow
+the date is out of range: 8640000100800000 ms from 1970, more than 8.64e15
+integer overflow
+"#);
+}
+
+#[test]
+fn a_generic_value_is_made_inside_another_of_itself() {
+    // The `zero` of `page<int>` was made at the types of the one around it,
+    // `page<page<int>>`, and so on without end: the compiler crashed.
+    let run = run(
+        "nestedzero",
+        r#"trait Zero = { let zero: self }
+type page<'a> = {item: 'a, more: array<'a>}
+type both<'a, 'b> = {left: 'a, right: 'b}
+impl Zero for int = { let zero = 0 }
+impl Zero for string = { let zero = "none" }
+impl Zero for page<'a> where 'a: Zero = {
+  let zero: page<'a> = {item: Zero.zero, more: [Zero.zero, Zero.zero]}
+}
+impl Zero for both<'a, 'b> where 'a: Zero, 'b: Zero = {
+  let zero = {left: Zero.zero, right: Zero.zero}
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let deep: page<page<page<int>>> = Zero.zero
+  let crossed: both<both<int, string>, both<string, page<both<string, int>>>> = Zero.zero
+  Console.log(deep)
+  Console.log(crossed)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+{item: {item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}, more: [{item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}, {item: {item: 0, more: [0, 0]}, more: [{item: 0, more: [0, 0]}, {item: 0, more: [0, 0]}]}]}
+{left: {left: 0, right: "none"}, right: {left: "none", right: {item: {left: "none", right: 0}, more: [{left: "none", right: 0}, {left: "none", right: 0}]}}}
+"#);
+}
+
+#[test]
+fn a_client_that_sends_without_a_pause_does_not_hold_a_server() {
+    // The reader of a WebSocket, and that of an HTTP/2 connection, went on
+    // for as long as there was something to read: a client that sent pongs,
+    // or frames HTTP/2 ignores, without a pause held a worker for good, and
+    // a few of them the server, which SIGTERM did not end either. One worker
+    // here, and two such clients.
+    use std::io::{Read, Write};
+    let dir = tls_dir();
+    let secure = free_port().to_string();
+    let served = Served::start_with(
+        "flooded",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let secure = Env.get("SECURE_PORT")->Option.flatMap(p => Int.parse(p))->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app =
+    Http.router()
+    ->Http.get("/", _ => Ok(Http.text("ok")))
+    ->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+        while conn->Http.WebSocket.receive->Option.isSome { () }
+      })))
+  let (plain, overTls) = Task.both(
+    () => Http.serve(app, ~port),
+    () => Http.serve(app, ~port=secure, ~tls),
+  )
+  try plain
+  try overTls
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[
+            ("HEX_TLS_DIR", dir.as_str()),
+            ("SECURE_PORT", secure.as_str()),
+            ("HEX_WORKERS", "1"),
+        ],
+    );
+    // An empty pong, masked, again and again until the server closes the
+    // connection, or for 20 s.
+    let port = served.port;
+    let pongs = std::thread::spawn(move || {
+        let mut client = WsClient::open(port, "/ws", "");
+        let pongs = [0x8a, 0x80, 0, 0, 0, 0].repeat(10_000);
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until && client.stream.write_all(&pongs).is_ok() {}
+    });
+    // The same with frames that say a stream's priority.
+    let flood = workdir("h2flood");
+    let file = flood.join("h2flood.hex");
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let socket = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+  // The client's preface and settings.
+  try socket->Tls.Socket.write(try Bytes.fromHex("505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"))
+  try socket->Tls.Socket.write(try Bytes.fromHex("000000040000000000"))
+  let priority = try Bytes.fromHex("0000050200000000010000000001")
+  let many = Bytes.concat(Array.make(5000, priority))
+  Console.log("sending")
+  let until = Date.now() + 20000
+  while Date.now() < until && socket->Tls.Socket.write(many)->Result.isOk { () }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&flood, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut priorities = Command::new(flood.join("h2flood"))
+        .args([&secure, &format!("{dir}/ca.pem")])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = [0; 8];
+    let mut stdout = priorities.stdout.take().unwrap();
+    stdout.read_exact(&mut said).unwrap();
+    assert_eq!(&said, b"sending\n");
+    for _ in 0..8 {
+        let asked = Instant::now();
+        assert!(served.get("GET", "/").ends_with("\n\nok"));
+        let took = asked.elapsed();
+        assert!(took < Duration::from_secs(8), "{took:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!pongs.is_finished() && priorities.try_wait().unwrap().is_none());
+    // It ends after the 5 s a WebSocket has to close.
+    let asked = Instant::now();
+    let run = served.stop();
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert_eq!(run.stdout, "stopped\n", "{}", run.stderr);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    pongs.join().unwrap();
+    let _ = priorities.wait();
+    let _ = std::fs::remove_dir_all(&flood);
+}
+
+#[test]
+fn a_server_that_sends_without_a_pause_does_not_hold_a_fetch() {
+    // The client's reader waited only when there was nothing to read: with a
+    // body that came faster than it was read, neither `~timeout` nor
+    // `Task.timeout` ended the fetch, and no other task ran on its worker.
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+                // One byte in each chunk.
+                let chunks = b"1\r\nx\r\n".repeat(20_000);
+                let until = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < until && stream.write_all(&chunks).is_ok() {}
+            });
+        }
+    });
+    let run = run_with_env(
+        "fetchflooded",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.unsafeGet(0)
+  let start = Date.now()
+  let timed = Http.fetch(url, ~timeout=Duration.milliseconds(300))->Result.map(_ => ())
+  // Another task ends this one.
+  let stopped = Task.timeout(~ms=300, () => Http.fetch(url)->Result.map(_ => ()))
+  Console.log((timed, stopped, Date.now() - start < 5000))
+  Ok()
+}
+"#,
+        &[&format!("http://127.0.0.1:{port}")],
+        &[("HEX_WORKERS", "1"), ("HEX_FETCH_MAX_BODY", "100000000")],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "(Error(TimedOut), Error(Timeout), true)\n");
+    assert_eq!(run.status, 0);
+}
+
+/// Opens the named pipe at `path` for writing, and closes it, for as long as
+/// `child` runs: each read of it that waits ends.
+#[cfg(unix)]
+fn end_reads_of(path: &Path, child: &mut std::process::Child) {
+    use std::os::unix::fs::OpenOptionsExt;
+    while child.try_wait().unwrap().is_none() {
+        // Fails while nobody reads it.
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_wait_for_the_turn_of_a_file_call_can_be_cancelled() {
+    // Reads of a named pipe that nobody writes to take every place there is
+    // for calls that block, and the next call waited for one for good: past a
+    // `Task.timeout`, with the program's shutdown behind it. SQLite and name
+    // lookups wait for the same places.
+    use std::io::Read;
+    let dir = workdir("callturns");
+    let pipe = dir.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let file = dir.join("callturns.hex");
+    let source = r#"let late = (what: string, f: () => 'a): unit => {
+  let start = Date.now()
+  let ended = Task.timeout(~ms=100, f)->Result.isError
+  Console.log(`${what}: ${ended} ${Date.now() - start < 3000}`)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  try Fs.writeText(`${dir}/file`, "text")
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table t (k int)")
+  Task.scope(scope => {
+    for _ in 1 to 60 {
+      scope->Task.spawn(() => {
+        let _ = Fs.readText(`${dir}/pipe`)
+      })
+    }
+    Task.sleep(~ms=300)
+    late("read", () => Fs.readText(`${dir}/file`))
+    late("write", () => Fs.writeText(`${dir}/late`, "never"))
+    late("folder", () => Fs.readDir(dir))
+    late("sqlite", () => db->Sql.execute("insert into t values (1)", []))
+    late("lookup", () => Dns.lookup("localhost"))
+    let asked = Http.fetch("http://localhost:1/", ~timeout=Duration.milliseconds(100))
+    Console.log(asked->Result.map(_ => ()))
+    Console.log("waited")
+  })
+  // What was cancelled was not done, and the connection still works.
+  Console.log(Fs.readText(`${dir}/late`)->Result.isError)
+  Console.log((try db->Sql.execute("select count(*) from t", [])).rows)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("callturns"))
+        .arg(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut said = Vec::new();
+    while !said.ends_with(b"waited\n") {
+        let mut byte = [0];
+        // The end of a program that failed.
+        if stdout.read(&mut byte).unwrap() == 0 {
+            break;
+        }
+        said.push(byte[0]);
+    }
+    end_reads_of(&pipe, &mut child);
+    stdout.read_to_end(&mut said).unwrap();
+    let status = child.wait().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!(String::from_utf8_lossy(&said), @r"
+    read: true true
+    write: true true
+    folder: true true
+    sqlite: true true
+    lookup: true true
+    Error(TimedOut)
+    waited
+    true
+    [[Int(0)]]
+    ");
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn many_footnotes_take_time_in_proportion() {
+    // Each footnote was looked for among all of them: 16,000 of them took
+    // 40 s, and a text of 300 KB is all it takes.
+    let run = run(
+        "footnotes",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let count = 16000
+  let uses = Array.fromInitializer(count, i => `a[^n${i}]`)->Array.join(" ")
+  let notes = Array.fromInitializer(count, i => `[^n${i}]: note ${i}`)->Array.join("\n\n")
+  let html = Task.timeout(~ms=15000, () => {
+    Markdown.parse(`${uses}\n\n${notes}\n`)->Markdown.toHtml->Html.toString
+  })
+  Console.log(html->Result.map(text => text->String.includes(`note ${count - 1}`)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "Ok(true)\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_scope_whose_tasks_were_cut_short_does_not_go_on() {
+    // `Task.scope` waited for its cancelled tasks and gave the closure's
+    // result, so the code after it ran as if they had done their work, and
+    // `Task.timeout` around it gave `Ok`.
+    let run = run(
+        "scopecut",
+        r#"let saved = Shared.make(0)
+
+let save = (): string => {
+  Task.scope(s => {
+    for i in 1 to 3 {
+      s->Task.spawn(() => {
+        Task.sleep(~ms=2000 * i)
+        let _ = Shared.update(saved, n => n + 1)
+      })
+    }
+  })
+  Console.log("after the scope")
+  `saved ${Shared.get(saved)}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.timeout(~ms=20, save))
+  // A scope around it that a panic cancels, and one with a scope inside.
+  let r = Task.isolate(() => Task.both(save, () => {
+    Task.sleep(~ms=20)
+    panic("the other one")
+  }))
+  Console.log(r->Result.isError)
+  Console.log(Task.timeout(~ms=20, () => Task.scope(s => {
+    s->Task.spawn(() => { let _ = save() })
+    "inside"
+  })))
+  // Cancelled, but its tasks had ended: nothing was cut short.
+  let done = Shared.make("")
+  let _ = Task.timeout(~ms=60, () => {
+    Task.scope(s => s->Task.spawn(() => { let _ = Shared.update(done, _ => "done") }))
+    Task.sleep(~ms=2000)
+  })
+  Console.log(Shared.get(done))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Timeout)
+true
+Error(Timeout)
+done
+"#);
+}
+
+#[test]
+fn tls_reads_and_writes_at_the_same_time() {
+    // Both sides send more than the sockets hold, each from one task, and
+    // read in another: a reader that waited to write as well took the
+    // writer's place, and neither went on.
+    let dir = tls_dir();
+    let run = run(
+        "tlsduplex",
+        r#"let need = (r: result<'a, 'e>): 'a where 'e: Show => switch r {
+| Ok(v) => v
+| Error(e) => panic(`${e}`)
+}
+
+let total = 12 * 1024 * 1024
+let piece = Bytes.fromString(String.repeat("0123456789abcdef", 4096))
+
+// Sends `total` bytes in one task and reads as many in another.
+let duplex = (s: Tls.socket): int => {
+  let (got, _) = Task.both(
+    () => {
+      let mut got = 0
+      while got < total {
+        let Some(b) = s->Tls.Socket.read->need else { panic(`the end after ${got}`) }
+        got = got + Bytes.length(b)
+      }
+      got
+    },
+    () => {
+      for _ in 1 to total / Bytes.length(piece) { s->Tls.Socket.write(piece)->need }
+    },
+  )
+  got
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(1)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let context = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)->need
+  let ca = Fs.readText(`${dir}/ca.pem`)->need
+  let (tx, rx) = Channel.bounded(1)
+  let r = Task.timeout(~ms=30000, () => Task.isolate(() => Task.both(
+    () => Tls.serve(s => {
+      tx->Channel.send(duplex(s))
+      s->Tls.Socket.end
+      let ok: result<unit, string> = Ok()
+      ok
+    }, ~port, ~context),
+    () => {
+      let mut c = Tls.connect(~host="localhost", ~port, ~ca)
+      while Result.isError(c) {
+        Task.sleep(~ms=10)
+        c = Tls.connect(~host="localhost", ~port, ~ca)
+      }
+      let c = c->need
+      let got = duplex(c)
+      Console.log(`${got == total} ${rx->Channel.receive == Some(total)}`)
+      // The end of one task's stream while another one writes: the write
+      // ends with an error, as that of a `Net` socket.
+      let c = Tls.connect(~host="localhost", ~port, ~ca)->need
+      Task.both(
+        () => {
+          let mut ended = false
+          while !ended { ended = c->Tls.Socket.write(piece)->Result.isError }
+        },
+        () => {
+          Task.sleep(~ms=200)
+          c->Tls.Socket.end
+        },
+      )
+      Console.log("ended")
+      panic("stop the server")
+    },
+  )))
+  Console.log(r->Result.isOk)
+  Ok()
+}
+"#,
+        &[&free_port().to_string(), &dir],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "true true\nended\ntrue\n", "{}", run.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn programs_do_not_outlive_a_run_that_was_cancelled() {
+    // `Process.run` started the program and waited for it in two calls: a
+    // task cancelled between them left it running. And a `Process.wait`
+    // that was cancelled lost what it had read.
+    let run = run(
+        "runcut",
+        r#"let alive = (tag: string): int =>
+  switch Process.run("/bin/ps", ["ax", "-o", "command"]) {
+  | Ok(o) =>
+    o.stdout->String.split("\n")->Array.filter(l => l == `sleep ${tag}`)->Array.length
+  | Error(e) => panic(`${e}`)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for ms in 0 to 3 {
+    let tag = `20.${ms}${Date.now() % 100000}`
+    for _ in 1 to 5 {
+      let _ = Task.timeout(~ms, () => Task.scope(s => {
+        for _ in 1 to 6 {
+          s->Task.spawn(() => { let _ = Process.run("sleep", [tag]) })
+        }
+      }))
+    }
+    let mut left = alive(tag)
+    let mut tries = 0
+    while left > 0 && tries < 50 {
+      Task.sleep(~ms=20)
+      left = alive(tag)
+      tries = tries + 1
+    }
+    Console.log(left)
+  }
+  let script = "echo one; echo two >&2; sleep 0.4; echo three"
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  Console.log(Task.timeout(~ms=150, () => Process.wait(p)))
+  Console.log(Process.wait(p))
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  Console.log(Task.timeout(~ms=150, () => Process.wait(p)))
+  Console.log(Process.read(p)->Result.map(b => b->Option.map(Bytes.toString(_))))
+  Console.log(Process.wait(p))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+0
+0
+0
+0
+Error(Timeout)
+Ok({stdout: "one\nthree\n", stderr: "two\n", status: Some(0), signal: None})
+Error(Timeout)
+Ok(Some(Ok("one\n")))
+Ok({stdout: "three\n", stderr: "two\n", status: Some(0), signal: None})
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_does_not_keep_the_port_of_the_server_that_started_it() {
+    // The server's socket stayed open in the programs it started, so after
+    // it had ended its port took connections that nobody answered.
+    let served = Served::start(
+        "portkept",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  Console.log("listening")
+  try Http.router()
+  ->Http.get("/start", _ => switch Process.spawn("sleep", ["20"]) {
+  | Ok(p) => Ok(Http.text(`${Process.pid(p)}`))
+  | Error(e) => Error(`${e}`)
+  })
+  ->Http.serve(~port)
+  Ok()
+}
+"#,
+    );
+    let port = served.port;
+    let answer = served.get("GET", "/start");
+    let pid = answer.lines().last().unwrap().to_string();
+    let ended = served.stop();
+    // One that takes a connection and answers is another program, which has
+    // got the port since.
+    use std::io::{Read, Write};
+    let left = std::net::TcpStream::connect(("127.0.0.1", port));
+    let left = left.is_ok_and(|mut stream| {
+        let wait = Some(std::time::Duration::from_secs(3));
+        stream.set_read_timeout(wait).unwrap();
+        let _ = stream.write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n");
+        stream.read(&mut [0; 1]).is_err_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        })
+    });
+    let killed = Command::new("kill").arg(&pid).status().unwrap();
+    assert!(killed.success(), "no program {pid}");
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert!(!left, "the port is still open");
+}
+
+#[test]
+fn a_fetch_reads_the_answer_while_it_sends() {
+    // `Http.fetch` read nothing before all of the request was on its way: a
+    // server that answers as it reads waited for it to read, and it for the
+    // server.
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // Reads the head of a request, and gives its path and what came after.
+    fn head(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+        let mut got = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                let line = String::from_utf8_lossy(&got[..at]).into_owned();
+                let path = line.split(' ').nth(1).unwrap_or("").to_string();
+                return Some((path, got.split_off(at + 4)));
+            }
+            match stream.read(&mut chunk) {
+                Ok(n) if n > 0 => got.extend_from_slice(&chunk[..n]),
+                _ => return None,
+            }
+        }
+    }
+    const SIZE: usize = 20_000_000;
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            std::thread::spawn(move || {
+                let Some((path, first)) = head(&mut stream) else {
+                    return;
+                };
+                let full = format!("HTTP/1.1 200 OK\r\ncontent-length: {SIZE}\r\n\r\n");
+                match path.as_str() {
+                    // Gives back what it gets, as it gets it.
+                    "/echo" => {
+                        stream.write_all(full.as_bytes()).unwrap();
+                        stream.write_all(&first).unwrap();
+                        let mut left = SIZE - first.len();
+                        let mut chunk = [0; 65536];
+                        while left > 0 {
+                            let n = stream.read(&mut chunk).unwrap();
+                            assert!(n > 0, "the end with {left} bytes left");
+                            stream.write_all(&chunk[..n]).unwrap();
+                            left -= n;
+                        }
+                    }
+                    // Answers, and reads nothing, without an end.
+                    "/deaf" => {
+                        let answer = "HTTP/1.1 413 Too Large\r\ncontent-length: 3\r\n\r\nno!";
+                        stream.write_all(answer.as_bytes()).unwrap();
+                        std::thread::sleep(Duration::from_secs(30));
+                    }
+                    // Answers until the end of the stream, and reads no more.
+                    _ => {
+                        let answer = "HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\nnot you";
+                        stream.write_all(answer.as_bytes()).unwrap();
+                        stream.shutdown(std::net::Shutdown::Write).unwrap();
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+            });
+        }
+    });
+    let run = run(
+        "fetchboth",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)
+  let body = String.repeat("0123456789", 2000000)
+  for name in ["echo", "deaf", "closed", "echo"] {
+    let url = `http://127.0.0.1:${port}/${name}`
+    let r = Task.timeout(~ms=20000, () =>
+      Http.fetch(url, ~method="POST", ~body=Http.Text(body))->Result.map(res => {
+        let text = Http.Response.text(res)
+        (res.status, String.length(text), text == body)
+      })
+    )
+    Console.log(`${name}: ${r}`)
+  }
+  Ok()
+}
+"#,
+        &[&port.to_string()],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+echo: Ok(Ok((200, 20000000, true)))
+deaf: Ok(Ok((413, 3, false)))
+closed: Ok(Ok((403, 7, false)))
+echo: Ok(Ok((200, 20000000, true)))
+"#);
+}
+
+#[test]
+fn a_read_that_ends_as_its_time_is_up_loses_nothing() {
+    // The bytes had been taken from the socket or the pipe, and were dropped
+    // with the task that was cancelled just then (D438).
+    let run = run(
+        "lossless",
+        r#"let count = 1500
+
+let pump = (label: string, write: string => unit, read: () => 'a, size: 'a => option<int>): unit => {
+  let (_, got) = Task.both(
+    () => for i in 1 to count {
+      write("12345678")
+      if i % 3 == 0 { Task.sleep(~ms=1) }
+    },
+    () => {
+      let mut got = 0
+      let mut quiet = 0
+      while got < count * 8 && quiet < 300 {
+        switch Task.timeout(~ms=1, read) {
+        | Ok(part) => {
+          got = got + size(part)->Option.getOr(0)
+          quiet = if size(part) == None { 300 } else { 0 }
+        }
+        | Error(_) => quiet = quiet + 1
+        }
+      }
+      got
+    },
+  )
+  Console.log(`${label}: ${got} of ${count * 8}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = Net.Server.address(server).port
+  let a = try Net.connect(~host="127.0.0.1", ~port)
+  let b = try Net.Server.accept(server)
+  pump(
+    "Net",
+    s => { let _ = a->Net.Socket.write(Bytes.fromString(s)) },
+    () => b->Net.Socket.read,
+    r => r->Result.getOr(None)->Option.map(Bytes.length),
+  )
+  let cat = try Process.spawn("cat", [])
+  pump(
+    "Process",
+    s => { let _ = cat->Process.write(s) },
+    () => cat->Process.read,
+    r => r->Result.getOr(None)->Option.map(Bytes.length),
+  )
+  cat->Process.end
+  let s = Dgram.createSocket(Dgram.Udp4)
+  let t = Dgram.createSocket(Dgram.Udp4)
+  try s->Dgram.bind(~port=0, ~address="127.0.0.1")
+  let at = Dgram.address(s).port
+  pump(
+    "Dgram",
+    m => { let _ = t->Dgram.send(Bytes.fromString(m), ~port=at, ~address="127.0.0.1") },
+    () => s->Dgram.receive,
+    r => switch r {
+    | Ok((m, _)) => Some(Bytes.length(m))
+    | Error(_) => None
+    },
+  )
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Net: 12000 of 12000
+Process: 12000 of 12000
+Dgram: 12000 of 12000
+"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn output_waits_for_a_pipe_that_does_not_block() {
+    // A pipe or socket that someone made non-blocking, and that is full: what
+    // it did not take was dropped without a word.
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    let dir = workdir("slowpipe");
+    let file = dir.join("slowpipe.hex");
+    let source = r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let line = String.repeat("x", 90)
+  for i in 1 to 20000 { Console.log(`${i} ${line}`) }
+  for i in 1 to 5000 { Console.error(`${i} ${line}`) }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let pipe = || {
+        let (ours, its) = std::os::unix::net::UnixStream::pair().unwrap();
+        its.set_nonblocking(true).unwrap();
+        (ours, std::process::Stdio::from(OwnedFd::from(its)))
+    };
+    let ((mut out, stdout), (mut err, stderr)) = (pipe(), pipe());
+    let mut child = Command::new(dir.join("slowpipe"))
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    fn numbers(from: &mut std::os::unix::net::UnixStream) -> Vec<usize> {
+        let mut all = String::new();
+        from.read_to_string(&mut all).unwrap();
+        let number = |l: &str| l.split(' ').next().unwrap().parse().unwrap();
+        all.lines().map(number).collect()
+    }
+    let errors = std::thread::spawn(move || numbers(&mut err));
+    assert_eq!(numbers(&mut out), (1..=20000).collect::<Vec<_>>());
+    assert_eq!(errors.join().unwrap(), (1..=5000).collect::<Vec<_>>());
+    assert!(child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_that_sends_too_much_gets_the_answer() {
+    // The server closed soon after its 413, with bytes of the client not
+    // read: the connection was reset, and the answer lost.
+    use std::io::{Read, Write};
+    let served = Served::start(
+        "toomuch",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  Console.log("listening")
+  try Http.router()->Http.post("/", req => Ok(Http.text(req->Http.Request.text)))->Http.serve(~port)
+  Ok()
+}
+"#,
+    );
+    for _ in 0..5 {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        let size = 8_000_000;
+        let head = format!("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: {size}\r\n\r\n");
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&vec![b'a'; size]).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    }
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+}
+
+#[test]
+fn dots_after_every_argument_leave_a_function() {
+    // `add(1, 2, ...)` is a function without parameters (§5): the call was
+    // made at once, and its result was then called as a closure.
+    let run = run(
+        "alldots",
+        r#"type pair = P(int, string)
+let add = (a: int, b: int): int => {
+  Console.log("add runs")
+  a + b
+}
+let greet = (~name: string, ~greeting="Hello") => `${greeting}, ${name}`
+let none = () => "nothing"
+let work = (n: int): string => `did ${n}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let later = add(1, 2, ...)
+  Console.log("not run yet")
+  Console.log((later(), later()))
+  let named = greet(~name="Ada", ...)
+  Console.log((named(), named(~greeting="Hi")))
+  let both = greet(~name="Bo", ~greeting="Oi", ...)
+  Console.log(both())
+  let made = P(1, "b", ...)
+  Console.log((made(), made()))
+  let xs = ["a", "bb"]
+  let count = Array.length(xs, ...)
+  let joined = xs->Array.join("-", ...)
+  Console.log((count(), joined(), none(...)()))
+  let f = (a: int, b: string) => `${a}${b}`
+  let given = f(3, "c", ...)
+  Console.log(given())
+  Console.log(Task.isolate(work(4, ...)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "not run yet\nadd runs\nadd runs\n(3, 3)\n(\"Hello, Ada\", \"Hi, Ada\")\nOi, Bo\n\
+         (P(1, \"b\"), P(1, \"b\"))\n(2, \"a-bb\", \"nothing\")\n3c\nOk(\"did 4\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn from_is_the_impl_for_both_types() {
+    // `From.from` called by its name took the first `impl From` for the
+    // type it gives, whatever it was given, and none of
+    // `@deriving(From)`.
+    let run = run(
+        "fromdirect",
+        r#"type dbError = Missing(array<string>) | Timeout
+type netError = Refused(int) | Slow
+type appError = Database(dbError) | Network(netError)
+impl From<dbError> for appError = { let from = e => Database(e) }
+impl From<netError> for appError = { let from = e => Network(e) }
+
+@deriving(From)
+type derived<'a> = Wrapped(array<'a>) | Text(string) | Number(int)
+
+let both = (e: netError): appError => From.from(e)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: appError = From.from(Refused(1234567))
+  let b: appError = Missing(["x"])->From.from
+  Console.log((a, b, both(Slow)))
+  let all: array<appError> = [Refused(1), Slow]->Array.map(From.from)
+  Console.log(all)
+  let t: derived<bool> = From.from("t")
+  let w: derived<bool> = From.from([true])
+  let n: array<derived<bool>> = [1, 2]->Array.map(From.from)
+  let later: () => derived<bool> = From.from(7, ...)
+  Console.log((t, w, n, later()))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(Network(Refused(1234567)), Database(Missing([\"x\"])), Network(Slow))\n\
+         [Network(Refused(1)), Network(Slow)]\n\
+         (Text(\"t\"), Wrapped([true]), [Number(1), Number(2)], Number(7))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn try_converts_by_the_type_and_not_by_what_it_is_made_of() {
+    // Two `opaque` types of `string` in files of their own are two error
+    // types: `try` took the first constructor that holds a string for
+    // both, and skipped an `impl From` between two of them.
+    let dir = workdir("opaqueerrors");
+    let files = [
+        (
+            "parser.hex",
+            "pub opaque type failure = string\n\
+             pub let run = (text: string): result<int, failure> =>\n  \
+             if text == \"\" { Error(\"empty\") } else { Ok(1) }\n",
+        ),
+        (
+            "loader.hex",
+            "pub opaque type failure = string\n\
+             pub let run = (_path: string): result<string, failure> => Error(\"no file\")\n",
+        ),
+        (
+            "high.hex",
+            "pub opaque type failure = string\n\
+             impl From<Parser.failure> for failure = { let from = _ => \"high\" }\n\
+             impl From<int> for failure = { let from = n => `high ${n}` }\n\
+             pub let run = (): result<int, failure> => {\n  \
+             let n = try Parser.run(\"\")\n  Ok(n)\n}\n\
+             pub let number = (): result<int, failure> => {\n  \
+             let n: int = try Error(5)\n  Ok(n)\n}\n",
+        ),
+        (
+            "app.hex",
+            r#"@deriving(From)
+type app = Parse(Parser.failure) | Load(Loader.failure) | Other(string)
+
+let parse = (): result<int, app> => Ok(try Parser.run(""))
+let load = (): result<string, app> => Ok(try Loader.run("a.txt"))
+let other = (r: result<int, string>): result<int, app> => Ok(try r)
+
+// In its own file an `opaque` type is what it stands for, and `try` still
+// does what it does elsewhere.
+opaque type token = string
+@deriving(From)
+type own = Token(token) | Plain(string)
+let token = (r: result<int, token>): result<int, own> => Ok(try r)
+let plain = (r: result<int, string>): result<int, own> => Ok(try r)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((parse(), load(), other(Error("plain"))))
+  Console.log((High.run(), High.number()))
+  Console.log((token(Error("t")), plain(Error("p"))))
+  Ok()
+}
+"#,
+        ),
+    ];
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    let run = run_file(&dir, &dir.join("app.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(Error(Parse(\"empty\")), Error(Load(\"no file\")), Error(Other(\"plain\")))\n\
+         (Error(\"high\"), Error(\"high 5\"))\n\
+         (Error(Token(\"t\")), Error(Plain(\"p\")))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn impls_of_an_alias_are_those_of_what_it_stands_for() {
+    // An `impl` for an alias declared in its own file was checked before
+    // the alias was known: it was never used, so a password was shown. The
+    // types in a trait's operations and arguments are the same.
+    let run = run(
+        "aliasimpl",
+        r#"type creds = {user: string, password: string}
+type login = creds
+impl Show for login = {
+  let show = _ => "<hidden>"
+}
+
+type point<'a> = {x: 'a, y: 'a}
+type pixel = point<int>
+impl Eq for pixel = {
+  let equal = (_, _) => true
+}
+
+type handler = string => string
+trait Greeter = {
+  let greet: (self, handler) => string
+}
+type name = Name(string)
+impl Greeter for name = {
+  let greet = (Name(s), f) => f(s)
+}
+
+type parseError = string
+type app = Parse(string)
+impl From<parseError> for app = {
+  let from = e => Parse(e)
+}
+let parse = (): result<int, parseError> => Error("bad")
+let start = (): result<int, app> => Ok((try parse()) + 1)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let c: login = {user: "ada", password: "secret"}
+  Console.log((c, [c]))
+  let a: pixel = {x: 1, y: 2}
+  Console.log((a == {x: 3, y: 4}, {x: "a", y: "b"} == {x: "a", y: "c"}))
+  Console.log(Name("q")->Greeter.greet(s => `${s}!`))
+  Console.log(start())
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(<hidden>, [<hidden>])\n(true, false)\nq!\nError(Parse(\"bad\"))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn an_impl_for_one_instance_leaves_the_others() {
+    // `impl Show for box<int>` made generic code without annotations take
+    // only `box<int>`.
+    let run = run(
+        "oneinstance",
+        r#"type box<'a> = Box('a)
+impl Show for box<int> = {
+  let show = (Box(n)) => `int box ${n}`
+}
+type pair<'a, 'b> = {a: 'a, b: 'b}
+impl Eq for pair<int, int> = {
+  let equal = (x, y) => x.a == y.a
+}
+type fn<'a> = {f: 'a => int, n: int}
+impl Eq for fn<int> = {
+  let equal = (x, y) => x.n == y.n
+}
+type wrap<'a> = {w: 'a}
+type crate_<'a> = {v: 'a}
+impl Show for crate_<wrap<'b>> where 'b: Show = {
+  let show = x => `crate of ${x.v.w}`
+}
+let shipped = x => `${{v: x}}`
+let label = x => `${Box(x)}`
+let labelled = (x: 'a): string where 'a: Show => `${Box(x)}!`
+let same = (a, b) => {a: a, b: 1} == {a: b, b: 2}
+// Only the `impl` compares these, so this one is for `int`.
+let sameF = (f, g) => {f, n: 1} == {f: g, n: 1}
+
+trait First<'b> = {
+  let first: self => option<'b>
+}
+type bag = {items: array<string>}
+impl First<string> for bag = {
+  let first = b => b.items[0]
+}
+type rec chain = {next: option<bag>, name: string}
+impl First<bag> for chain = {
+  let first = c => c.next
+}
+// Their types do not say what `First` gives: the `impl` does.
+let isEmpty = x => x->First.first->Option.isNone
+let second = x => switch x->First.first {
+| Some(y) => y->isEmpty
+| None => true
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((label(1), label("a"), labelled(1), labelled("a")))
+  Console.log((shipped("a"), shipped({w: 1})))
+  Console.log((same(1, 1), same("a", "a"), sameF(n => n, n => n + 1)))
+  Console.log((isEmpty({items: ["a"]}), isEmpty({items: []})))
+  Console.log(second({next: Some({items: ["a"]}), name: ""}))
+  let local = x => x->First.first->Option.isSome
+  Console.log((local({items: ["a"]}), local({next: None, name: ""})))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(\"int box 1\", \"Box(\\\"a\\\")\", \"int box 1!\", \"Box(\\\"a\\\")!\")\n\
+         (\"{v: \\\"a\\\"}\", \"crate of 1\")\n\
+         (true, false, true)\n(false, true)\nfalse\n(true, false)\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn names_in_patterns_are_one_variable_each() {
+    // The alternatives of an or-pattern inside a later alternative bound a
+    // variable of their own, which nothing read; and a name of a `let mut`
+    // pattern that a closure changes had no box, so the changes were lost.
+    let run = run(
+        "patternnames",
+        r#"type place = {x: int, y: (array<string>, bool)}
+type shape = Circle(string) | Square(string)
+type item = Plain(shape) | Named(int, shape) | Many(array<shape>)
+
+let label = (x: item): string =>
+  switch x {
+  | Plain(Circle(s) | Square(s)) | Named(_, Circle(s) | Square(s)) => s
+  | Many([Circle(s), ..._] | ([_, Circle(s)] | [_, Square(s), ..._])) => `many ${s}`
+  | Many(_) => "many"
+  }
+
+let sum = (mut (total, seen): (int, array<string>), xs: array<int>): string => {
+  xs->Array.forEach(n => {
+    total = total + n
+    seen->Array.push(`${n}`)
+  })
+  `${total} ${seen}`
+}
+
+// The guard is asked once, with the first alternative that matches.
+let ask = (n: int): bool => {
+  Console.log(`asked ${n}`)
+  n > 4
+}
+let first = (p: (int, int)): string =>
+  switch p {
+  | (n, _) | (_, n) if ask(n) => `first ${n}`
+  | _ => "none"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([Plain(Circle("a")), Plain(Square("b")), Named(1, Circle("c")),
+    Named(1, Square("d")), Many([Circle("e")]), Many([Square("f"), Circle("g")]),
+    Many([Square("h"), Square("i"), Circle("j")]), Many([])]->Array.map(label))
+  let mut (total, names) = (0, ["a"])
+  let before = names
+  [1, 2, 3]->Array.forEach(n => {
+    total = total + n
+    names->Array.push(`${n}`)
+  })
+  Console.log((total, names, before))
+  let given = (10, ["z"])
+  Console.log((sum(given, [4, 5]), given))
+  let place: place = {x: 1, y: (["q"], true)}
+  let mut {x, y: (z, _)} = place
+  [1, 2]->Array.forEach(n => {
+    x = x + n
+    z->Array.push(`${x}`)
+  })
+  Console.log((x, z))
+  Console.log((first((9, 1)), first((1, 9))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[\"a\", \"b\", \"c\", \"d\", \"many e\", \"many g\", \"many i\", \"many\"]\n\
+         (6, [\"a\", \"1\", \"2\", \"3\"], [\"a\"])\n(\"19 [\\\"z\\\", \\\"4\\\", \\\"5\\\"]\", (10, [\"z\"]))\n\
+         (4, [\"q\", \"2\", \"4\"])\nasked 9\nasked 1\n(\"first 9\", \"none\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_switch_takes_the_first_case_that_matches() {
+    // Two literals that are the same `f32` were taken for two values, and
+    // every `char` in two ranges, without the surrogates between them, for
+    // not every one. Cases of many ranges and or-patterns made a tree that
+    // doubled with each: these took minutes to build.
+    let run = run(
+        "firstcase",
+        r#"let float = (x: f32, n: int): string =>
+  switch (x, n) {
+  | (0.1f32, 1) => "first"
+  | (0.100000001f32, 2) => "second"
+  | (-0.0f32, _) => "zero"
+  | _ => "other"
+  }
+
+let side = (c: char): int =>
+  switch c {
+  | '\u{0}'..'\u{D7FF}' => 1
+  | '\u{E000}'..'\u{10FFFF}' => 2
+  }
+
+let ranges = (a: int, b: int, c: int): int =>
+  switch (a, b, c) {
+  | (0..10, 5..15, 1..2) => 1
+  | (1..11, 4..14, 2..3) => 2
+  | (2..12, 3..13, 3..4) => 3
+  | (3..13, 2..12, 4..5) => 4
+  | (4..14, 1..11, 5..6) => 5
+  | (5..15, 0..10, 6..7) => 6
+  | (6..16, 6..16, 7..8) => 7
+  | (7..17, 7..17, 8..9) => 8
+  | (8..18, 8..18, 9..10) => 9
+  | (9..19, 9..19, 10..11) => 10
+  | (10..20, 10..20, 11..12) => 11
+  | (11..21, 11..21, 12..13) => 12
+  | (12..22, 12..22, 13..14) => 13
+  | (13..23, 13..23, 14..15) => 14
+  | (14..24, 14..24, 15..16) => 15
+  | (n, 100, _) if n > 50 => n
+  | (_, m, 100) => m
+  | _ => 0
+  }
+
+type rec word = {text: string, next: option<word>}
+
+let same = (a: (char, char, char, char, char, char, char, char, char, char), w: word): string =>
+  switch (a, w) {
+  | (('h' | 'H', 'e' | 'E', 'l' | 'L', 'l' | 'L', 'o' | 'O', 'w' | 'W', 'o' | 'O', 'r' | 'R',
+      'l' | 'L', 'd' | 'D'), {text: ("a" | "b") as t, next: Some({text, next: None})}) =>
+    `yes ${t} ${text}`
+  | (('h' | 'H', _, _, _, _, _, _, _, _, last), {text, next: _}) => `h ${last} ${text}`
+  | _ => "no"
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((float(0.1f32, 2), float(0.1f32, 1), float(0.0f32, 7), float(0.2f32, 2)))
+  Console.log((side('a'), side('\u{D7FF}'), side('\u{E000}'), side('\u{1F600}')))
+  Console.log([(0, 5, 1), (11, 4, 3), (12, 3, 4), (16, 16, 8), (24, 14, 16), (14, 1, 5),
+    (60, 100, 3), (40, 100, 3), (40, 100, 100), (3, 3, 3)]->Array.map(((a, b, c)) =>
+      ranges(a, b, c)))
+  let w = {text: "a", next: Some({text: "z", next: None})}
+  Console.log((
+    same(('h', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), w),
+    same(('H', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'x'), w),
+    same(('h', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), {text: "c", next: None}),
+    same(('x', 'E', 'l', 'L', 'o', 'W', 'o', 'R', 'l', 'D'), w),
+  ))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(\"second\", \"first\", \"zero\", \"other\")\n(1, 1, 2, 2)\n\
+         [1, 2, 3, 7, 15, 5, 60, 0, 100, 3]\n(\"yes a z\", \"h x a\", \"h D c\", \"no\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_loop_over_a_variable_it_sets() {
+    // The array the loop goes over and the one the variable then has are
+    // two objects on the first round and on the next: the check of the
+    // counts could not tell which reference was whose, and refused this.
+    let run = run(
+        "loopset",
+        r#"let u = (mut x: array<string>, mut y: array<string>, n: int): string => {
+  let mut out: array<string> = []
+  for _ in 0 to 1 {
+    for e in x {
+      x = y
+      if e->String.length > 2 {
+        if n > 0 { continue }
+      }
+      out->Array.push(e)
+    }
+  }
+  out->Array.push(`${x} ${y}`)
+  out->Array.join(",")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(u(["a", `bcd${1}`], [`zz${2}`, "q"], 1))
+  Console.log(u([], [`zz${2}`], 0))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "a,q,[\"zz2\", \"q\"] [\"zz2\", \"q\"]\n[] [\"zz2\"]\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn closures_after_a_panic_are_not_made() {
+    // Their code was made of what the values before them are stored as, and
+    // a `panic` has no value: Cranelift refused it.
+    let run = run(
+        "closuresafterpanic",
+        r#"let fall = (held: array<string>): int => {
+  let n = panic(`fell with ${held->Array.length}`)
+  let again = () => n
+  let rec odd = (i: int): bool => i != n && even(i - 1)
+  and even = (i: int): bool => i == n || odd(i - 1)
+  let same = x => (x, n)
+  let _ = same("a")
+  let (_, m) = same(1)
+  if odd(3) { again() } else { m }
+}
+
+let early = (xs: array<int>): int => {
+  for x in xs {
+    if x > 1 {
+      return x
+      let later = () => x + xs->Array.length
+      let _ = later()
+    }
+  }
+  0
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.isolate(() => fall(["a"]))->Result.mapError(p => p.message))
+  Console.log(early([1, 2, 3]))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error("fell with 1")
+2
+"#);
+}
+
+#[test]
+fn native_functions_get_their_arguments_in_every_place() {
+    // A 128-bit integer that finds one register left goes on the stack
+    // whole. What the next argument gets is then not what Cranelift gave
+    // it: after seven integers on arm64, and after five on x86-64, Rust
+    // read another piece of memory.
+    let kinds = |kind: char, n: usize| -> (&str, String, String) {
+        let (ty, value, shown) = match kind {
+            'i' => ("i64", format!("{n}i64"), format!("{n}")),
+            'w' => (
+                "i128",
+                format!("-170141183460469231731687303715884105{n:03}i128"),
+                format!("-170141183460469231731687303715884105{n:03}"),
+            ),
+            'f' => ("f64", format!("{n}.5"), format!("{n}.5")),
+            'h' => ("i16", format!("-{n}i16"), format!("-{n}")),
+            's' => ("String", format!("\"text {n}\""), format!("text {n}")),
+            _ => unreachable!("no such kind"),
+        };
+        (ty, value, shown)
+    };
+    let mut shapes: Vec<String> = Vec::new();
+    for before in 0..10 {
+        shapes.push(format!("{}wishwfi", "i".repeat(before)));
+    }
+    // The next integer is not the next argument, and there may be none.
+    for before in ["iiiii", "iiiiiii"] {
+        for after in ["", "f", "ffffffffffi", "wwi", "wfwhs", "fhhhhhhi"] {
+            shapes.push(format!("{before}w{after}"));
+        }
+    }
+    let mut rust = String::from("use hex_ffi::export;\n");
+    let mut hex = String::new();
+    let mut expected = String::new();
+    for (at, shape) in shapes.iter().enumerate() {
+        let args: Vec<_> = (shape.chars().enumerate())
+            .map(|(n, kind)| kinds(kind, n))
+            .collect();
+        let params: Vec<_> = (args.iter().enumerate())
+            .map(|(n, (ty, _, _))| format!("a{n}: {ty}"))
+            .collect();
+        let shown: Vec<_> = (0..args.len()).map(|n| format!("{{a{n}}}")).collect();
+        rust += &format!(
+            "#[export]\npub fn take{at}({}) -> String {{ format!(\"{}\") }}\n",
+            params.join(", "),
+            shown.join(" ")
+        );
+        let given: Vec<_> = args.iter().map(|(_, value, _)| value.as_str()).collect();
+        hex += &format!("  Console.log(Native.take{at}({}))\n", given.join(", "));
+        let read: Vec<_> = args.iter().map(|(_, _, shown)| shown.as_str()).collect();
+        expected += &format!("{}\n", read.join(" "));
+    }
+    // An argument with the name of its function, and one with a raw name.
+    rust += "#[export]\npub fn name(name: String) -> String { name }\n\
+             #[export]\npub fn r#match(r#loop: i64) -> i64 { r#loop }\n";
+    hex += "  Console.log(Native.name(\"itself\"))\n";
+    expected += "itself\n";
+
+    let dir = workdir("nativearguments");
+    let ffi = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hex-ffi");
+    std::fs::create_dir_all(dir.join("native/src")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = format!(
+        "[package]\nname = \"arguments\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [workspace]\n\n[dependencies]\nhex-ffi = {{ path = {:?} }}\n",
+        ffi.canonicalize().unwrap()
+    );
+    for (file, text) in [
+        ("native/Cargo.toml", manifest),
+        ("native/src/lib.rs", rust),
+        (
+            "hex.toml",
+            "[package]\nname = \"arguments\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+             [native]\ncrate = \"native\"\n"
+                .to_string(),
+        ),
+        ("src/main.hex", program(&hex)),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let built = build_command()
+        .current_dir(&dir)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "{stderr}");
+    let ran = Command::new(dir.join("arguments")).output().unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!((stdout.as_str(), stderr.as_str()), (expected.as_str(), ""));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn arrays_swapped_in_a_loop_are_counted_right() {
+    // The check of the reference counts gave a reference to a name that is
+    // set again before anything reads it, and then missed it elsewhere.
+    let run = run(
+        "arraysswapped",
+        r#"let make = (s: string): array<string> => [s]
+
+let skipping = (s: string, skip: bool): string => {
+  let mut p = [s]
+  let mut q = p
+  for _ in 0 to 3 {
+    let before = q
+    p = make(s)
+    if skip { continue }
+    let t = p
+    p = q
+    q = t
+  }
+  let last = p
+  s
+}
+
+type both = {s: string, xs: array<string>}
+
+let nested = (s: string, r: both): string => {
+  let mut p = [s]
+  for _ in p {
+    let mut q = r.xs
+    p = ({...r, xs: p}).xs
+    for _ in r.xs {
+      let t = p
+      p = q
+      q = t
+    }
+  }
+  s
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(skipping(`a${1}`, false))
+  Console.log(skipping(`a${2}`, true))
+  Console.log(nested(`a${3}`, {s: "a", xs: [`b${1}`]}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "a1\na2\na3\n");
+}
+
+#[test]
+fn a_test_file_implements_traits_for_its_types() {
+    // Of the module it tests too, and a trait of its own. Each was "in
+    // neither the module of `Show` nor of the type".
+    let files = [
+        (
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        ),
+        ("src/shape.hex", "pub type disc = {r: int}\n"),
+        (
+            "src/Shape.test.hex",
+            r#"type box = {v: int}
+
+impl Show for box = {
+  let show = b => `box ${b.v}`
+}
+
+impl Show for disc = {
+  let show = d => `disc ${d.r}`
+}
+
+trait Area = {
+  let area: self => int
+}
+
+impl Area for box = {
+  let area = b => b.v
+}
+
+impl Area for array<int> = {
+  let area = xs => xs->Array.length
+}
+
+let testArea = () => {
+  let (b, d): (box, disc) = ({v: 1}, {r: 2})
+  Test.equal(`${b} ${d}`, "box 1 disc 2")
+  Test.equal(Area.area(b) + Area.area([1, 1, 1]), 4)
+}
+"#,
+        ),
+    ];
+    let run = hex_test("dottest-impl", &files, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    assert_eq!(run.stdout, "ok    dottest-impl  1 test  <t>\n");
+
+    // One for a type and a trait that are both of other modules is not.
+    let elsewhere = [
+        files[0],
+        files[1],
+        (
+            "src/Other.test.hex",
+            "impl Show for Shape.disc = {\n  let show = _ => \"\"\n}\n\n\
+             let testNone = () => Test.equal(1, 1)\n",
+        ),
+        ("src/other.hex", "pub let one = 1\n"),
+    ];
+    let run = hex_test("dottest-impl-elsewhere", &elsewhere, &[]);
+    assert_ne!(run.status, 0);
+    assert!(
+        run.stderr.contains("in neither the module of `Show`"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_gives_no_end_while_a_wait_has_the_output() {
+    // The child has closed its output and goes on. The task that waits for
+    // it has read the text, and is cut: another task's `read` said `None`
+    // before, and gave the text after.
+    let run = run(
+        "readinwait",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let script = "echo hello; exec >&- 2>&-; sleep 3"
+  let Ok(p) = Process.spawn("sh", ["-c", script]) else { panic("no sh") }
+  let _ = Task.both(
+    () => Console.log(Task.timeout(~ms=1500, () => Process.wait(p))),
+    () => {
+      Task.sleep(~ms=800)
+      Console.log(Process.read(p)->Result.isError)
+    },
+  )
+  Console.log(Process.read(p)->Result.map(b => b->Option.map(Bytes.toString(_))))
+  Console.log(Process.read(p)->Result.map(Option.isNone(_)))
+  Console.log(Process.wait(p))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+true
+Error(Timeout)
+Ok(Some(Ok("hello\n")))
+Ok(true)
+Ok({stdout: "", stderr: "", status: Some(0), signal: None})
+"#);
+}
+
+#[test]
+fn a_connection_that_changed_its_protocol_is_not_fetched_on() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (n, conn) in (1..).zip(server.incoming()) {
+            let mut conn = conn.unwrap();
+            let answer = match n {
+                1 => "HTTP/1.1 101 Switching Protocols\r\nUpgrade: other\r\n\r\n".to_string(),
+                _ => format!("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{n}"),
+            };
+            std::thread::spawn(move || {
+                while conn.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {
+                    let _ = conn.write_all(answer.as_bytes());
+                }
+            });
+        }
+    });
+    let run = run(
+        "fetch101",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let url = args->Array.at(0)->Option.getOr("")
+  // The second connection answers both of the last.
+  for _ in 1 to 3 {
+    switch Http.fetch(url) {
+    | Ok(r) => Console.log(`${r.status} ${r->Http.Response.text}`)
+    | Error(e) => Console.log(`${e}`)
+    }
+  }
+  Ok()
+}
+"#,
+        &[&url],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "101 \n200 2\n200 2\n");
+}
+
+#[test]
+fn functions_with_parameters_on_the_stack() {
+    // Release builds for arm64: a function that takes more than the
+    // registers hold and ended in a call of the runtime left its arguments
+    // on the stack, which its caller took for removed. And with an odd
+    // number of them there, it wrote over a value of its caller.
+    let run = run(
+        "stackparams",
+        r#"let row = (
+  id: int, name: string, street: string, city: string, zip: string, phone: string,
+  mail: string, age: int, note: string,
+): string => `${id},${name},${street},${city},${zip},${phone},${mail},${age},${note}`
+
+let rec last = (k: int, a: int): int => if k <= 0 { a } else { last(k - 1, a * 3 % 1000) + 1 }
+
+let rec mix = (
+  n: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int,
+): int =>
+  if n <= 0 { last(a + h, b + c + d + e + f + g) } else { mix(n - 1, h, a, b, c, d, e, f, g) + a }
+
+type of8 = (int, int, int, int, int, int, int, int) => int
+
+let make = (z: int): of8 => (a, b, c, d, e, f, g, h) =>
+  if a <= 0 { last(b + z, c + d + e + f + g + h) } else { last(a % 3, h) + z * 1000 }
+
+// Small ones, which Apple's convention packs, and floats in an odd number.
+let small = (
+  a: float, b: float, c: float, d: float, e: float, f: float, g: float, h: float,
+  i: f32, j: u8, k: float,
+): float => (a + b + c + d + e + f + g + h + F32.toFloat(i) + Int.toFloat(U8.toInt(j))) % k
+
+let go = (n: int): string => {
+  let gs = [make(n), make(n + 1)]
+  let g = gs[n % 2] ?? make(3)
+  let x = Int.toFloat(n)
+  let (v0, v1, v2) = (last(0, n), last(1, n + 1), last(2, n + 2))
+  let (v3, v4, v5) = (last(3, n + 3), last(0, n + 4), last(1, n + 5))
+  let (v6, v7, v8) = (last(2, n + 6), last(3, n + 7), last(0, n + 8))
+  let p = mix(n % 3, 1, 2, 3, 4, 5, 6, 7, n)
+  let q = mix(n % 2, 1, 2, 3, 4, 5, 6, p % 10, n)
+  let r = g(n % 3, 1, 2, 3, 4, 5, 6, n)
+  let s = small(x, x, x, x, x, x, x, 0.5, 0.25f32, 200u8, 7.0)
+  `${p} ${q} ${r} ${s} ${v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8}`
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let x = args->Array.length
+  let mut total = 0
+  for i in 1 to 1000 {
+    total = total + row(i, "Ana", "Main 1", "Bern", "3000", "555", "a@x.ch", x, "")->String.length
+  }
+  Console.log(total)
+  Console.log(go(x + 9))
+  Console.log(go(x + 10))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+37893
+333 274 274 4.75 1113
+441 98 10031 4.75 1194
+"#);
+}
+
+#[test]
+fn settings_are_read_by_the_names_of_their_fields() {
+    // `Env.load` looked for the key `poolSize` only, so a field `pool_size`
+    // or `databaseURL`, or one with a `@Json.key`, was always missing. A
+    // number with `@Json.string` was read from neither a variable nor a
+    // form, and a rule named the field's own variable.
+    let run = run(
+        "envnames",
+        r#"@deriving(Json, Validate)
+type names = {
+  pool_size: int,
+  databaseURL: string,
+  http2Port: u16,
+  type_: string,
+  _x: string,
+  @Json.key("db.max-idle") idle: int,
+  @Json.key("appPort") @min(1) port: int,
+  missing_one?: int,
+}
+
+@deriving(Json, Validate)
+@Json.case("snake_case")
+type cased = {maxConn: int, @minLength(2) hostName: string}
+
+@deriving(Json, Validate)
+type digits = {@Json.string id: int, @Json.string big: option<u64>, @Json.string part: float}
+
+type any = {json: Json.t}
+impl Json.Codec for any = {
+  let toJson = a => a.json
+  let fromJson = json => Ok({json: json})
+}
+impl Validate.Rules for any = {
+  let rules = (_: any, _: string): array<Validate.error> => []
+}
+
+let load = (vars: array<(string, string)>): result<'a, Env.loadError>
+where 'a: Json.Codec, 'a: Validate.Rules => Env.withVars(vars, () => Env.load())
+
+let vars = [
+  ("POOL_SIZE", "4"),
+  ("DATABASE_URL", "db"),
+  ("HTTP2_PORT", "80"),
+  ("TYPE", "t"),
+  ("X", "x"),
+  ("DB_MAX_IDLE", "7"),
+  ("APP_PORT", "1"),
+]
+
+let app = Http.router()->Http.post("/f", (req: Http.request) => {
+  let read: result<digits, Http.httpError> = Http.Request.formAs(req)
+  Ok(Http.text(`${read}`))
+})
+
+let form = (fields: array<(string, string)>): unit => {
+  let req = Http.Request.post("/f", ~form=Form.fromEntries(fields))
+  Console.log(Http.Response.text(Http.test(app, req)))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let a: result<names, Env.loadError> = load(vars)
+  Console.log(a)
+  let a: result<names, Env.loadError> = load(Array.concat(vars, [("APP_PORT", "0")]))
+  Console.log(a)
+  for (name, _) in vars {
+    let a: result<names, Env.loadError> = load(vars->Array.filter(((n, _)) => n != name))
+    Console.log(a)
+  }
+  let a: result<names, Env.loadError> = load(Array.concat(vars, [("DB_MAX_IDLE", "x")]))
+  Console.log(a)
+  let b: result<cased, Env.loadError> = load([("MAX_CONN", "3"), ("HOST_NAME", "h")])
+  Console.log(b)
+  let c: result<digits, Env.loadError> = load([("ID", "5"), ("BIG", "18446744073709551615"), ("PART", "0.5")])
+  Console.log(c)
+  let c: result<digits, Env.loadError> = load([("ID", "5x"), ("PART", "1")])
+  Console.log(c)
+  let d: result<any, Env.loadError> = load([("A_B", "1"), ("c", "2"), ("D", "")])
+  // A codec that keeps the value it was given.
+  Console.log(d->Result.map(x => Json.print(x.json)))
+  Console.log(d->Result.map(x => Json.print(Json.object([("in", x.json)]))))
+  let m: result<Map.t<string, string>, Json.decodeError> = switch d {
+  | Ok(x) => Json.Codec.fromJson(x.json)
+  | Error(_) => Ok(Map.make())
+  }
+  Console.log(m)
+  let d: result<Map.t<string, string>, Json.decodeError> = Json.parse("{\"A_B\": \"1\", \"\": \"2\"}")->Result.flatMap(Json.Codec.fromJson)
+  Console.log(d)
+  form([("id", "5"), ("part", "1.5")])
+  form([("id", "0x5"), ("part", "1.5")])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok({pool_size: 4, databaseURL: "db", http2Port: 80, type_: "t", _x: "x", idle: 7, port: 1, missing_one: None})
+Error(environment: APP_PORT: must be at least 1)
+Error(environment: POOL_SIZE: missing)
+Error(environment: DATABASE_URL: missing)
+Error(environment: HTTP2_PORT: missing)
+Error(environment: TYPE: missing)
+Error(environment: X: missing)
+Error(environment: DB_MAX_IDLE: missing)
+Error(environment: APP_PORT: missing)
+Error(environment: DB_MAX_IDLE: expected int, found "x")
+Error(environment: HOST_NAME: must have at least 2 characters)
+Ok({id: 5, big: Some(18446744073709551615), part: 0.5})
+Error(environment: ID: expected int, found "5x")
+Ok("{\"aB\":\"1\"}")
+Ok("{\"in\":{\"aB\":\"1\"}}")
+Ok(Map.fromEntries([("aB", "1")]))
+Ok(Map.fromEntries([("A_B", "1"), ("", "2")]))
+Ok({id: 5, big: None, part: 1.5})
+Error(JsonBody(expected int at $.id, found "0x5"))
+"#);
+}
+
+#[test]
+fn the_help_shows_a_list_of_choices_as_it_is_written() {
+    let run = run(
+        "flaghelplist",
+        r#"type mode = FastMode | SlowMode
+
+@deriving(Flag)
+type options = {modes: array<mode>, mode: mode, names: array<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let defaults = {modes: [FastMode, SlowMode], mode: SlowMode, names: ["a"]}
+  Console.log(Flag.parse(["-h"], ~defaults))
+  Console.log(Flag.parse(["--modes", "fast-mode"], ~defaults))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error(Usage: flaghelplist [flags]
+
+Flags:
+      --modes <fast-mode|slow-mode>...  (default [fast-mode, slow-mode])
+      --mode <fast-mode|slow-mode>      (default slow-mode)
+      --names <string>...               (default ["a"])
+  -h, --help                            Show this help)
+Ok({modes: [FastMode], mode: SlowMode, names: ["a"]})
+"#);
+}
+
+#[test]
+fn html_script_and_style_text_ends_no_tag() {
+    // What a parser reads inside `<script>` and `<style>` is text until the
+    // end tag, except that `<!--` and `<script` in a script hide that end
+    // tag from it. So text there is written in another way that JavaScript,
+    // JSON and CSS read as the same, in any case and split over many nodes.
+    // A line break first in `<pre>` and `<textarea>` is dropped by a parser,
+    // so one more is written. Inside an `svg`, `<style>` is markup.
+    let run = run(
+        "htmlrawtext",
+        r##"let show = (n: Html.t) => Console.log(Html.toString(n))
+let inScript = (c: array<Html.t>) => show(Html.script([], c))
+let inStyle = (c: array<Html.t>) => show(Html.style([], c))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  open Html
+  inScript([text("let name = \"<!--<script>\"")])
+  inScript([text("a </SCRIPT > b < c << d <"), text("/script>")])
+  inScript([text("<"), fragment([text(""), text("Scr")]), text("ipt")])
+  inScript([raw("let x = '<"), text("/script>'")])
+  inScript([raw("let x = '</scr"), text("ipt>'")])
+  inScript([text("let x = '<"), raw("/script>'")])
+  inScript([raw("let x = '<!-- as it is'")])
+  inScript([text("é<é</é<scrié && '")])
+  inStyle([text("a::before{content:'</style><!--<script>'}")])
+  inStyle([raw("a{content:'</"), text("style>'}")])
+  inStyle([raw("a{content:'</st"), text("Yle>'}")])
+  let drawing = [style([], [text("a > b{content:'<img onerror=x>'}")])]
+  show(node("SVG", [], Array.concat(drawing, [node("foreignObject", [], drawing)])))
+  show(pre([], [text("\nabc")]))
+  show(pre([], [text(""), fragment([]), fragment([text("\u{d}\nabc")])]))
+  show(pre([], [b([], [text("\nabc")])]))
+  show(textarea([], [text("\nabc")]))
+  show(textarea([], [text("abc\n")]))
+  show(div([], [text("\nabc")]))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+<script>let name = "<\u0021--<\u0073cript>"</script>
+<script>a <\/SCRIPT > b < c << d <\/script></script>
+<script><\u0053cript</script>
+<script>let x = '<\/script>'</script>
+<script>let x = '</scr\u0069pt>'</script>
+<script>let x = '\u003c/script>'</script>
+<script>let x = '<!-- as it is'</script>
+<script>é<é<\/é<scrié && '</script>
+<style>a::before{content:'<\/style><!--<script>'}</style>
+<style>a{content:'</\73 tyle>'}</style>
+<style>a{content:'</st\59 le>'}</style>
+<svg><style>a &gt; b{content:'&lt;img onerror=x&gt;'}</style><foreignObject><style>a > b{content:'<img onerror=x>'}</style></foreignObject></svg>
+<pre>
+
+abc</pre>
+<pre>
+
+abc</pre>
+<pre><b>
+abc</b></pre>
+<textarea>
+
+abc</textarea>
+<textarea>abc
+</textarea>
+<div>
+abc</div>
+"#);
+}
+
+#[test]
+fn html_css_closes_what_a_text_leaves_open() {
+    // A free text in CSS cannot take in what is written after it: a quote,
+    // `(` or `[` it leaves open is closed at its end, and a `)` or `]` that
+    // closes nothing is left out, as `;`, `{` and `}` are anywhere. What is
+    // balanced stays as it is. The same in a rule, a media query, `unsafe`
+    // and a `style` attribute.
+    let run = run(
+        "htmlcssopen",
+        r##"open Html.Css
+open Html.Css.Selector
+
+let show = (value: string) => {
+  let css: Html.Css.t = {width: Raw(value), color: Hex("333")}
+  Console.log(Html.Css.sheet([rule(P, css), rule(Li, {display: Display.None})]))
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for value in [
+    "calc(1px",
+    "calc((1px + [2px",
+    "url(a b",
+    "\"a) b",
+    "f('a",
+    "{a: b",
+    "\"a\\",
+    "1px) 2px",
+    "1px; color: red",
+    "1px } b { x: y",
+    "/* a",
+    "calc(1px + (2px * 3))",
+    "\"a ( b\" [c] f('}')",
+  ] {
+    show(value)
+  }
+  let free = empty->unsafe("--x", "{ \"a")->unsafe("grid-area", "f(1")
+  Console.log(Html.Css.sheet([
+    media(Media.MinWidth(Raw("calc(1px")), [rule(P, free)]),
+    rule(Li, {fontFamily: "\"A", zIndex: 1}),
+  ]))
+  Console.log(Html.toString(Html.p([Html.css({width: Raw("calc(1px"), zIndex: 2})], [])))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout, @r#"
+p {
+  width: calc(1px);
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: calc((1px + [2px]));
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: url(a b);
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a) b";
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: f('a');
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: a: b;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a";
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px 2px;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px color: red;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: 1px  b  x: y;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: / a;
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: calc(1px + (2px * 3));
+  color: #333;
+}
+li {
+  display: none;
+}
+
+p {
+  width: "a ( b" [c] f('');
+  color: #333;
+}
+li {
+  display: none;
+}
+
+@media (min-width: calc(1px)) {
+  p {
+    --x:  "a";
+    grid-area: f(1);
+  }
+}
+li {
+  z-index: 1;
+  font-family: "A";
+}
+
+<p style="z-index: 2; width: calc(1px)"></p>
+"#);
+}
+
+#[test]
+fn files_in_memory_act_as_files_on_the_disk() {
+    // The same steps on the disk and inside `Fs.withMemory` print the same
+    // lines: a folder read or written as a file, a path below a file, a read
+    // past the end (which leaves the position), a file removed while it is
+    // open, one copied onto itself, and a write further than a file can be,
+    // which is an `Error` and takes no memory. The one difference is that
+    // in memory a file needs no folder made for it.
+    let files = workdir("fs_same");
+    let dir = files.join("work");
+    let dir = dir.to_str().unwrap();
+    let run = run(
+        "samefiles",
+        r##"let steps = (d: string): result<array<string>, Fs.fsError> => {
+  let mut out = []
+  let show = (r: result<'a, Fs.fsError>): string where 'a: Show => `${r}`
+  let open_ = (path: string, mode: Fs.mode) => Fs.openFile(path, ~mode)
+  try Fs.mkdir(`${d}/dir`, ~recursive=true)
+  try Fs.writeText(`${d}/file`, "abc")
+  out->Array.push(show(Fs.readText(`${d}/dir`)))
+  out->Array.push(show(Fs.readBytes(`${d}/file/x`)))
+  out->Array.push(show(Fs.writeText(`${d}/file/x`, "")))
+  out->Array.push(show(Fs.writeText(`${d}/dir`, "")))
+  out->Array.push(show(open_(`${d}/dir`, Fs.Read)->Result.flatMap(f => f->File.read(3))))
+  out->Array.push(show(open_(`${d}/dir`, Fs.Write)->Result.map(_ => 1)))
+  out->Array.push(show(open_(`${d}/file/x`, Fs.Append)->Result.map(_ => 1)))
+  out->Array.push(show(Fs.mkdir(`${d}/file`)))
+  out->Array.push(show(Fs.mkdir(`${d}/file/x`, ~recursive=true)))
+  out->Array.push(show(Fs.readDir(`${d}/file`)->Result.map(Array.length)))
+  out->Array.push(show(Fs.remove(`${d}/file/x`)))
+  out->Array.push(show(Fs.copy(`${d}/file`, `${d}/dir`)))
+  out->Array.push(show(Fs.copy(`${d}/dir`, `${d}/file`)))
+  // A file copied onto itself stays as it is.
+  out->Array.push(show(Fs.copy(`${d}/file`, `${d}/./file`)))
+  out->Array.push(show(Fs.readText(`${d}/file`)))
+  // A read past the end leaves the position, so the write goes there.
+  let f = try open_(`${d}/file`, Fs.ReadWrite)
+  out->Array.push(show(f->File.seek(5)))
+  out->Array.push(show(f->File.read(2)))
+  out->Array.push(show(f->File.seek(0, ~from=File.Current)))
+  out->Array.push(show(f->File.write("x")))
+  out->Array.push(show(Fs.readBytes(`${d}/file`)->Result.map(Bytes.toHex)))
+  let far = f->File.seek(4611686018427387904)->Result.flatMap(_ => f->File.write("x"))
+  out->Array.push(`a far write is an error: ${Result.isError(far)}`)
+  // A file that is gone stays gone, and can still be read where it is open.
+  try Fs.remove(`${d}/file`)
+  try Fs.mkdir(`${d}/file`)
+  let _ = try f->File.seek(0)
+  out->Array.push(show(f->File.write("z")))
+  let _ = try f->File.seek(0)
+  out->Array.push(show(f->File.read(3)->Result.map(Bytes.toHex)))
+  out->Array.push(show(Fs.readDir(`${d}/file`)->Result.map(Array.length)))
+  Ok(out)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let d = args->Array.at(0)->Option.getOr("")
+  let disk = try steps(d)
+  try Fs.remove(d, ~recursive=true)
+  let (memory, _) = Fs.withMemory(Map.make(), () => steps(d))
+  let memory = try memory
+  for line in memory {
+    Console.log(line)
+  }
+  Console.log(`the same on the disk: ${memory == disk}`)
+  if memory != disk {
+    Console.log(disk)
+  }
+  Fs.withMemory(Map.make(), () => Fs.writeText("no/folder/made", "x"))->Console.log
+  let both = Map.fromEntries([("logs", "a file"), ("logs/today", "and a folder")])
+  let _ = Fs.withMemory(both, () => ())
+  Ok()
+}
+"##,
+        &[dir],
+    );
+    let _ = std::fs::remove_dir_all(&files);
+    assert_eq!(run.status, 101);
+    insta::assert_snapshot!(run.stderr, @r#"
+panic: Fs.withMemory: "logs/today" cannot be there, since "logs" is a file
+  at hex/Fs.hex:136:5
+"#);
+    insta::assert_snapshot!(run.stdout.replace(dir, "<dir>"), @r#"
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file: File exists"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/file: Not a directory"))
+Error(Other("<dir>/file/x: Not a directory"))
+Error(Other("<dir>/dir: Is a directory"))
+Error(Other("<dir>/file: Not a directory"))
+Error(Other("<dir>/./file: Invalid argument"))
+Ok("abc")
+Ok(5)
+Ok()
+Ok(5)
+Ok()
+Ok("616263000078")
+a far write is an error: true
+Ok()
+Ok("7a6263")
+Ok(0)
+the same on the disk: true
+(Ok(), Map.fromEntries([("no/folder/made", "x")]))
+"#);
+}
+
+#[test]
+fn hex_test_fuzzes_every_number_and_json_type() {
+    // A target takes numbers of every width, `unit`, generic types, and
+    // types with their own JSON: an input is written by the names of its
+    // fields, whatever `@Json...` or an `impl Json.Codec` says, so every
+    // field is filled and read back. `-fuzz` with a target's whole name
+    // means that one, also when another name holds it. A type that only
+    // another module can build is refused, wherever it stands.
+    let types = r#"@deriving(Json)
+pub type wide = {
+  @Json.string id: int,
+  @Json.key("full_name") name: string,
+  @Json.skip cache?: int,
+  @Json.default(3) tries: int,
+}
+
+pub type hour = {hour: int}
+
+impl Json.Codec for hour = {
+  let toJson = (v: hour): Json.t => Json.string(`${v.hour}h`)
+  let fromJson = (_: Json.t): result<hour, Json.decodeError> => Ok({hour: 0})
+}
+
+pub type box<'a> = {value: 'a, more?: 'a}
+pub type rec tree<'a> = Node({left: tree<'a>, value: 'a, right: tree<'a>}) | Leaf | Both(box<'a>, u8)
+pub type rec expr = Add(pair) | Num(u8)
+and pair = {left: expr, right: expr}
+
+pub opaque type even = Even(int)
+pub let even = (n: int): even => Even(n * 2)
+"#;
+    let tests = r#"open Types
+
+let fuzzNumbers = (a: (i8, i16, i32, i64, i128), b: (u8, u16, u32, u64, u128), c: (f32, float), d: unit) =>
+  Test.equal((a, b, c, d), (a, b, c, d))
+
+let rec depth = (e: expr): int => switch e {
+| Add({left, right}) => 1 + Math.max(depth(left), depth(right))
+| Num(_) => 0
+}
+
+let fuzzTypes = (x: tree<box<string>>, y: expr, z: array<hour>) => {
+  Test.equal(x, x)
+  Test.equal(depth(y) >= 0 && z->Array.every(h => h == h), true)
+}
+
+let fuzzWide = (big: i128, w: wide, h: hour, small: f32) =>
+  if big < 0i128 && w.cache != None && w.id > 5 && h.hour > 20 && small > 1.0f32 {
+    Test.error("found")
+  }
+
+let fuzzWideToo = (n: u8) => Test.equal(n, n)
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let dir = test_package(
+        "fuzztypes",
+        &[
+            ("src/main.hex", main),
+            ("src/types.hex", types),
+            ("src/targets.test.hex", tests),
+        ],
+    );
+    for name in ["Numbers", "Types", "fuzzWideToo"] {
+        let held = hex_test_in(&dir, &["-fuzz", name, "-fuzztime", "2000x"]);
+        assert_eq!(held.status, 0, "{}{}", held.stdout, held.stderr);
+        assert!(
+            held.stdout.contains("2000 runs, no failure"),
+            "{}",
+            held.stdout
+        );
+    }
+    let found = hex_test_in(&dir, &["-fuzz", "fuzzWide", "-fuzztime", "60s"]);
+    assert_eq!(found.status, 1, "{}{}", found.stdout, found.stderr);
+    let kept: Vec<_> = std::fs::read_dir(dir.join("src/testdata/fuzz/fuzzWide"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    insta::assert_snapshot!(std::fs::read_to_string(&kept[0]).unwrap(), @r#"
+hex fuzz v1
+"-1"
+{"id":6,"name":"","cache":0,"tries":0}
+{"hour":21}
+47.0
+"#);
+    // The kept input is read back, and fails again.
+    let again = hex_test_in(&dir, &[]);
+    assert_eq!(again.status, 1, "{}{}", again.stdout, again.stderr);
+
+    // The compiler says which types a target can take.
+    std::fs::remove_dir_all(dir.join("src/testdata")).unwrap();
+    std::fs::write(
+        dir.join("src/targets.test.hex"),
+        "let fuzzEven = (n: Types.box<Types.even>) => Test.equal(n, n)\n",
+    )
+    .unwrap();
+    let wrong = hex_test_in(&dir, &[]);
+    assert_eq!(wrong.status, 1);
+    insta::assert_snapshot!(wrong.stderr, @r#"
+error: the fuzz target `fuzzEven` takes a value that cannot be fuzzed
+ --> src/targets.test.hex:1:5
+  |
+1 | let fuzzEven = (n: Types.box<Types.even>) => Test.equal(n, n)
+  |     ^^^^^^^^ `Types.box<Types.even>` holds `Types.even`, which cannot be generated
+  |
+  = help: a fuzz target takes numbers, `bool`, `char`, `string`, `bytes`, `unit`, and arrays, options, results, tuples, records and variants of them, but no `opaque` type of another module; build anything else inside the target from those
+
+hex: could not build `fuzztypes` (1 error)
+"#);
+    // One of its own module is built as any other.
+    std::fs::write(
+        dir.join("src/targets.test.hex"),
+        "opaque type id = Id(u8)\n\nlet fuzzId = (n: Types.box<id>) => Test.equal(n, n)\n",
+    )
+    .unwrap();
+    let own = hex_test_in(&dir, &["-fuzz", "Id", "-fuzztime", "500x"]);
+    assert_eq!(own.status, 0, "{}{}", own.stdout, own.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn http_test_and_mock_send_what_a_server_sends() {
+    // `Http.test` leaves the body of an answer to `HEAD` out, whatever
+    // answered: a route, a middleware, `onError`, no route at all, and the
+    // server itself after a panic. So does an answer of `Http.withMock`. A
+    // 204 and a 304 have none either, and what the server cannot send is the
+    // 500 it sends instead.
+    let tests = r#"let app = Http.router(~onError=e => Http.text(`failed: ${e}`, ~status=400))
+  ->Http.use((req, next) => if Http.Request.headers(req)->Http.Headers.has("x-shut") { Http.text("shut", ~status=403) } else { next(req) })
+  ->Http.get("/page", _ => Ok(Http.html(Html.p([], [Html.text("hi")]))))
+  ->Http.get("/fails", _ => Error("bad"))
+  ->Http.get("/panics", _ => panic("no"))
+  ->Http.get("/status/:n", req => {
+    let status = req->Http.param("n")->Int.parse->Option.getOr(0)
+    Ok(Http.text("a body", ~status))
+  })
+  ->Http.get("/split", _ => Ok({
+    ...Http.text("a body"),
+    headers: Http.Headers.fromArray([("location", "/x\u{d}\nset-cookie: a=1")]),
+  }))
+
+let ask = (path: string, ~headers=[]): (int, string) => {
+  let res = Http.test(app, Http.Request.head(path, ~headers))
+  (res.status, Http.Response.text(res))
+}
+
+let testHead = () => {
+  Test.equal(ask("/page"), (200, ""))
+  Test.equal(ask("/fails"), (400, ""))
+  Test.equal(ask("/page", ~headers=[("x-shut", "1")]), (403, ""))
+  Test.equal(ask("/nowhere"), (404, ""))
+  let (panicked, _) = Log.collect(() => ask("/panics"))
+  Test.equal(panicked, (500, ""))
+  let (asked, _) = Log.collect(() => Http.test(app, Http.Request.get("/panics")))
+  Test.equal(asked->Http.Response.text != "", true)
+}
+
+let testWhatTheServerSends = () => {
+  let get = (path: string): (int, string) => {
+    let res = Http.test(app, Http.Request.get(path))
+    (res.status, Http.Response.text(res))
+  }
+  Test.equal(get("/status/204"), (204, ""))
+  Test.equal(get("/status/304"), (304, ""))
+  Test.equal(get("/status/599"), (599, "a body"))
+  Test.equal(get("/status/600"), (500, "internal server error"))
+  Test.equal(get("/split"), (500, "internal server error"))
+}
+
+let testMockedHead = () => {
+  let routes = [
+    ("http://h/a", Http.text("a body")),
+    ("http://h/b", {...Http.text("a body"), status: 204}),
+  ]
+  let fetched = (url: string, method: string): string =>
+    Http.fetch(url, ~method)->Result.map(Http.Response.text)->Result.getOr("failed")
+  let (got, _) = Http.withMock(routes, () => (
+    fetched("http://h/a", "GET"),
+    fetched("http://h/a", "HEAD"),
+    fetched("http://h/b", "GET"),
+  ))
+  Test.equal(got, ("a body", "", ""))
+}
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "httphead",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "ok    httphead  3 tests  <t>\n");
+}
+
+#[test]
+fn page_tests_send_what_a_browser_sends() {
+    // The fields a form sends are those of HTML's "constructing the entry
+    // list": line ends as CR LF, no disabled field (in a disabled
+    // `fieldset` too, but for its first `legend`), no disabled option, one
+    // radio button of a name, a slider and a number as their `input` holds
+    // them. The button that sends it may give its own method, address and
+    // encoding. What a visitor cannot do is a failure.
+    let tests = r#"open Html
+
+let app = (fields: array<Html.t>, more: array<Attr.t>) => {
+  let form = form(
+    Array.concat([method("post"), action("/p")], more),
+    Array.concat(fields, [button([], [text("Go")])]),
+  )
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(form)))
+  ->Http.get("/q", _ => Ok(Http.text("asked")))
+  ->Http.post("/p", req => {
+    let kind = Http.Request.headers(req)->Http.Headers.get("content-type")->Option.getOr("")
+    let kind = kind->String.split(";")->Array.unsafeGet(0)
+    Ok(Http.text(`${kind} ${Http.Request.text(req)}`))
+  })
+}
+
+let press = (s: PageTest.t, label: string): PageTest.t =>
+  s->PageTest.click(PageTest.Role(PageTest.Button, label))
+
+let sent = (fields: array<Html.t>, ~more=[]): string => {
+  let answer = PageTest.visit(app(fields, more), "/")->press("Go")->PageTest.response
+  answer->Http.Response.text->String.replace("application/x-www-form-urlencoded ", "")
+}
+
+let off = disabled(true)
+let on = checked(true)
+let typed = (kind: string, v: string, more: array<Attr.t>) =>
+  input(Array.concat([name("x"), type_(kind), value(v)], more))
+
+let testLineEnds = () => {
+  Test.equal(sent([textarea([name("t")], [text("a\nb\u{d}\nc\u{d}d")])]), "t=a%0D%0Ab%0D%0Ac%0D%0Ad")
+  Test.equal(sent([typed("hidden", "a\nb", [])]), "x=a%0D%0Ab")
+  // One line holds no line end.
+  Test.equal(sent([typed("text", "a\nb", [])]), "x=ab")
+  Test.equal(sent([typed("text", "it's (~!*)", [])]), "x=it%27s+%28%7E%21*%29")
+}
+
+let testDisabled = () => {
+  let field = (n: string) => input([name(n), value("1")])
+  let set = fieldset([off], [
+    legend([], [field("in-legend")]),
+    legend([], [field("second")]),
+    field("a"),
+    fieldset([], [legend([], [field("nested")])]),
+  ])
+  Test.equal(sent([set, field("b"), input([name("c"), off])]), "in-legend=1&b=1")
+  let choose = select([name("s")], [
+    option([off], [text("Choose")]),
+    optgroup([off], [option([], [text("One")])]),
+    option([], [text("Two")]),
+  ])
+  Test.equal(sent([choose]), "s=Two")
+  Test.equal(sent([select([name("s")], [option([off, selected(true)], [text("No")])])]), "")
+}
+
+let testChosen = () => {
+  let radio = (v: string, more: array<Attr.t>) =>
+    input(Array.concat([type_("radio"), name("r"), value(v)], more))
+  Test.equal(sent([radio("1", [on]), radio("2", [on]), radio("3", [])]), "r=2")
+  let one = [option([selected(true)], [text("a")]), option([selected(true)], [text("b")])]
+  Test.equal(sent([select([name("s")], one)]), "s=b")
+  Test.equal(sent([select([name("s"), multiple(true)], one)]), "s=a&s=b")
+  Test.equal(sent([select([name("s")], [option([], [text("  two \n words ")])])]), "s=two+words")
+}
+
+let testWhatAFieldHolds = () => {
+  Test.equal(sent([typed("number", "12a", [])]), "x=")
+  Test.equal(sent([typed("number", "1e2", [])]), "x=1e2")
+  Test.equal(sent([typed("range", "", [])]), "x=50")
+  Test.equal(sent([typed("range", "7", [Attr.custom("max", "5")])]), "x=5")
+  Test.equal(sent([typed("color", "red", [])]), "x=%23000000")
+  Test.equal(sent([typed("date", "2023-02-29", [])]), "x=")
+  Test.equal(sent([typed("email", " a@b.c ", [])]), "x=a%40b.c")
+  Test.equal(sent([input([type_("checkbox"), name("x"), on])]), "x=on")
+  Test.equal(sent([input([type_("file"), name("x")])]), "x=")
+  Test.equal(sent([input([type_("hidden"), name("_charset_"), value("?")])]), "_charset_=UTF-8")
+  Test.equal(sent([input([value("no name")]), button([name("b"), value("other")], [text("B")])]), "")
+}
+
+let testEncodings = () => {
+  let fields = [typed("hidden", "a\nb", [])]
+  Test.equal(sent(fields, ~more=[enctype("text/plain")]), "text/plain x=a\u{d}\nb\u{d}\n")
+  Test.equal(sent(fields, ~more=[enctype("what")]), "x=a%0D%0Ab")
+  let parts = sent(fields, ~more=[enctype("Multipart/Form-Data")])
+  Test.equal(parts->String.startsWith("multipart/form-data --"), true)
+  Test.equal(parts->String.includes("name=\"x\"\u{d}\n\u{d}\na\u{d}\nb\u{d}\n--"), true)
+}
+
+let testTheButtonDecides = () => {
+  let own = (label: string, more: array<Attr.t>) => button(more, [text(label)])
+  let s = PageTest.visit(app([
+    input([type_("hidden"), name("x"), value("1")]),
+    own("Ask", [Attr.custom("formmethod", "get"), Attr.custom("formaction", "/q?old=1#end")]),
+    own("Plain", [name("b"), value("2"), Attr.custom("formenctype", "text/plain")]),
+    own("Off", [off]),
+  ], []), "/")
+  Test.equal(s->press("Ask")->PageTest.path, "/q?x=1#end")
+  let plain = s->press("Plain")->PageTest.response->Http.Response.text
+  Test.equal(plain, "text/plain x=1\u{d}\nb=2\u{d}\n")
+}
+
+let testADialogClosesAndSendsNothing = () => {
+  let asked = dialog([Attr.custom("open", ""), id("d")], [
+    form([Attr.custom("method", "dialog")], [button([], [text("Close")])]),
+  ])
+  let s = PageTest.visit(Http.router()->Http.get("/", _ => Ok(Http.html(asked))), "/")
+  let shown = PageTest.Css(Html.Css.Selector.And([
+    Html.Css.Selector.Id("d"),
+    Html.Css.Selector.Attribute("open"),
+  ]))
+  Test.equal(s->PageTest.count(shown), 1)
+  Test.equal(s->press("Close")->PageTest.count(shown), 0)
+}
+
+let visitor = () => PageTest.visit(app([
+  Html.label([], [text("Fixed"), input([name("f"), readonly(true)])]),
+  Html.label([], [text("Shut"), input([name("s"), type_("checkbox"), off])]),
+  Html.label([], [text("Kind"), select([name("k")], [
+    option([], [text("One")]),
+    option([off], [text("Two")]),
+  ])]),
+  button([off], [text("Never")]),
+], []), "/")
+
+let testADisabledButton = () => { let _ = visitor()->press("Never") }
+let testADisabledBox = () => { let _ = visitor()->PageTest.check(PageTest.Label("Shut")) }
+let testAReadonlyField = () => { let _ = visitor()->PageTest.fill(PageTest.Label("Fixed"), "x") }
+let testADisabledChoice = () => { let _ = visitor()->PageTest.select(PageTest.Label("Kind"), "Two") }
+"#;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pageentries",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+--- FAIL: testADisabledButton
+    src/main.test.hex:19:3: button "Never" is disabled: a click on it does nothing
+      steps: visit /
+      GET / answered 200
+--- FAIL: testADisabledBox
+    src/main.test.hex:127:40: input[name=s] "Shut" is disabled: it cannot be checked or cleared
+      steps: visit /
+      GET / answered 200
+--- FAIL: testAReadonlyField
+    src/main.test.hex:128:42: input[name=f] "Fixed" is readonly: nothing can be typed in it
+      steps: visit /
+      GET / answered 200
+--- FAIL: testADisabledChoice
+    src/main.test.hex:129:43: the option "Two" of select[name=k] "Kind" is disabled: it cannot be chosen
+      steps: visit /
+      GET / answered 200
+FAIL  pageentries  4 of 11 tests failed  <t>
+"#);
+}
+
+#[test]
+fn page_tests_keep_a_cookie_as_long_as_a_browser() {
+    // A `Max-Age` no `int` or no time holds is one of 400 days, where the
+    // test stopped with an overflow; an `Expires` is read in every form a
+    // browser reads, so a cookie that a server deletes is gone.
+    let tests = r##"let app = (cookie: string): Http.router<string> => {
+  let res = Http.html(Html.p([], []))
+  let mut headers = res.headers
+  headers->Http.Headers.append("set-cookie", cookie)
+  Http.router()->Http.get("/", _ => Ok({...res, headers}))
+}
+
+let kept = (attributes: string): bool =>
+  PageTest.visit(app(`a=1; ${attributes}`), "/")->PageTest.cookies->Map.size > 0
+
+let testCookies = () => {
+  for attributes in [
+    "Max-Age=60", "Max-Age=9223372036854775807", "Max-Age=99999999999999999999", "Max-Age=+5",
+    "Max-Age=", "Max-Age=\"0\"", "Expires=Thu, 01 Jan 2099 00:00:00 GMT",
+    "Expires=Thu, 01-Jan-2099 00:00:00 GMT", "Expires=Thu Jan  1 0:0:0 2099",
+    "Expires=never", "Expires=Thu, 32 Jan 1970 00:00:00 GMT", "Expires=Fri, 30 Feb 1990 00:00:00 GMT",
+    "Expires=Thu, 01 Jan 1970 24:00:00 GMT", "Expires=01 Jan 1970", "Expires=abé", "Expires=01 é",
+    "Expires=Thu, 01 Jan 2099 00:00:00 GMT; Expires=never",
+  ] {
+    Test.equal((attributes, kept(attributes)), (attributes, true))
+  }
+  for attributes in [
+    "Max-Age=0", "Max-Age=-1", "Max-Age=-9223372036854775808", "Max-Age=-99999999999999999999",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT", "Expires=Thu, 01-Jan-1970 00:00:00 GMT",
+    "Expires=Thu, 01-Jan-70 00:00:00 GMT", "Expires=Thu Jan  1 00:00:00 1970",
+    "Expires=thursday 1 january 1970 0:0:0", "Expires=Thu, 01 Jan 2099 00:00:00 GMT; Max-Age=0",
+    "Max-Age=0; Max-Age=", "Max-Age=0; Max-Age=soon", "Expires=1 jané 1970 0:0:0",
+    "Expires=Thu, 01 Jan 1970 00:00:00 GMT; Expires=abé",
+  ] {
+    Test.equal((attributes, kept(attributes)), (attributes, false))
+  }
+}
+"##;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pagecookies",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+}
+
+#[test]
+fn page_tests_read_addresses_as_a_browser() {
+    // A link, a form and a redirect lead where `Url.parse` says, from the
+    // page they are on or its `base`. A redirect is followed as `Http.fetch`
+    // follows it: only a 303, and a 301 or 302 of a POST, turns into a GET.
+    // Twenty in a row are followed, and one more is a failure.
+    let tests = r##"let link = (href: string) => Html.a([Attr.custom("href", href)], [Html.text("go")])
+
+let go = (href: string, from: string, ~base=?): string => {
+  let head = base->Option.map(b => Html.base([Html.href(b)]))->Option.getOr(Html.text(""))
+  let page = _ => Ok(Http.html(Html.fragment([head, link(href)])))
+  let app: Http.router<string> = Http.router()->Http.get("/a", page)->Http.get("/a/b", page)
+  PageTest.visit(app, from)->PageTest.click(PageTest.Role(PageTest.Link, "go"))->PageTest.path
+}
+
+let testLinks = () => {
+  for (href, from, to_) in [
+    ("?sort=name:asc", "/a", "/a?sort=name:asc"),
+    ("login?next=http://h/x", "/a", "/login?next=http://h/x"),
+    ("x?file=a/../b", "/a", "/x?file=a/../b"),
+    ("..", "/a/b", "/"),
+    ("/x/../a", "/a/b", "/a"),
+    ("c", "/a/b", "/a/c"),
+    ("./%2e%2e/c", "/a/b", "/c"),
+    ("#part", "/a/b?q=1", "/a/b?q=1#part"),
+    ("", "/a/b?q=1", "/a/b?q=1"),
+    ("\\x y\n", "/a", "/x%20y"),
+    ("  /x  ", "/a", "/x"),
+    ("//other.example/x", "/a", "http://other.example/x"),
+    ("HTTPS://Other.example", "/a", "https://other.example/"),
+    ("mailto:a@b.c", "/a", "mailto:a@b.c"),
+  ] {
+    Test.equal((href, go(href, from)), (href, to_))
+  }
+  Test.equal(go("x", "/a", ~base="/deep/er/"), "/deep/er/x")
+  Test.equal(go("x", "/a/b", ~base="https://cdn.example/y"), "https://cdn.example/x")
+}
+
+let to_ = (status: int, location: string): result<Http.response, string> =>
+  Ok({...Http.text("", ~status), headers: Http.Headers.fromArray([("location", location)])})
+
+let seen = (method: string) => (req: Http.request): result<Http.response, string> =>
+  Ok(Http.text(`${method} ${Http.Request.text(req)}`))
+
+let status = (req: Http.request): int => req->Http.param("status")->Int.parse->Option.getOr(0)
+
+let turns = (req: Http.request): result<Http.response, string> => {
+  let left = req->Http.param("left")->Int.parse->Option.getOr(0)
+  if left == 0 { Ok(Http.text("there")) } else { to_(302, `${left - 1}`) }
+}
+
+let app =
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(Html.div([], [301, 302, 303, 307, 308]->Array.flatMap(n => [
+    Html.form([Html.method("post"), Html.action(`/to/${n}`)], [
+      Html.input([Html.type_("hidden"), Html.name("x"), Html.value("1")]),
+      Html.button([], [Html.text(`post ${n}`)]),
+    ]),
+    Html.button([Attr.custom("hx-delete", `/to/${n}`)], [Html.text(`delete ${n}`)]),
+  ])))))
+  ->Http.post("/to/:status", req => to_(status(req), "../seen#here"))
+  ->Http.delete("/to/:status", req => to_(status(req), "/seen"))
+  ->Http.get("/seen", seen("GET"))
+  ->Http.post("/seen", seen("POST"))
+  ->Http.delete("/seen", seen("DELETE"))
+  ->Http.get("/turns/:left", turns)
+  ->Http.get("/nowhere", _ => to_(302, "http://[x"))
+
+let press = (label: string): string =>
+  PageTest.visit(app, "/")
+  ->PageTest.click(PageTest.Role(PageTest.Button, label))
+  ->PageTest.response
+  ->Http.Response.text
+
+let testRedirects = () => {
+  Test.equal([301, 302, 303, 307, 308]->Array.map(n => press(`post ${n}`)), [
+    "GET ", "GET ", "GET ", "POST x=1", "POST x=1",
+  ])
+  Test.equal([301, 302, 303, 307, 308]->Array.map(n => press(`delete ${n}`)), [
+    "DELETE ", "DELETE ", "GET ", "DELETE ", "DELETE ",
+  ])
+  let s = PageTest.visit(app, "/")->PageTest.click(PageTest.Role(PageTest.Button, "post 303"))
+  Test.equal(s->PageTest.path, "/seen#here")
+  Test.equal(PageTest.visit(app, "/turns/20")->PageTest.path, "/turns/0")
+}
+
+let testOneRedirectTooMany = () => { let _ = PageTest.visit(app, "/turns/21") }
+let testARedirectToNoAddress = () => { let _ = PageTest.visit(app, "/nowhere") }
+let testALinkToNoAddress = () => { let _ = go("http://a b/", "/a") }
+"##;
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let run = hex_test(
+        "pageaddresses",
+        &[("src/main.hex", main), ("src/main.test.hex", tests)],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+--- FAIL: testOneRedirectTooMany
+    src/main.test.hex:81:46: more than 20 redirects in a row: /turns/21 > /turns/20 > /turns/19 > /turns/18 > /turns/17 > /turns/16 > /turns/15 > /turns/14 > /turns/13 > /turns/12 > /turns/11 > /turns/10 > /turns/9 > /turns/8 > /turns/7 > /turns/6 > /turns/5 > /turns/4 > /turns/3 > /turns/2 > /turns/1 > /turns/0
+      steps: visit /turns/21
+      GET /turns/1 answered 302
+--- FAIL: testARedirectToNoAddress
+    src/main.test.hex:82:48: the redirect of /nowhere leads to "http://[x", which is no address
+      steps: visit /nowhere
+      GET /nowhere answered 302
+--- FAIL: testALinkToNoAddress
+    src/main.test.hex:7:3: a link leads to "http://a b/", which is no address
+      steps: visit /a
+      GET /a answered 200
+FAIL  pageaddresses  3 of 5 tests failed  <t>
+"#);
+}
+
+#[test]
+fn flags_do_not_go_through_the_json_of_the_record() {
+    // `Flag.parse` read the record through its `Json.Codec`: a number with
+    // `@Json.string` made it panic on every command line, and a flag with
+    // `@Json.skip` was lost.
+    let run = run(
+        "flagjson",
+        r#"@deriving(Json)
+type level = Low | High
+
+type plain = Red | Green
+impl Json.Codec for plain = {
+  let toJson = _ => Json.int(1)
+  let fromJson = _ => Ok(Red)
+}
+
+@deriving(Flag, Json)
+@Json.case("snake_case")
+type options = {
+  @Json.string maxPort: int,
+  @Json.skip token: option<string>,
+  @Json.key("L") level: level,
+  color: option<plain>,
+  @Json.default(0.5) rate: float,
+  names: array<string>,
+}
+
+let show = (args: array<string>, defaults: option<options>): unit =>
+  switch defaults {
+  | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  | None => {
+      let read: result<options, Flag.flagError> = Flag.parse(args)
+      Console.log(read)
+    }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(["--max-port", "80", "--token", "t", "--level", "high", "--color", "green", "--rate", "1"], None)
+  show(["--max-port", "80", "--level", "low"], None)
+  let some = {
+    maxPort: 1,
+    token: Some("secret"),
+    level: High,
+    color: Some(Green),
+    rate: 2.0,
+    names: ["a"],
+  }
+  show([], Some(some))
+  show(["--names", "b", "--names", "c", "--level", "low"], Some(some))
+  show(["-h"], Some(some))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Ok({maxPort: 80, token: Some("t"), level: High, color: Some(Green), rate: 1.0, names: []})
+Error(--rate is required; run with --help to see the flags)
+Ok({maxPort: 1, token: Some("secret"), level: High, color: Some(Green), rate: 2.0, names: ["a"]})
+Ok({maxPort: 1, token: Some("secret"), level: Low, color: Some(Green), rate: 2.0, names: ["b", "c"]})
+Error(Usage: flagjson [flags]
+
+Flags:
+      --max-port <int>     (default 1)
+      --token <string>     (default "secret")
+      --level <low|high>   (default high)
+      --color <red|green>  (default green)
+      --rate <float>       (default 2.0)
+      --names <string>...  (default ["a"])
+  -h, --help               Show this help)
+"#);
+}
+
+#[test]
+fn a_panic_below_a_function_with_many_parameters() {
+    // Release builds put the arguments for which there is no register on
+    // the stack, and a last call to a function with more of them moved the
+    // stack pointer. A panic or a cancelled wait below it unwound to a
+    // stack pointer that was off by as much: a caller that holds more than
+    // fits in registers then released other words, and the program crashed.
+    let program = r#"let stop = (k: int): int => if k == 1 { panic("boom") } else { Task.sleep(~ms=5000)
+  k }
+let big = (
+  k: int, a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int, i: int, j: int, l: int, m: int,
+): int => stop(k) + a + b + c + d + e + f + g + h + i + j + l + m
+let bigs = [big, big]
+let first = (k: int): int => (bigs[k % 2] ?? big)(k, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+let firsts = [first, first]
+let hold = (k: int, s: string): string => {
+  let (a, b, c, d) = (`a ${s}`, `b ${s}`, `c ${s}`, `d ${s}`)
+  let (e, f, g, h) = (`e ${s}`, `f ${s}`, `g ${s}`, `h ${s}`)
+  let (i, j, l, m) = (`i ${s}`, `j ${s}`, `l ${s}`, `m ${s}`)
+  let n = (firsts[k % 2] ?? first)(k)
+  `${n} ${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${l} ${m}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut stopped = 0
+  for i in 1 to 20 {
+    let one = Task.isolate(() => hold(1, `value ${i}`))
+    let two = Task.timeout(~ms=1, () => hold(2, `value ${i}`))
+    if Result.isError(one) && Result.isError(two) { stopped = stopped + 1 }
+  }
+  Console.log(stopped)
+  Ok()
+}
+"#;
+    let run = run("manyparams", program, &[]);
+    let ended = (run.status, run.stdout.as_str());
+    assert_eq!(ended, (0, "20\n"), "{}", run.stderr);
+}
+
+#[test]
+fn text_beside_what_a_parser_reads_as_html_or_css() {
+    let run = run(
+        "parsedas",
+        r#"open Html
+let show = (page: t) => Console.log(toString(page))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let css = style([], [text("a > b {}")])
+  // Text in MathML is HTML in these, but for two elements; an `svg` is one
+  // of SVG only in an `annotation-xml`.
+  let math = (children: array<t>) => show(node("math", [], children))
+  math([css, node("mtext", [], [css, node("mglyph", [], [css]), node("p", [], [css])])])
+  math([node("svg", [], [node("desc", [], [css])])])
+  let note = (encoding: string, children: array<t>) =>
+    math([node("annotation-xml", [Attr.custom("encoding", encoding)], children)])
+  note("Text/HTML", [css])
+  note("application/xml", [css, node("svg", [], [node("desc", [], [css])])])
+  // CSS reads a NUL as a letter, and has changed its mind on others.
+  for before in ["", "\u{0}", "\u{a0}", "é"] {
+    let sheet = Css.sheet([Css.rule(P, Css.empty->Css.unsafe("width", `${before}url([`))])
+    Console.log(Json.print(Json.string(sheet)))
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+<math><style>a &gt; b {}</style><mtext><style>a > b {}</style><mglyph><style>a &gt; b {}</style></mglyph><p><style>a > b {}</style></p></mtext></math>
+<math><svg><desc><style>a &gt; b {}</style></desc></svg></math>
+<math><annotation-xml encoding="Text/HTML"><style>a > b {}</style></annotation-xml></math>
+<math><annotation-xml encoding="application/xml"><style>a &gt; b {}</style><svg><desc><style>a > b {}</style></desc></svg></annotation-xml></math>
+"p {\n  width: url([);\n}\n"
+"p {\n  width: \u0000url[];\n}\n"
+"p {\n  width:  url[];\n}\n"
+"p {\n  width: éurl[];\n}\n"
+"#);
+}
+
+#[test]
+fn a_variable_is_read_strictly_as_a_number_in_a_string_too() {
+    let run = run(
+        "envstrict",
+        r#"@deriving(Json, Validate)
+type plain = {a?: f32, b?: u8, c?: int, d?: i128}
+
+@deriving(Json, Validate)
+type texts = {
+  @Json.string a?: f32,
+  @Json.string b?: u8,
+  @Json.string c?: int,
+  @Json.string d?: i128,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let given = [
+    ("A", "1e40"), ("A", "NaN"), ("A", ".5"), ("A", "0.5"), ("B", "+1"), ("B", "0008"),
+    ("B", "256"), ("B", "8"), ("C", "1.0"), ("D", "007"), ("D", "7"),
+  ]
+  for (key, value) in given {
+    let plain: result<plain, Env.loadError> = Env.withVars([(key, value)], () => Env.load())
+    let texts: result<texts, Env.loadError> = Env.withVars([(key, value)], () => Env.load())
+    Console.log(`${value}: ${plain}`)
+    if `${plain}` != `${texts}` { Console.log(`  but ${texts}`) }
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+1e40: Error(environment: A: expected f32, found "1e40")
+NaN: Error(environment: A: expected f32, found "NaN")
+.5: Error(environment: A: expected f32, found ".5")
+0.5: Ok({a: Some(0.5), b: None, c: None, d: None})
++1: Error(environment: B: expected u8 (0 to 255), found "+1")
+0008: Error(environment: B: expected u8 (0 to 255), found "0008")
+256: Error(environment: B: expected u8 (0 to 255), found "256")
+8: Ok({a: None, b: Some(8), c: None, d: None})
+1.0: Error(environment: C: expected int, found "1.0")
+007: Error(environment: D: expected i128, found "007")
+7: Ok({a: None, b: None, c: None, d: Some(7)})
+"#);
+}
+
+#[test]
+fn several_tasks_accept_on_one_server() {
+    // The reactor wakes one task for a server: of several in `accept` the
+    // last one alone was woken, and none once one of them had given up. Here
+    // the first in line gives up, then the last, before anyone connects.
+    let run = run(
+        "acceptors",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let server = try Net.listen(~port=0, ~host="127.0.0.1")
+  let port = Net.Server.address(server).port
+  let givesUp = (): bool =>
+    Task.timeout(~ms=300, () => Net.Server.accept(server))->Result.isError
+  let taken = Shared.make(0)
+  // Each keeps its connection until all three have one.
+  let accepts = (): result<unit, Net.netError> => {
+    let conn = try Net.Server.accept(server)
+    let _ = Shared.update(taken, n => n + 1)
+    while Shared.get(taken) < 3 { Task.sleep(~ms=1) }
+    conn->Net.Socket.write(Bytes.fromString("hello"))
+  }
+  let served = Task.timeout(~ms=60000, () => Task.scope(s => {
+    let (first, last) = Task.both(givesUp, () => {
+      Task.sleep(~ms=100)
+      for _ in 1 to 3 {
+        s->Task.spawn(() => {
+          switch accepts() {
+          | Ok() => ()
+          | Error(e) => Console.log(`accept: ${e}`)
+          }
+        })
+      }
+      Task.sleep(~ms=50)
+      givesUp()
+    })
+    Console.log(`gave up: ${first} ${last}`)
+    let clients = Array.fromInitializer(3, _ => Net.connect(~host="127.0.0.1", ~port))
+    clients->Array.map(client =>
+      client
+      ->Result.flatMap(c => c->Net.Socket.read)
+      ->Result.map(b => b->Option.map(Bytes.length))
+    )
+  }))
+  Console.log(served)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+gave up: true true
+Ok([Ok(Some(5)), Ok(Some(5)), Ok(Some(5))])
+"#);
+}
+
+#[test]
+fn a_recursive_function_calls_itself_with_what_its_annotations_say() {
+    // The body of a `let rec` did not know the annotations of the function: a
+    // record that two types fit, a constructor of two types and `{}` were
+    // refused in the call of itself.
+    let run = run(
+        "ownannotations",
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type side = Left | Right(int)
+type turn = Left | Right(int)
+type opts = {name?: string, size?: int}
+
+let rec walk = (n: int, at: step): step => {
+  if n <= 0 { return at }
+  walk(n - 1, {x: at.x + 1, y: at.y})
+}
+let rec flip = (n: int, s: side): side => if n == 0 { s } else { flip(n - 1, Left) }
+let rec far = (n: int): step => if n == 0 { {x: 0, y: 1} } else { {x: far(n - 1).x + 1, y: 2} }
+let rec size = (n: int, o: opts): int => if n == 0 { o.size ?? 7 } else { size(n - 1, {}) }
+let rec ping = (n: int, at: cell): cell =>
+  if n == 0 { at } else { pong(n - 1, {x: at.y, y: at.x}) }
+and pong = (n: int, ~from: option<cell>=?, at: cell): cell =>
+  if n == 0 { from ?? at } else { ping(n - 1, {x: at.x + 1, y: at.y}) }
+let rec largest = (xs: array<'a>, best: 'a): 'a where 'a: Ord =>
+  switch xs {
+  | [] => best
+  | [x, ...rest] => largest(rest, if x > best { x } else { best })
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let rec double = (n: int, at: cell): cell =>
+    if n == 0 { at } else { double(n - 1, {x: at.x * 2, y: 0}) }
+  Console.log((walk(3, {x: 0, y: 0}), flip(2, Right(3)), far(3)))
+  Console.log((size(2, {size: 3}), size(0, {size: 3}), ping(3, {x: 5, y: 6})))
+  Console.log((largest([1, 5, 2], 0), largest(["b", "a"], ""), double(3, {x: 1, y: 1})))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+({x: 3, y: 0}, Left, {x: 3, y: 2})
+(7, 3, {x: 5, y: 7})
+(5, "b", {x: 8, y: 0})
+"#);
+}
+
+#[test]
+fn code_after_a_panic_is_compiled_away_with_what_is_in_it() {
+    // What a `panic`, `return`, `break` or `continue` stands for was stored as
+    // `()` whatever its type, and the blocks after it were compiled, and a
+    // closure in them kept: the compiler panicked, or refused its own code.
+    let run = run(
+        "afterpanic",
+        r#"type user = {name: string, mut tags: array<string>, age: float}
+type tree = Leaf | Node(user, int)
+type err = Bad(string)
+
+let captured = (n: int): int => {
+  let x: int = panic("not written yet")
+  if n > 7 {
+    let add = (k: int) => x + k
+    add(n)
+  } else {
+    n
+  }
+}
+let object = (n: int): string => {
+  let u: user = panic("no user yet")
+  let names = u.tags->Array.map(t => `${u.name}${t}`)
+  switch names {
+  | [first, ...rest] if rest->Array.length > n => first
+  | [] => u.name
+  | _ => {
+      let show = (sep: string) => names->Array.join(sep)
+      show(",")
+    }
+  }
+}
+let returned = (n: int): int => {
+  if n > 5 {
+    let x: string = return 2
+    if n > 7 {
+      return String.length(x)
+    }
+  }
+  n
+}
+let looped = (n: int): int => {
+  let mut sum = 0
+  for i in 1 to n {
+    if i == 2 {
+      let xs: array<float> = continue
+      for x in xs {
+        sum = sum + (Float.toInt(x) ?? 0)
+      }
+      while sum < 100 { sum = sum + xs->Array.length }
+    }
+    if i == 4 {
+      let (a, u): (bool, user) = break
+      let mut v = u
+      v.tags->Array.push("x")
+      if a && v.age > 1.0 { sum = sum + v.tags->Array.length }
+    }
+    sum = sum + i
+  }
+  sum
+}
+let mapped = (n: int): array<option<user>> => {
+  let mut u: user = if n > 0 { return [] } else { panic("still no user") }
+  u.tags = u.tags->Array.concat(["a"])
+  ["b", "c"]->Array.forEach(t => u.tags->Array.push(t))
+  [1, 2]->Array.map(_ => Some(u))
+}
+let matched = (n: int): result<int, err> => {
+  let t: tree = switch n {
+  | 0 => return Ok(0)
+  | 1 => return Error(Bad("one"))
+  | _ => panic("no tree")
+  }
+  let Node(u, k) = t else { return Error(Bad("a leaf")) }
+  let f = try (if k > 1 { Ok(() => u.age + Int.toFloat(k)) } else { Error(Bad(u.name)) })
+  let g: float => bool = panic("never")
+  Ok(if g(f()) || k == 3 { k } else { switch (t, u) { | (Leaf, {name}) => String.length(name) | (Node(_, k), _) => k } })
+}
+let never = (n: i8): i128 => {
+  let small: i8 = panic("no number")
+  let big: i128 = return 7i128
+  let rec count = (left: i128): i128 => if left == big { 0i128 } else { count(left - 1i128) }
+  if small > n { count(big) } else { big }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Task.isolate(() => captured(1)))
+  Console.log(Task.isolate(() => object(1)))
+  Console.log((returned(1), returned(6), looped(9)))
+  Console.log(mapped(1))
+  Console.log(Task.isolate(() => mapped(0)))
+  Console.log((matched(0), matched(1)))
+  Console.log(Task.isolate(() => matched(2)))
+  Console.log(Task.isolate(() => never(2i8)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+Error({message: "not written yet"})
+Error({message: "no user yet"})
+(1, 2, 4)
+[]
+Error({message: "still no user"})
+(Ok(0), Error(Bad("one")))
+Error({message: "no tree"})
+Error({message: "no number"})
+"#);
+}
+
+#[test]
+fn a_lent_value_changes_places_with_a_constant() {
+    // The check of the reference counts gave the one reference to the name
+    // that the caller lends, and refused the right counts of the others.
+    let run = run(
+        "lentswap",
+        r#"type person = {name: string, tags: array<string>}
+
+let text = (s: option<string>): string => s ?? "none"
+
+// `p` is lent by the caller and read after; `y` starts as a constant.
+let two = (p: option<string>, n: int): (string, int) => {
+  let mut x = Some("")
+  let mut y = p
+  for _ in 0 to n {
+    let t = y
+    y = x
+    x = t
+  }
+  (p ?? "a long piece of text", n)
+}
+let three = (p: option<string>, q: option<string>, n: int): array<option<string>> => {
+  let mut x = p
+  let mut y = Some("")
+  let mut z = q
+  for i in 1 to n {
+    let t = x
+    x = y
+    y = z
+    z = t
+    if i == 2 { Console.log(text(p)) }
+  }
+  [p, x, y, z]
+}
+let field = (r: person, n: int): (string, string, array<string>) => {
+  let start = r.tags
+  let mut x = start
+  let mut y: array<string> = []
+  for _ in 1 to n {
+    let t = x
+    x = y
+    y = t
+  }
+  (r.name, `${x}`, start)
+}
+let branch = (p: option<string>, swapped: bool): option<string> => {
+  let mut x = p
+  let mut y: option<string> = None
+  if swapped {
+    let t = x
+    x = y
+    y = t
+  }
+  Console.log((text(p), text(x), text(y)))
+  p
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((two(None, 1), two(Some("a short one, and more"), 2)))
+  Console.log(three(Some("p"), Some("a long piece of text"), 4))
+  Console.log(field({name: "n", tags: ["a", "b"]}, 3))
+  Console.log((branch(Some("a long piece of text"), true), branch(Some("s"), false)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+(("a long piece of text", 1), ("a short one, and more", 2))
+p
+[Some("p"), Some(""), Some("a long piece of text"), Some("p")]
+("n", "[]", ["a", "b"])
+("a long piece of text", "none", "a long piece of text")
+("s", "s", "none")
+(Some("a long piece of text"), Some("s"))
+"#);
+}
+
+#[test]
+fn an_impl_is_chosen_by_what_is_the_same_type_twice() {
+    // `pair<'a, 'a>` beside `pair<int, string>`, and `pair<'a, box<'a>>`
+    // beside it: no type is both, so each value has one `impl`.
+    let program = r#"
+type pair<'a, 'b> = {a: 'a, b: 'b}
+type box<'a> = Box('a)
+trait Named = { let label: self => string }
+impl Named for pair<'a, 'a> = { let label = _ => "same" }
+impl Named for pair<int, string> = { let label = p => `${p.a} and ${p.b}` }
+impl Named for pair<'a, box<'a>> = { let label = _ => "one deeper" }
+impl Eq for pair<int, string> = { let equal = (_, _) => false }
+impl Eq for pair<'a, 'a> = { let equal = (_, _) => true }
+@deriving(From)
+type failure<'a> = Plain('a) | Boxed(box<'a>)
+@deriving(From)
+type mixture<'a> = Mixed(pair<int, string>) | Same(pair<'a, 'a>)
+
+let twice = x => Named.label({a: x, b: x})
+let fails = (error: 'e): result<unit, 'e> => Error(error)
+let plain = (): result<unit, failure<int>> => {
+  try fails(2)
+  Ok()
+}
+let boxed = (): result<unit, failure<int>> => {
+  try fails(Box(1))
+  Ok()
+}
+let mixed = (): result<unit, mixture<int>> => {
+  try fails({a: 1, b: "x"})
+  Ok()
+}
+let same = (): result<unit, mixture<int>> => {
+  try fails({a: 1, b: 2})
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Named.label({a: 1, b: 2}))
+  Console.log(Named.label({a: 1, b: "x"}))
+  Console.log(Named.label({a: "y", b: "x"}))
+  Console.log(Named.label({a: 1, b: Box(2)}))
+  Console.log(Named.label({a: Box(1), b: Box(2)}))
+  Console.log(twice(true))
+  Console.log({a: 1, b: 2} == {a: 3, b: 4})
+  Console.log({a: 1, b: "x"} == {a: 1, b: "x"})
+  Console.log({a: 1, b: 2.0} == {a: 1, b: 2.0})
+  Console.log(`${plain()} ${boxed()} ${mixed()} ${same()}`)
+  Ok()
+}
+"#;
+    let run = run("twiceimpl", program, &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout, @r#"
+same
+1 and x
+same
+one deeper
+same
+same
+true
+false
+true
+Error(Plain(2)) Error(Boxed(Box(1))) Error(Mixed({a: 1, b: "x"})) Error(Same({a: 1, b: 2}))
+"#);
+}
+
+/// Builds `source` as a server named `name` and runs it under
+/// `ulimit -n <descriptors>`, once it listens.
+#[cfg(unix)]
+fn limited_server(name: &str, source: &str, descriptors: u32, env: &[(&str, &str)]) -> Served {
+    let dir = workdir(name);
+    let file = dir.join(format!("{name}.hex"));
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("ulimit -n {descriptors} && exec ./{name} {port}"))
+        .current_dir(&dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .envs(env.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    Served::wait(child, port, dir)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_server_at_its_connection_limit_loses_no_request() {
+    // D120: a server at its limit closed the connection that was idle
+    // longest before any other wanted its place, and dropped the request it
+    // had just read: a third of 300 clients at once got no answer, and
+    // nobody did with a limit of one connection. Here the clients come while
+    // the server is stopped, so it finds them all with their requests in,
+    // and they keep their connections, so others must close.
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    // Limits of 36 connections and of one.
+    for (name, descriptors, clients) in [("fulllimit", 100, 100), ("onelimit", 64, 12)] {
+        let server = limited_server(name, source, descriptors, &[]);
+        let pid = server.child.id().to_string();
+        let signal = |signal: &str| {
+            let sent = Command::new("kill").args([signal, &pid]).status().unwrap();
+            assert!(sent.success());
+        };
+        signal("-STOP");
+        let mut streams: Vec<_> = (0..clients)
+            .map(|_| {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+                let time = Some(Duration::from_secs(30));
+                stream.set_read_timeout(time).unwrap();
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+                    .unwrap();
+                stream
+            })
+            .collect();
+        signal("-CONT");
+        let mut lost = 0;
+        for stream in &mut streams {
+            let mut answer = Vec::new();
+            while !answer.ends_with(b"\r\n\r\nok") {
+                let mut part = [0; 1024];
+                match stream.read(&mut part) {
+                    Ok(n) if n > 0 => answer.extend_from_slice(&part[..n]),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    _ => break,
+                }
+            }
+            lost += u32::from(!answer.ends_with(b"\r\n\r\nok"));
+        }
+        assert_eq!(lost, 0, "of {clients} requests, with {descriptors}");
+        drop(streams);
+        let run = server.stop();
+        assert_eq!(run.status, 0, "{}", run.stderr);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_connection_whose_place_is_wanted_answers_what_has_come() {
+    // At the limit, a connection was told to close with its next answer, and
+    // the requests that its client had sent already were dropped.
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let slow = _ => {
+    Task.sleep(~ms=20)
+    Ok(Http.text("ok"))
+  }
+  let parts = _ => {
+    Task.sleep(~ms=20)
+    let (tx, rx) = Channel.bounded(4)
+    Ok(Http.stream(rx, ~headers=[("content-length", "2")], ~feed=() => {
+      tx->Channel.send(Bytes.fromString("o"))
+      tx->Channel.send(Bytes.fromString("k"))
+    }))
+  }
+  let app = Http.router()->Http.get("/", slow)->Http.get("/parts", parts)
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    // One connection at a time.
+    let server = limited_server("queuedlimit", source, 64, &[]);
+    let connect = |requests: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let time = Some(Duration::from_secs(30));
+        stream.set_read_timeout(time).unwrap();
+        stream.write_all(requests.as_bytes()).unwrap();
+        stream
+    };
+    let read = |mut stream: std::net::TcpStream| {
+        let mut answers = Vec::new();
+        stream.read_to_end(&mut answers).unwrap();
+        String::from_utf8(answers).unwrap()
+    };
+    for path in ["/", "/parts"] {
+        let get = format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n");
+        let first = connect(&get.repeat(20));
+        std::thread::sleep(Duration::from_millis(100));
+        let second = connect(&get.replace("host: x", "host: x\r\nconnection: close"));
+        let answers = read(first);
+        assert_eq!(answers.matches("HTTP/1.1 200 OK").count(), 20, "{answers}");
+        assert_eq!(answers.matches("connection: close").count(), 1, "{answers}");
+        assert!(read(second).ends_with("\r\n\r\nok"));
+    }
+    let run = server.stop();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+/// A server over TLS, whose certificates are in `HEX_TLS_DIR`.
+#[cfg(unix)]
+const H2_LIMITED: &str = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = try Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
+  try Http.serve(app, ~port, ~tls)->Error.context("serving")
+  Ok()
+}
+"#;
+
+/// The frames of an HTTP/2 client that says no more than it must: it answers
+/// no PING and never closes.
+#[cfg(unix)]
+const H2_CLIENT: &str = r#"// Reads until what came ends with `last`, in hex, or the server closes.
+let readTo = (socket: Tls.socket, last: string): result<string, Tls.tlsError> => {
+  let mut got = ""
+  let mut going = true
+  while going && !(got->String.endsWith(last)) {
+    switch try socket->Tls.Socket.read {
+    | Some(part) => got = `${got}${part->Bytes.toHex}`
+    | None => going = false
+    }
+  }
+  Ok(got)
+}
+
+// The client's preface, its settings, and `GET /` on stream 1.
+let preface = "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"
+let settings = "000000040000000000"
+let get = "00000e01050000000182848741096c6f63616c686f7374"
+let hello = `${preface}${settings}${get}`
+// The answer's body, and GOAWAY without an error, after stream 1.
+let ok = "0000020001000000016f6b"
+let goAway = "0000080700000000000000000100000000"
+"#;
+
+#[test]
+#[cfg(unix)]
+fn idle_http2_connections_make_room_for_new_ones() {
+    // D120: only HTTP/1.1 connections were closed to make room, so clients
+    // that keep an HTTP/2 connection each took every place, and each new one
+    // was closed as the only one that could be. With a limit of 36, 46
+    // clients ask, one after the other, and stay: the 10 that were idle
+    // longest are told to go, with the stream that was answered, 1, as the
+    // last one, so a client may send again what it sent after it.
+    let dir = tls_dir();
+    let env = [("HEX_TLS_DIR", dir.as_str())];
+    let server = limited_server("h2limited", H2_LIMITED, 100, &env);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2limitedclient",
+        &(H2_CLIENT.to_string()
+            + r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let mut sockets = []
+  let mut answered = 0
+  for _ in 1 to 46 {
+    let socket = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+    try socket->Tls.Socket.write(try Bytes.fromHex(hello))
+    let got = try Task.timeout(~ms=20000, () => readTo(socket, ok))
+    if (try got)->String.endsWith(ok) { answered = answered + 1 }
+    sockets->Array.push(socket)
+  }
+  Console.log(`answered: ${answered}`)
+  let mut gone = []
+  for (socket, i) in sockets->Array.mapWithIndex((s, i) => (s, i)) {
+    switch Task.timeout(~ms=if i < 10 { 20000 } else { 10 }, () => readTo(socket, goAway)) {
+    | Ok(Ok(got)) if got->String.endsWith(goAway) => gone->Array.push(i)
+    | _ => ()
+    }
+  }
+  Console.log(`gone: ${gone}`)
+  let res = try Http.fetch(`https://localhost:${port}/`)
+  Console.log(res->Http.Response.text)
+  Ok()
+}
+"#),
+        &[&server.port.to_string(), &ca],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let stopped = server.stop();
+    assert_eq!(
+        run.stdout, "answered: 46\ngone: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\nok\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+}
+
+#[test]
+#[cfg(unix)]
+fn an_http2_connection_told_to_go_closes_after_its_answer() {
+    // D120: a stream that comes while a new client waits is answered, and
+    // its connection told to go. A client that neither closes nor answers
+    // the PING that comes with it kept the only place for 70 seconds.
+    let dir = tls_dir();
+    let env = [("HEX_TLS_DIR", dir.as_str())];
+    let server = limited_server("h2told", H2_LIMITED, 64, &env);
+    let ca = format!("{dir}/ca.pem");
+    let run = run_with_env(
+        "h2toldclient",
+        &(H2_CLIENT.to_string()
+            + r#"
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = try Fs.readText(args->Array.unsafeGet(1))
+  let first = try Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2"])
+  try first->Tls.Socket.write(try Bytes.fromHex(hello))
+  Console.log((try readTo(first, ok))->String.endsWith(ok))
+  // The second client speaks no TLS: the server says so and closes, once it
+  // has a place for it.
+  let second = try Net.connect(~host="localhost", ~port)
+  try second->Net.Socket.write(Bytes.fromString("not a handshake"))
+  Task.sleep(~ms=100)
+  // The same request on stream 3.
+  let again = get->String.replace("0000000182", "0000000382")
+  try first->Tls.Socket.write(try Bytes.fromHex(again))
+  switch Task.timeout(~ms=20000, () => second->Net.Socket.read) {
+  | Ok(Ok(_)) => Console.log("the second had its turn")
+  | other => Console.log(other)
+  }
+  // Until here the first client keeps its socket.
+  first->Tls.Socket.end
+  Ok()
+}
+"#),
+        &[&server.port.to_string(), &ca],
+        &[("SSL_CERT_FILE", ca.as_str())],
+    );
+    let stopped = server.stop();
+    assert_eq!(
+        run.stdout, "true\nthe second had its turn\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_server_that_stops_answers_all_that_has_come() {
+    // The requests that a client sent together with the one that ran as
+    // SIGTERM came were dropped, and so were the clients that waited for a
+    // place at the limit of connections.
+    use std::io::{Read, Write};
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()
+    ->Http.get("/slow", _ => {
+      Console.log("slow")
+      Task.sleep(~ms=500)
+      Ok(Http.text("slow"))
+    })
+    ->Http.get("/hi", _ => Ok(Http.text("hi")))
+    ->Http.post("/echo", req => Ok(Http.text(Http.Request.text(req))))
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n");
+    let echo = "POST /echo HTTP/1.1\r\nhost: x\r\ncontent-length: 5\r\n\r\nhello";
+    let together = [&get("/slow"), &get("/hi"), echo, &get("/hi")].concat();
+    // A place for each, and one place for all, which is why the first asks
+    // for one thing only there: it is told to go after that.
+    for (descriptors, first, count) in [(200, together, 4), (64, get("/slow"), 1)] {
+        let server = limited_server("stopsall", source, descriptors, &[]);
+        let connect = |requests: &str| {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+            let time = Some(Duration::from_secs(30));
+            stream.set_read_timeout(time).unwrap();
+            stream.write_all(requests.as_bytes()).unwrap();
+            stream
+        };
+        let mut clients = vec![connect(&first)];
+        std::thread::sleep(Duration::from_millis(100));
+        clients.extend((0..5).map(|_| connect(&get("/hi"))));
+        std::thread::sleep(Duration::from_millis(100));
+        let run = server.stop();
+        let answers = clients.iter_mut().map(|client| {
+            let mut all = Vec::new();
+            let _ = client.read_to_end(&mut all);
+            let all = String::from_utf8(all).unwrap();
+            all.matches("HTTP/1.1 200 OK\r\n").count()
+        });
+        assert_eq!(answers.collect::<Vec<_>>(), [count, 1, 1, 1, 1, 1]);
+        assert_eq!((run.status, &*run.stdout), (0, "slow\n"), "{}", run.stderr);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn the_file_of_a_form_goes_with_its_request() {
+    // It stayed in the folder of temporary files when the handler panicked,
+    // and when the server stopped before the handler was done.
+    use std::io::{Read, Write};
+    let dir = workdir("formfiles");
+    let served = Served::start_with(
+        "formleft",
+        r#"pub let main = (args: array<string>): result<unit, Http.httpError> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let size = (req: Http.request): result<int, Http.httpError> => {
+    let form = try req->Http.Request.formData
+    Ok(form->Form.getFile("doc")->Option.map(f => f.size)->Option.getOr(0))
+  }
+  let app: Http.router<Http.httpError> = Http.router()
+    ->Http.post("/fine", req => Ok(Http.text(`${try size(req)}`)))
+    ->Http.post("/boom", req => panic(`${try size(req)}`))
+    ->Http.post("/long", req => {
+      let n = try size(req)
+      Console.log(n)
+      Task.sleep(~ms=60000)
+      Ok(Http.text(`${n}`))
+    })
+  Http.serve(app, ~port)
+}
+"#,
+        &[("TMPDIR", dir.to_str().unwrap())],
+    );
+    let left = || std::fs::read_dir(&dir).unwrap().count();
+    let send = |path: &str| {
+        let head =
+            "--zz\r\ncontent-disposition: form-data; name=\"doc\"; filename=\"a.bin\"\r\n\r\n";
+        let body = format!("{head}{}\r\n--zz--\r\n", "x".repeat(100_000));
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+        let time = Some(Duration::from_secs(30));
+        stream.set_read_timeout(time).unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+             content-type: multipart/form-data; boundary=zz\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        stream
+    };
+    for (path, status) in [("/fine", "200"), ("/boom", "500")] {
+        let mut answer = String::new();
+        send(path).read_to_string(&mut answer).unwrap();
+        assert_eq!(&answer[9..12], status, "{answer}");
+        assert!(eventually(|| left() == 0), "{path}: {} files", left());
+    }
+    let mut long = send("/long");
+    assert!(eventually(|| left() == 1), "{} files", left());
+    let run = served.stop();
+    let _ = long.read(&mut [0; 16]);
+    assert_eq!(left(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        (run.status, &*run.stdout),
+        (0, "100000\n"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_websocket_says_why_it_closes() {
+    // A close that a time limit ended, as a large message went out before
+    // it, was never sent: the client saw the connection end. Neither was
+    // the server's own, at a stop, to a client whose messages nobody takes.
+    let served = Served::start(
+        "wswhy",
+        r#"pub let main = (args: array<string>): result<unit, Http.httpError> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app: Http.router<string> = Http.router()
+    ->Http.get("/large", req => {
+      let text = String.repeat("0123456789abcdef", 1_000_000)
+      Ok(Http.WebSocket.upgrade(req, c => Task.scope(s => {
+        s->Task.spawn(() => Http.WebSocket.send(c, Http.WebSocket.Text(text)))
+        Task.sleep(~ms=300)
+        let _ = Task.timeout(~ms=50, () => Http.WebSocket.close(c, ~code=4001))
+        while Http.WebSocket.receive(c)->Option.isSome { () }
+      })))
+    })
+    ->Http.get("/push", req => Ok(Http.WebSocket.upgrade(req, c => {
+      for i in 1 to 100 {
+        Http.WebSocket.send(c, Http.WebSocket.Text(`${i}`))
+        Task.sleep(~ms=50)
+      }
+    })))
+  Http.serve(app, ~port)
+}
+"#,
+    );
+    let mut large = WsClient::open(served.port, "/large", "");
+    std::thread::sleep(Duration::from_millis(700));
+    let message = large.receive().map(|(opcode, data)| (opcode, data.len()));
+    assert_eq!(message, Some((1, 16_000_000)));
+    assert_eq!(large.closed(), Some(4001));
+    drop(large);
+
+    // More than the 16 that wait for the handler.
+    let mut push = WsClient::open(served.port, "/push", "");
+    for _ in 0..40 {
+        push.send(1, b"x");
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let stopped = Instant::now();
+    let server = std::thread::spawn(move || served.stop());
+    let close = loop {
+        match push.receive() {
+            Some((1, _)) => {}
+            other => break other,
+        }
+    };
+    assert_eq!(close, Some((8, 1001u16.to_be_bytes().to_vec())));
+    push.send(8, b"\x03\xe9");
+    assert!(push.ended());
+    // Long before the handler is done.
+    let took = stopped.elapsed();
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    let run = server.join().unwrap();
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
+fn what_hex_test_shows_has_a_show() {
+    // The error of a test, and both sides of `a == b` in an example, are
+    // shown when the test fails. A `box<string>` cannot be: the program was
+    // built, and what it showed was read as another type.
+    let boxes = "pub type box<'a> = Box('a)\n\n\
+        impl Show for box<'a> where 'a: Num = { let show = _ => \"a box\" }\n\n";
+    let make = "pub let make = (x: 'a): box<'a> => Box(x)\n";
+    let run = |name: &str, fence: &str, test: &str| {
+        let module = format!("{boxes}/**\nMakes one.\n\n## Examples\n\n{fence}\n*/\n{make}");
+        let files = [("src/Boxes.hex", &*module), ("src/Boxes.test.hex", test)];
+        hex_test(name, &files, &[])
+    };
+    let fence = |line: &str| format!("```hex\n{line}\n```");
+    let test = |of: &str, x: &str| {
+        format!("let testFails = (): result<unit, box<{of}>> => Error(Box({x}))\n")
+    };
+    let shown = run(
+        "shownerror",
+        &fence("Boxes.make(1) == Boxes.make(1)"),
+        &test("int", "1"),
+    );
+    assert_eq!(shown.status, 1);
+    assert!(shown.stdout.contains("a box"), "{}", shown.stdout);
+    for (name, line, test) in [
+        (
+            "shownerrorno",
+            "Boxes.make(1) == Boxes.make(1)",
+            test("string", "`a`"),
+        ),
+        (
+            "shownexample",
+            "Boxes.make(`a`) == Boxes.make(`b`)",
+            test("int", "1"),
+        ),
+    ] {
+        let refused = run(name, &fence(line), &test);
+        let error = "error: cannot use `${}` on `Boxes.box<string>`";
+        assert!(
+            refused.stderr.contains(error),
+            "{}{}",
+            refused.stdout,
+            refused.stderr
+        );
+    }
+}
+
+#[test]
+fn maps_are_equal_by_the_eq_of_their_keys() {
+    // `==` asks for `Eq` alone, and hashed the keys: of a type with its own
+    // `Eq` and no `Hash`, or with a `Hash` for some of it. No map can hold
+    // such a key; equal maps of others have other places for their keys.
+    let run = run(
+        "mapequality",
+        r#"type box<'a> = Box('a)
+impl Hash for box<'a> where 'a: Num = { let hash = _ => 7 }
+type own = Own(int)
+impl Eq for own = { let equal = (_, _) => true }
+type holds = {m: Map.t<own, int>}
+
+let same = (a: Map.t<box<string>, int>, b: Map.t<box<string>, int>): bool => a == b
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(same(Map.make(), Map.make()))
+  let a: holds = {m: Map.make()}
+  Console.log(a == {m: Map.make()})
+  let mut up = Map.make()
+  let mut down = Map.make()
+  for i in 0 to 999 {
+    up->Map.set(Box(i % 100), i)
+    down->Map.set(Box(99 - i % 100), 999 - i)
+  }
+  Console.log(up == down)
+  for i in 0 to 99 { down->Map.set(Box(i), 900 + i) }
+  Console.log(up == down)
+  down->Map.delete(Box(3))
+  Console.log(up == down)
+  down->Map.set(Box(3), 903)
+  Console.log(up == down)
+  down->Map.set(Box(3), 0)
+  Console.log(up == down)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "true\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n");
+}
+
+#[test]
+fn an_opaque_alias_in_its_own_file_is_what_it_stands_for() {
+    // D29. `for` walked the array behind an alias with its own `Iterable`,
+    // as strings: the checker took the `impl` and the code did not. The
+    // others were refused, or an operator used the `impl` for some of what
+    // an alias can stand for.
+    let forms = run(
+        "aliasforms",
+        r#"opaque type inbox = Channel.receiver<string>
+opaque type maybe = option<string>
+opaque type answer = result<int, string>
+type user = {name: string, mut n: int}
+opaque type member = user
+opaque type index = Map.t<string, int>
+opaque type numbers = array<int>
+impl Iterable<string> for numbers = {
+  let toArray = xs => {
+    let raw: array<int> = xs
+    raw->Array.map(x => `<${x}>`)
+  }
+}
+opaque type few = numbers
+
+let read = (x: inbox) => { for y in x { Console.log(y) } }
+let orNone = (x: maybe): string => x ?? "none"
+let next = (x: answer): answer => {
+  let n = try x
+  Ok(n + 1)
+}
+let caught = (x: answer): string => {
+  let n = try x catch { | e => return `caught ${e}` }
+  `${n}`
+}
+let name = (x: member): string => x.name
+let open_ = (x: member) => {
+  let {name} = x
+  name
+}
+let bump = (x: member): member => {
+  let mut y = x
+  y.n = y.n + 1
+  y
+}
+let some = (x: maybe): string => {
+  let Some(s) = x else { return "else" }
+  s
+}
+let each = (m: index) => { for (k, v) in m { Console.log(`${k} ${v}`) } }
+let walk = (x: numbers) => { for w in x { Console.log(w) } }
+let walkFew = (x: few) => { for w in x { Console.log(w) } }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let (tx, rx) = Channel.bounded(3)
+  tx->Channel.send("one")
+  tx->Channel.send("two")
+  read(rx)
+  Console.log(`${orNone(Some("x"))} ${orNone(None)}`)
+  Console.log(`${next(Ok(1))} ${next(Error("bad"))}`)
+  Console.log(`${caught(Ok(1))} ${caught(Error("e"))}`)
+  let m: member = {name: "ann", n: 1}
+  Console.log(`${name(m)} ${open_(m)} ${bump(m)}`)
+  Console.log(`${some(None)} ${some(Some("s"))}`)
+  each(Map.fromEntries([("a", 1), ("b", 2)]))
+  walk([1, 2])
+  walkFew([3])
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(forms.stderr, "");
+    assert_eq!(
+        forms.stdout,
+        "one\ntwo\nx none\nOk(2) Error(\"bad\")\n1 caught e\nann ann {name: \"ann\", n: 2}\n\
+         else s\na 1\nb 2\n<1>\n<2>\n<3>\n"
+    );
+    let own = run(
+        "aliasown",
+        r#"opaque type word = string
+impl Eq for word = { let equal = (_, _) => true }
+impl Show for word = { let show = _ => "own" }
+
+opaque type pair = (string, int)
+impl Eq for pair = { let equal = (_, _) => true }
+impl Show for pair = { let show = _ => "own" }
+
+opaque type done = unit
+type job = Finished(done) | Failed(done, int)
+impl Eq for done = { let equal = (_, _) => false }
+impl Show for done = { let show = _ => "done" }
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: word = "a"
+  let b: word = "b"
+  Console.log(`${a == b} ${[a] == [b]} ${a} ${[a]}`)
+  let c: pair = ("a", 1)
+  let d: pair = ("b", 2)
+  Console.log(`${c == d} ${[c] == [d]} ${c} ${[c]}`)
+  // The one payload of a constructor, `unit` or not.
+  let x: done = ()
+  Console.log(`${[x]} ${Failed(x, 1)} ${Some(x)} ${Finished(x)}`)
+  Console.log(`${[x] == [x]} ${Failed(x, 1) == Failed(x, 1)} ${Some(x) == Some(x)} ${Finished(x) == Finished(x)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(own.stderr, "");
+    assert_eq!(
+        own.stdout,
+        "false true a [own]\nfalse true (\"a\", 1) [own]\n\
+         [done] Failed(done, 1) Some(done) Finished(done)\nfalse false false false\n"
+    );
+}
+
+#[test]
+fn an_alias_of_a_library_type_is_that_type_in_the_library() {
+    // The type of the element was taken from the first parameter of the
+    // alias: a `queue<int>` was sorted as an `array<int>`, and its pairs
+    // read as numbers.
+    let queue = run(
+        "aliasqueue",
+        r#"opaque type queue<'a> = array<(string, 'a)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut q: queue<int> = [(long(3), 3), (long(1), 1), (long(2), 2)]
+  let old = q
+  q->Array.sort(((_, a), (_, b)) => compare(a, b))
+  Console.log(q)
+  let last = q->Array.pop
+  Console.log(last)
+  Console.log((q, old))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(queue.stderr, "");
+    insta::assert_snapshot!(queue.stdout, @r#"
+[("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2), ("text that is long enough for the heap 3", 3)]
+Some(("text that is long enough for the heap 3", 3))
+([("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2)], [("text that is long enough for the heap 3", 3), ("text that is long enough for the heap 1", 1), ("text that is long enough for the heap 2", 2)])
+"#);
+    let seen = run(
+        "aliasseen",
+        r#"opaque type seen<'a> = Set.t<('a, int)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut s: seen<int> = Set.fromArray([(1, 1), (2, 2)])
+  s->Set.add((1, 1))
+  s->Set.add((3, 3))
+  Console.log(Set.values(s))
+  Console.log(s->Set.delete((2, 2)))
+  Console.log(Set.values(s))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(seen.stderr, "");
+    insta::assert_snapshot!(seen.stdout, @r#"
+[(1, 1), (2, 2), (3, 3)]
+true
+[(1, 1), (3, 3)]
+"#);
+    let inbox = run(
+        "aliasinbox",
+        r#"opaque type inbox<'a> = Channel.receiver<('a, string)>
+let long = (i: int) => `text that is long enough for the heap ${i}`
+pub let main = (_: array<string>): result<unit, string> => {
+  let (tx, rx) = Channel.bounded(3)
+  let r: inbox<float> = rx
+  tx->Channel.send((0.5, long(1)))
+  tx->Channel.send((1.5, long(2)))
+  for (x, y) in r {
+    Console.log((x, y))
+    if x == 1.5 { break }
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(inbox.stderr, "");
+    insta::assert_snapshot!(inbox.stdout, @r#"
+(0.5, "text that is long enough for the heap 1")
+(1.5, "text that is long enough for the heap 2")
+"#);
+    // Without a parameter `Array.reverse` and `Set.clear` had no type.
+    let names = run(
+        "aliasnames",
+        r#"opaque type names = array<string>
+opaque type words = Set.t<string>
+pub let main = (_: array<string>): result<unit, string> => {
+  let mut n: names = ["b", "a"]
+  n->Array.reverse
+  Console.log(n)
+  let mut w: words = Set.fromArray(["a", "b"])
+  w->Set.clear
+  Console.log(Set.size(w))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(names.stderr, "");
+    insta::assert_snapshot!(names.stdout, @r#"
+["a", "b"]
+0
+"#);
+}
+
+#[test]
+fn an_alias_of_a_library_type_is_shown_as_that_type() {
+    // A map behind an alias was shown as the record it is made of, and
+    // compared by the order of its keys.
+    let map = run(
+        "aliasmap",
+        r#"opaque type table = Map.t<string, int>
+opaque type names = Set.t<string>
+type holds = {t: table}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: table = Map.fromEntries([("a", 1), ("b", 2)])
+  let b: table = Map.fromEntries([("b", 2), ("a", 1)])
+  let s: names = Set.fromArray(["x", "y"])
+  let t: names = Set.fromArray(["y", "x"])
+  Console.log(`${a} ${s}`)
+  Console.log(`${[a]} ${[s]} ${Some(a)} ${{t: a}}`)
+  Console.log(`${a == b} ${[a] == [b]} ${{t: a} == {t: b}} ${s == t} ${[s] == [t]}`)
+  Console.log(`${hash([a]) == hash([b])} ${hash([s]) == hash([t])} ${hash(a) == hash(b)}`)
+  Console.log(a)
+  Console.log(s)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(map.stderr, "");
+    insta::assert_snapshot!(map.stdout, @r#"
+Map.fromEntries([("a", 1), ("b", 2)]) Set.fromArray(["x", "y"])
+[Map.fromEntries([("a", 1), ("b", 2)])] [Set.fromArray(["x", "y"])] Some(Map.fromEntries([("a", 1), ("b", 2)])) {t: Map.fromEntries([("a", 1), ("b", 2)])}
+true true true true true
+true true true
+Map.fromEntries([("a", 1), ("b", 2)])
+Set.fromArray(["x", "y"])
+"#);
+    let others = run(
+        "aliasothers",
+        r#"opaque type ttl = Duration.t
+opaque type js = Json.t
+opaque type sh = Shared.t<int>
+opaque type sm = SharedMap.t<string, int>
+opaque type tx = Channel.sender<string>
+opaque type when = Time.t
+opaque type d = Date.t
+opaque type e = Error.t
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: ttl = Duration.seconds(5)
+  let b: js = Json.object([("k", Json.int(1))])
+  let c: sh = Shared.make(4)
+  let m: sm = SharedMap.make()
+  let (t, _r): (tx, Channel.receiver<string>) = Channel.bounded(1)
+  let e: e = Error.make("bad")
+  Console.log(`${[a]} ${[Duration.seconds(5)]}`)
+  Console.log(`${[b]} ${[Json.object([("k", Json.int(1))])]}`)
+  Console.log(`${[c]} ${[Shared.make(4)]}`)
+  Console.log(`${[t]}`)
+  Console.log(`${[e]}`)
+  Console.log(String.length(`${[m]}`))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(others.stderr, "");
+    insta::assert_snapshot!(others.stdout, @r#"
+[5s] [5s]
+[{"k":1}] [{"k":1}]
+[<Shared>] [<Shared>]
+[<Channel.sender>]
+[bad]
+13
+"#);
+}
+
+#[test]
+fn an_alias_is_a_value_of_a_query_in_its_file() {
+    // `i.id == k` was refused, as `cents` is not the type of a column.
+    let rows = run(
+        "aliasquery",
+        r#"opaque type cents = int
+opaque type name = string
+@deriving(Query.Table)
+@name("items")
+type item = {@primary id: int, note: option<string>}
+let byId = (k: cents) => items->Query.filter(i => i.id == k)
+let noted = (n: option<name>) => items->Query.filter(i => i.note == n)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table items (id integer primary key, note text)")
+  try db->Sql.executeMultiple("insert into items values (3, 'x'), (4, null)")
+  Console.log(try db->Query.all(byId(3)))
+  Console.log(try db->Query.all(noted(None)))
+  Console.log(try db->Query.all(noted(Some("x"))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(rows.stderr, "");
+    assert_eq!(
+        rows.stdout,
+        "[{id: 3, note: Some(\"x\")}]\n[{id: 4, note: None}]\n[{id: 3, note: Some(\"x\")}]\n"
+    );
+}
+
+#[test]
+fn a_test_file_sees_through_the_aliases_of_its_module() {
+    // It built the constructors of an `opaque` type, and `mk(1) + 1` and
+    // `let a: money = 5` were refused.
+    let run = hex_test(
+        "aliastest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/A.hex",
+                r#"pub opaque type money = int
+impl Eq for money = { let equal = (_, _) => true }
+pub let mk = (n: int): money => n
+let inside = (): (bool, bool) => (mk(1) == mk(2), [mk(1)] == [mk(2)])
+opaque type mine = string
+let shout = (m: mine): string => String.toUpperCase(m)
+"#,
+            ),
+            (
+                "src/A.test.hex",
+                r#"let testPlus = () => Test.equal(mk(1) + mk(2), 3)
+let testOpen = () => {
+  let a: money = 5
+  let m: mine = "x"
+  Test.equal(a == 6, false)
+  Test.equal(shout(m), "X")
+  // As in the module: the `impl` counts inside another type alone.
+  Test.equal((mk(1) == mk(2), [mk(1)] == [mk(2)]), inside())
+}
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    // That of another module does not.
+    let bad = hex_test(
+        "aliasothertest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            (
+                "src/A.hex",
+                "pub opaque type money = int\npub let mk = (n: int): money => n\n",
+            ),
+            ("src/B.hex", "pub let one = 1\n"),
+            (
+                "src/B.test.hex",
+                "let testPlus = () => Test.equal(A.mk(1) + 1, 2)\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(bad.status, 1, "{}", bad.stdout);
+    assert!(bad.stderr.contains("A.money"), "{}", bad.stderr);
+}
+
+#[test]
+fn an_attribute_takes_what_the_alias_of_its_field_stands_for() {
+    // The second checker looked at it from the derive's file, which does not
+    // see through the alias: "the types of this program do not agree".
+    let checked = run(
+        "aliasattr",
+        r#"opaque type money = int
+@deriving(Validate)
+type item = {
+  @min(3) @max(9) price: money,
+  @with(n => if n > 0 { Ok() } else { Error("low") }) left: money,
+  @min(1) rest?: money,
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let broken = (i: item) => Validate.check(i)->Result.mapError(es => es->Array.map(e => e.path))
+  Console.log(broken({price: 2, left: 0, rest: 0}))
+  Console.log(broken({price: 3, left: 1}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(checked.stderr, "");
+    assert_eq!(
+        checked.stdout,
+        "Error([\"$.price\", \"$.left\", \"$.rest\"])\nOk({price: 3, left: 1, rest: None})\n"
+    );
+}
+
+#[test]
+fn a_form_of_a_request_without_a_server_keeps_its_files() {
+    // A file above 64 KB went to a temporary one, which nothing removed once
+    // no server answered the request; then the request's last use did, before
+    // the form's. `Http.test` removed it before the body was read.
+    let dir = workdir("formalone-tmp");
+    let forms = run_with_env(
+        "formalone",
+        r#"let sent = (): Http.request => {
+  let doc = Form.makeFile("doc", Bytes.fromString("x"->String.repeat(100_000)), ~filename="big.bin")
+  Http.Request.post("/f", ~form=Form.fromEntries([("a", "1")])->Form.appendFile(doc))
+}
+let read = (form: Form.t): string =>
+  switch form->Form.getFile("doc") {
+  | Some(file) => `${Form.bytes(file)->Result.map(Bytes.length)}`
+  | None => "no file"
+  }
+let streamed = (): Http.router<Http.httpError> => Http.router()->Http.post("/f", req => {
+  let form = try req->Http.Request.formData
+  let (tx, rx) = Channel.bounded(1)
+  Ok(Http.stream(rx, ~feed=() => tx->Channel.send(Bytes.fromString(read(form)))))
+})
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let form = Http.Request.formData(sent())
+  Console.log(form->Result.map(read))
+  Console.log(Http.test(streamed(), sent())->Http.Response.text)
+  Console.log(try Fs.readDir(Env.get("TMPDIR") ?? "/tmp"))
+  Ok()
+}
+"#,
+        &[],
+        &[("TMPDIR", dir.to_str().unwrap())],
+    );
+    assert_eq!(forms.stderr, "");
+    assert_eq!(forms.stdout, "Ok(\"Ok(100000)\")\nOk(100000)\n[]\n");
+}
+
+#[test]
+fn an_alias_of_a_function_type_is_a_function() {
+    // A top-level function with such a type had no parameters.
+    let rules = run(
+        "aliasrules",
+        r#"type user = {name: string, age: int}
+opaque type rule = user => bool
+opaque type map<'a, 'b> = array<'a> => array<'b>
+opaque type unary = int => int
+type align = Center(int) | Left
+opaque type make = int => align
+let old: rule = u => u.age > 18
+let both: rule = u => {
+  let small: rule = u => u.age < 100
+  small(u) && old(u)
+}
+let ages: map<user, int> = us => Array.map(us, u => u.age)
+let id: map<'a, 'a> = us => us
+let rec fact: unary = n => if n <= 1 { 1 } else { n * fact(n - 1) }
+let center: make = Center
+let f: unary = n => {
+  let k = n + 1
+  if k > 3 { return 0 }
+  k
+}
+let pairs: array<(rule, string)> = [(old, "old"), (u => u.name == "x", "x")]
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let u = {name: "x", age: 20}
+  Console.log((old(u), both(u), ages([u, u]), fact(5), center(3), f(1), f(5)))
+  Console.log((id([1, 2]), id(["a"])))
+  Console.log(Array.filter([u, {name: "y", age: 3}], old))
+  for (rule, name) in pairs { Console.log((name, rule(u))) }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(rules.stderr, "");
+    insta::assert_snapshot!(rules.stdout, @r#"
+(true, true, [20, 20], 120, Center(3), 2, 0)
+([1, 2], ["a"])
+[{name: "x", age: 20}]
+("old", true)
+("x", true)
+"#);
+}
+
+#[test]
+fn hex_test_with_aliases_of_two_files() {
+    // A generic function of one file got the aliases of two, and each is a
+    // number only in its own: no file saw both, and the program was refused.
+    // An alias of a test file is seen through there. The error of a test
+    // that nothing decides is `unit`, as that of `main` is.
+    let run = hex_test(
+        "aliasfiles",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/A.hex", r#"pub opaque type money = int
+pub type two<'a, 'b> = Two('a, 'b)
+impl Show for two<'a, 'b> where 'a: Num, 'b: Num = {
+  let show = q => switch q { | Two(a, b) => {
+    let _ = (a + a, b + b)
+    "two numbers" } }
+}
+let say = (x: 'c): string where 'c: Show => `the value ${x}`
+pub let both = (x: 'b): string where 'b: Num => {
+  let m: money = 5
+  say(Two(m, x))
+}
+"#),
+            ("src/B.hex", "pub opaque type price = int\npub let go = () => {\n  let p: price = 3\n  A.both(p)\n}\n"),
+            (
+                "src/B.test.hex",
+                r#"opaque type why = string
+let f = (): result<unit, why> => Error("c")
+let testAlias = () => Test.equal(f(), Error("c"))
+let testBoth = () => Test.equal(go(), "the value two numbers")
+let testOpen = (): result<unit, 'e> => Ok()
+let testShown = (): result<unit, 'e> where 'e: Show => Ok()
+let testNone = () => if go() == "" { Error(None) } else { Ok() }
+"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    let bad = hex_test(
+        "aliasnumtest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/A.hex", "pub let one = 1\n"),
+            (
+                "src/A.test.hex",
+                "let testNum = (): result<unit, 'e> where 'e: Num => Ok()\n",
+            ),
+        ],
+        &[],
+    );
+    assert!(
+        bad.stderr.contains("the test `testNum` must take nothing"),
+        "{}",
+        bad.stderr
+    );
+}
+
+#[test]
+fn a_case_that_cannot_be_is_not_checked_by_its_shape() {
+    // The count checker knew that `z` holds two strings and not of which
+    // constructor, and took the case for one string to be wrong.
+    let run = run(
+        "twoshapes",
+        r#"type v = Wrap(string) | Pair(string, string) | Three(string, string)
+let run = () => {
+  let z = Some(Pair("a", "c")) ?? Three("b", "d")
+  switch z {
+  | Wrap(p) => Console.log(p)
+  | Pair(p, _) => Console.log(p)
+  | Three(p, _) => Console.log(p)
+  }
+}
+pub let main = (_: array<string>): result<unit, string> => {
+  run()
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "a\n");
+}
+
+#[test]
+fn http_test_leaves_no_file_of_a_form() {
+    // A form's files went when its answer had gone out; a request of
+    // `Http.test` whose task is cancelled, or beside a panic, has no answer.
+    let dir = workdir("formleftfiles").join("tmp");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.to_str().unwrap();
+    let source = r#"pub let main = (args: array<string>): result<unit, string> => {
+  let dir = args->Array.at(0)->Option.getOr("/tmp")
+  let app: Http.router<Http.httpError> = Http.router()->Http.post("/up/:ms", req => {
+    let form = try req->Http.Request.formData
+    Task.sleep(~ms=Int.parse(Http.param(req, "ms"))->Option.getOr(0))
+    if Http.param(req, "ms") == "1" { panic("on purpose") }
+    Ok(Http.text(`${form->Form.getFile("doc")->Option.map(f => f.size)}`)) })
+  let body = `--zz\u{d}\ncontent-disposition: form-data; name="doc"; filename="a.bin"\u{d}\ncontent-type: application/octet-stream\u{d}\n\u{d}\n${String.repeat("x", 100000)}\u{d}\n--zz--\u{d}\n`
+  let req = (ms: int): Http.request => Http.Request.post(`/up/${ms}`, ~body, ~headers=[("content-type", "multipart/form-data; boundary=zz")])
+  let left = (what: string): unit => switch Fs.readDir(dir) { | Ok(l) => Console.log(`${what}: ${Array.length(l)} left`) | Error(e) => Console.log(`${e}`) }
+  let a = Http.test(app, req(0))
+  left(`answered ${a.status}`)
+  let b = Http.test(app, req(1))
+  left(`panicked ${b.status}`)
+  let c = Task.timeout(~ms=100, () => Http.test(app, req(3000)))
+  left(`time limit ${c->Result.isError}`)
+  let d = Task.isolate(() => Task.scope(s => { s->Task.spawn(() => { let _ = Http.test(app, req(3000)) })
+    Task.sleep(~ms=100)
+    panic("beside it") }))
+  left(`a panic beside it ${d->Result.isError}`)
+  Ok()
+}
+"#;
+    let run = run_with_env("formleft", source, &[dir], &[("TMPDIR", dir)]);
+    assert_eq!(
+        run.stdout,
+        "answered 200: 0 left\npanicked 500: 0 left\ntime limit true: 0 left\n\
+         a panic beside it true: 0 left\n"
+    );
+}
+
+#[test]
+fn an_operator_as_a_value_is_that_of_its_own_file() {
+    // `compare` as a value was made once for a type, as the first file that
+    // had one sees it: a program sorted by the order of `int` where another
+    // file, or a generic function, had to use the type's own, and the
+    // compiler stopped at an alias of a function. A generic value was made as
+    // the file that uses it sees it.
+    let dir = workdir("own_operators");
+    std::fs::write(
+        dir.join("money.hex"),
+        r#"pub opaque type t = int
+impl Ord for t = { let compare = (a, b) => compare(b, a) }
+impl Hash for t = { let hash = _ => 7 }
+impl Show for t = { let show = _ => "money" }
+pub let make = (n: int): t => n
+pub let raw = (xs: array<t>): array<int> => Array.map(xs, x => x + 0)
+pub let inside = (xs: array<t>): array<t> => Array.toSorted(xs, compare)
+pub let sorted = (xs: array<'a>): array<'a> where 'a: Ord => Array.toSorted(xs, compare)
+pub let hashes = (xs: array<'a>): array<int> where 'a: Hash => Array.map(xs, hash)
+pub let say = (xs: array<'a>): unit where 'a: Show => Array.forEach(xs, Console.log)
+pub let sayInside = (xs: array<t>): unit => Array.forEach(xs, Console.log)
+pub let order: ((t, t) => int, option<'a>) = (compare, None)
+pub let before: ((t, t) => bool, option<'a>) = ((a, b) => a < b, None)
+
+pub opaque type step = int => int
+impl Eq for step = { let equal = (a, b) => a(1) == b(1) }
+impl Ord for step = { let compare = (a, b) => compare(a(1), b(1)) }
+impl Hash for step = { let hash = a => hash(a(1)) }
+pub let step = (n: int): step => x => x + n
+pub let at = (f: step) => f(1)
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("orders.hex"),
+        r#"pub let sorted = (xs: array<Money.t>): array<Money.t> => Array.toSorted(xs, compare)
+pub let sameHashes = (xs: array<Money.t>): bool => Array.map(xs, hash) == Array.map(xs, x => hash(x))
+pub let say = (xs: array<Money.t>): unit => Array.forEach(xs, Console.log)
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let xs = [Money.make(1), Money.make(3), Money.make(2)]
+  Console.log(`inside ${Money.inside(xs)->Money.raw}`)
+  Console.log(`orders ${Orders.sorted(xs)->Money.raw} ${Orders.sameHashes(xs)}`)
+  Console.log(`generic ${Money.sorted(xs)->Money.raw} ${Money.hashes(xs) == Array.map(xs, hash)}`)
+  Money.sayInside([Money.make(5)])
+  Orders.say([Money.make(5)])
+  Money.say([Money.make(5)])
+  let (order, _) = Money.order
+  let (before, _) = Money.before
+  let (one, two) = (Money.make(1), Money.make(2))
+  Console.log((order(one, two), before(one, two), compare(one, two), one < two))
+  let steps = [Money.step(5), Money.step(3), Money.step(4)]
+  Console.log(Money.sorted(steps)->Array.map(Money.at))
+  Console.log(Money.hashes(steps) == [hash(6), hash(4), hash(5)]->Array.map(hash))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "inside [1, 2, 3]\norders [3, 2, 1] true\ngeneric [3, 2, 1] true\n5\nmoney\nmoney\n\
+         (-1, true, 1, false)\n[4, 5, 6]\ntrue\n"
+    );
+}
+
+#[test]
+fn an_attribute_is_checked_in_the_file_of_its_type() {
+    // Only in the main file did it take what the alias of its field stands
+    // for: "expected `Shop.cents`, found `int`".
+    let dir = workdir("attribute_file");
+    std::fs::write(
+        dir.join("shop.hex"),
+        r#"pub opaque type cents = int
+@deriving(Validate)
+pub type item = {@min(5) price: cents, @min(1) @max(3) left: option<cents>}
+pub let make = (price: int, left: int): item => {price, left: Some(left)}
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (_: array<string>): result<unit, Error.t> => {
+  let bad = (i: Shop.item) => Validate.check(i)->Result.mapError(es => es->Array.map(e => e.path))
+  Console.log(bad(Shop.make(2, 4))->Result.map(_ => ()))
+  Console.log(bad(Shop.make(5, 3))->Result.isOk)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "Error([\"$.price\", \"$.left\"])\ntrue\n");
+}
+
+#[test]
+fn a_function_of_a_group_need_not_name_the_types_of_the_others() {
+    // The compiler stopped at the `[]`: only the type of `walk` has its `'a`.
+    let run = run(
+        "grouptypes",
+        r#"trait Size = { let size: self => int }
+impl Size for string = { let size = s => String.length(s) }
+impl Size for bool = { let size = _ => 1 }
+let rec count = (n: int): int => if n <= 0 { 0 } else { walk([], n - 1) + 1 }
+and walk = (seen, n: int): int => {
+  let all = seen->Array.concat(seen)
+  Console.log(`${all}`)
+  Array.length(seen) + count(n) + n
+}
+let rec total = (xs, n: int): int => {
+  let mut sum = small(n)
+  for x in xs { sum = sum + Size.size(x) }
+  sum
+}
+and small = (n: int): int => n * 10
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(count(2))
+  Console.log(walk(["a"], 1) + walk([2], 0))
+  Console.log(total(["ab"], 1) + total([true], 2) + small(3))
+  let rec down = (n: int): int => if n <= 0 { 0 } else { near(None, n - 1) + 1 }
+  and near = (last, n: int): int => {
+    Console.log(last)
+    down(n) + n
+  }
+  Console.log(down(2))
+  Console.log(near(Some("b"), 1) + near(Some(1.5), 0))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[]\n[]\n3\n[\"a\", \"a\"]\n[]\n[2, 2]\n4\n63\n\
+         None\nNone\n3\nSome(\"b\")\nNone\nSome(1.5)\n2\n"
+    );
+
+    // Nothing says a type that has the trait.
+    let dir = workdir("groupunknown");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"let rec count = (n: int): int => if n <= 0 { 0 } else { sum([], n - 1) }
+and sum = (xs, n: int): int => {
+  let twice = xs->Array.map(x => x + x)
+  Array.length(twice) + count(n)
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(count(2))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert_eq!(
+        stderr.replace(dir.to_str().unwrap(), "."),
+        r#"error: cannot tell which type this is
+ --> ./app.hex:1:57
+  |
+1 | let rec count = (n: int): int => if n <= 0 { 0 } else { sum([], n - 1) }
+  |                                                         ^^^ this needs a type that implements `Num`, but nothing says which
+...
+7 |   Console.log(count(2))
+  |               ----- `count` is used here
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+
+hex: could not build `./app.hex` (1 error)
+"#
+    );
+}
+
+#[test]
+fn a_function_with_a_trait_is_taken_out_of_a_record() {
+    // The compiler stopped at `x`: the record was made for `unit` too, which
+    // has no `Tag`. It has one type now, that of its first use.
+    let run = run(
+        "tagparts",
+        r#"trait Tag<'k> = { let tag: self => 'k }
+impl Tag<int> for string = { let tag = s => String.length(s) }
+impl Tag<string> for int = { let tag = n => `<${n}>` }
+type two<'f, 'n> = {f: 'f, n: 'n}
+let {f, n} = {f: x => Tag.tag(x), n: 1}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(f("abc") + n)
+  // The parts of a tuple are values of their own, which stay generic.
+  let (g, {f: h, n: none}) = (x => Tag.tag(x), {f: x => Tag.tag(x), n: None})
+  Console.log((g("a"), g(1), h(2), none == Some(1), none == Some("a")))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "4\n(1, \"<1>\", \"<2>\", false, false)\n");
+}
+
+#[test]
+fn each_copy_of_an_attribute_is_compiled_as_it_was_checked() {
+    // A type spread copies attributes, whose arguments are checked for each
+    // type. How a `try` converts its error was noted once for all of them:
+    // the `int` in a `code` was read as the `string` in a `text`, and the
+    // program crashed. So it was with `{}` and generic values taken apart.
+    // A type with another derive that has the names gets none (D472).
+    let run = run(
+        "copiednotes",
+        r#"type code = Code(int)
+type text = Text(string)
+impl From<code> for text = { let from = (Code(n)) => Text(`code ${n}`) }
+type all = {a?: int, b?: int}
+type two<'f, 'n> = {f: 'f, n: 'n}
+
+trait First = { let first: self => string }
+derive First for record = {
+  @attribute(Field)
+  let pick = (f: result<int, code> => result<int, text>): (result<int, code> => result<int, text>) => f
+  @attribute(Field)
+  let make = (f: int => all): (int => all) => f
+  @attribute(Field)
+  let of = (f: 'field => int): ('field => int) => f
+  let first = value =>
+    Fields.map(value, f => {
+      let picked = switch f.attrs.pick { | Some(g) => `${g(Error(Code(4096)))}` | None => "-" }
+      let made = switch f.attrs.make { | Some(g) => `${g(1)}` | None => "-" }
+      let given = switch f.attrs.of { | Some(g) => `${g(f.value)}` | None => "-" }
+      `${picked} ${made} ${given}`
+    })->Array.join(", ")
+}
+trait Second = { let second: self => string }
+derive Second for record = {
+  @attribute(Field)
+  let pick = (f: result<int, text> => result<int, text>): (result<int, text> => result<int, text>) => f
+  @attribute(Field)
+  let make = (f: int => unit): (int => unit) => f
+  @attribute(Field)
+  let of = (f: 'field => int): ('field => int) => f
+  let second = value =>
+    Fields.map(value, f => {
+      let picked = switch f.attrs.pick { | Some(g) => `${g(Error(Text("its own")))}` | None => "-" }
+      let made = switch f.attrs.make { | Some(g) => `${g(1)}` | None => "-" }
+      let given = switch f.attrs.of { | Some(g) => `${g(f.value)}` | None => "-" }
+      `${picked} ${made} ${given}`
+    })->Array.join(", ")
+}
+
+@deriving(First)
+type page<'a> = {
+  @pick(x => Ok(1 + try x)) @make(_ => {}) @of(x => {
+    let rec count = (n: int): int => if n <= 0 { 0 } else { walk([], n - 1) + 1 }
+    and walk = (seen, n: int): int => Array.length(seen->Array.concat(seen)) + count(n) + n
+    let {f: same, n: none} = {f: y => y, n: None}
+    let more = if same(none) == Some("a") || none == Some(2) { 100 } else { 0 }
+    count(2) + walk([same(x)], 1) + more
+  })
+  item: 'a,
+}
+@deriving(Second)
+type other = {...page<string>, left: bool}
+@deriving(First)
+type copy = {...page<string>, left: bool}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let z: other = {item: "a", left: true}
+  let y: copy = {item: "a", left: true}
+  let x: page<float> = {item: 1.5}
+  Console.log(Second.second(z))
+  Console.log(First.first(y))
+  Console.log(First.first(x))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "- - -, - - -\n\
+         Error(Text(\"code 4096\")) {a: None, b: None} 7, - - -\n\
+         Error(Text(\"code 4096\")) {a: None, b: None} 7\n"
+    );
+}
+
+#[test]
+fn a_closure_in_an_attribute_changes_what_is_around_it() {
+    // Nothing looked for closures in the arguments of an attribute: one got a
+    // copy of the variable, so this rule never failed.
+    let run = run(
+        "attributechange",
+        r#"@deriving(Validate)
+@with(o => {
+  let mut total = 0
+  o.amounts->Array.forEach(x => { total = total + x })
+  if total <= 100 { Ok() } else { Error(`${total} in all`) }
+})
+type order = {amounts: array<int>}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let say = (order: order) =>
+    Console.log(Validate.check(order)->Result.mapError(es => es->Array.map(e => e.message)))
+  say({amounts: [90, 90]})
+  say({amounts: [90, 10]})
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Error([\"180 in all\"])\nOk({amounts: [90, 10]})\n"
+    );
+
+    // One that is kept, or runs on another task, is refused as elsewhere.
+    let dir = workdir("attributekept");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"@deriving(Validate)
+type order = {
+  @with(n => {
+    let mut left = n
+    let _ = Task.both(() => left = left - 1, () => 2)
+    if left > 0 { Ok() } else { Error("none left") }
+  }) amount: int,
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Validate.check({amount: 1}))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert!(
+        stderr.contains("error: `Task.both` runs this closure on another task")
+            && stderr.contains("so it cannot change `left` here"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_attribute_is_called_however_it_is_written() {
+    // `let within = around` has no body of its own: the function itself was
+    // read as the range it gives, and a generic one was left out.
+    let run = run(
+        "attributenames",
+        r#"trait Tag<'k> = { let tag: self => 'k }
+impl Tag<int> for string = { let tag = s => String.length(s) }
+type range = {low: string, high: string}
+let around = (n: int): range => {low: `${n - 1}`, high: `${n + 1}`}
+let helper = (_: 'a): string => "made by the helper"
+// To other files, and to a derive, a value.
+opaque type rule = int => string
+
+trait Limits = { let limits: self => array<string> }
+derive Limits for record where 'field: Show = {
+  @attribute(Field)
+  let within = around
+  @attribute(Field)
+  let generic = helper
+  @attribute(Field)
+  let none: option<'field> = None
+  @attribute(Field)
+  let list: array<'field> = []
+  @attribute(Field)
+  let rule: rule = n => `rule ${n}`
+  @attribute(Field)
+  let scaled = (n: int, ~by: int=2, ~more: option<int>=?): string => `${n * by} ${more}`
+  @attribute(Field)
+  let renamed = scaled
+  @attribute(Field)
+  let tagged = (x, y) => `${Tag.tag(x) == y}`
+  let limits = value => Fields.map(value, f =>
+    `${f.name}: ${f.attrs.within->Option.map(r => r.high)} ${f.attrs.generic} ${f.attrs.none} ${f.attrs.list} ${f.attrs.rule->Option.map(g => g(4))} ${f.attrs.scaled} ${f.attrs.renamed} ${f.attrs.tagged}`)
+}
+derive Limits for variant = {
+  @attribute(Constructor)
+  let within: int => range = around
+  @attribute(Type)
+  let whole: int => range = around
+  let limits = value => Constructors.match(value, c =>
+    [self.attrs.whole, c.attrs.within]->Array.filterMap(r => r)->Array.map(r => r.low))
+}
+
+@deriving(Limits)
+type item = {
+  @within(21) @none @list @rule size: int,
+  @generic(true) @none @list @renamed(3, ~by=5) name: string,
+  @scaled(3, ~more=1) @tagged("abc", 3) left: bool,
+}
+@deriving(Limits)
+@whole(3)
+type shape = | @within(21) Size(int) | Other
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Limits.limits({size: 1, name: "a", left: true})->Array.forEach(line => Console.log(line))
+  Console.log(Limits.limits(Size(1)))
+  Console.log(Limits.limits(Other))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"size: Some("22") None Some(None) Some([]) Some("rule 4") None None None
+name: None Some("made by the helper") Some(None) Some([]) None None Some("15 None") None
+left: None None None None None Some("6 Some(1)") None Some("true")
+["2", "20"]
+["2"]
+"#
+    );
+}
+
+#[test]
+fn an_attribute_on_an_optional_field_is_of_what_it_holds() {
+    // A `box<option<string>>` was read as one whose field is an `option`,
+    // but its attribute made for the whole `option`: it read a string as one.
+    let run = run(
+        "attributeoptional",
+        r#"trait Rules = { let rules: self => string }
+derive Rules for record where 'field: Show = {
+  @attribute(Field, OptionalField)
+  let least = (n: 'field): 'field => n
+  @attribute(Field, OptionalField)
+  let twice = (f: 'field => array<'field>): ('field => array<'field>) => f
+  @attribute(Field)
+  let whole = (n: 'field): 'field => n
+  let rules = value =>
+    Fields.map(value,
+      f => `${f.name} ${f.attrs.least} ${f.attrs.twice->Option.map(g => g(f.value))} ${f.attrs.whole}`,
+      ~optional=f => `${f.name}? ${f.attrs.least} ${f.attrs.twice->Option.map(g => f.value->Option.map(g))} ${f.attrs.whole}`)
+    ->Array.join(", ")
+}
+@deriving(Rules)
+type item = {
+  @least(1) @whole(Some(4)) size: option<int>,
+  @least(2) @whole(Some(3)) n?: int,
+  @least(3) @whole(5) m: int,
+}
+@deriving(Rules)
+type box<'a> = {@twice(x => [x, x]) it: 'a}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let some: item = {size: Some(1), m: 2}
+  Console.log(Rules.rules(some))
+  Console.log(Rules.rules({it: 7}))
+  Console.log(Rules.rules({it: Some("text")}))
+  Console.log(Rules.rules({it: Some(Some([1234567888]))}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"size? Some(1) None Some(Some(4)), n? Some(2) None Some(Some(3)), m Some(3) None Some(5)
+it None Some([7, 7]) None
+it? None Some(Some(["text", "text"])) None
+it? None Some(Some([Some([1234567888]), Some([1234567888])])) None
+"#
+    );
+}
+
+#[test]
+fn an_attribute_is_code_of_the_file_that_has_it() {
+    // It was compiled as the file of the derive sees types, so an operator on
+    // an `opaque` type did not do what it does in the function beside it; and
+    // where a type of another file copied the field, it was checked as that
+    // file sees them, and refused.
+    let dir = workdir("attributecode");
+    std::fs::write(
+        dir.join("shows.hex"),
+        r#"pub trait Look = { let look: self => string }
+pub derive Look for record = {
+  @attribute(Field)
+  let show = (f: 'field => string): ('field => string) => f
+  let look = value => Fields.map(value, f => switch f.attrs.show {
+    | Some(g) => g(f.value)
+    | None => "-"
+    })->Array.join(",")
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("price.hex"),
+        r#"open Shows
+pub opaque type cents = int
+impl Show for cents = { let show = _ => "cents" }
+impl Eq for cents = { let equal = (_, _) => true }
+impl Ord for cents = { let compare = (_, _) => 0 }
+let text = (c: cents) => `${c} ${c == 4} ${c < 9} ${compare(c, 9)} ${c + 1}`
+pub let make = (n: int): cents => n
+pub let plain = () => text(make(3))
+@deriving(Look)
+pub type base = {@show(c => `${c} ${c == 4} ${c < 9} ${compare(c, 9)} ${c + 1}`) price: cents}
+"#,
+    )
+    .unwrap();
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"open Shows
+@deriving(Look)
+type line = {...Price.base, n: int}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Price.plain())
+  let base: Price.base = {price: Price.make(3)}
+  Console.log(Look.look(base))
+  let line: line = {price: Price.make(3), n: 2}
+  Console.log(Look.look(line))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let run = run_file(&dir, &file, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r"3 false true -1 4
+3 false true -1 4
+3 false true -1 4,-
+"
+    );
+}
+
+#[test]
+fn a_query_is_written_in_an_attribute_and_in_a_derive() {
+    // "`Query.filter` cannot be compiled yet". A copied attribute has a query
+    // of its own in each type.
+    let run = run(
+        "attributequery",
+        r#"@deriving(Query.Table)
+@name("items")
+type item = {@primary id: int, plain: string}
+
+type found<'a> = (Sqlite.t, 'a) => result<array<string>, Sql.sqlError>
+
+trait Look = { let look: (self, Sqlite.t) => result<string, Sql.sqlError> }
+
+derive Look for record = {
+  @attribute(Field)
+  let pick = (f: found<'field>): found<'field> => f
+  let look = (value, db) => {
+    let mut all = []
+    let _ = Fields.map(value, f => switch f.attrs.pick {
+    | Some(g) => all->Array.push(g(db, f.value))
+    | None => ()
+    })
+    let more = try db->Query.all(items->Query.filter(i => i.id > 1)->Query.map(i => i.plain))
+    let mut text = more->Array.join("+")
+    for one in all {
+      let rows = try one
+      text = `${text} ${rows->Array.join("/")}`
+    }
+    Ok(text)
+  }
+}
+
+@deriving(Look)
+type page<'a> = {
+  @pick((db, k) => db->Query.all(items->Query.filter(i => i.plain != "none")->Query.map(i => i.plain)))
+  item: 'a,
+}
+
+@deriving(Look)
+type numbers = {
+  @pick((db, k) => db->Query.all(items->Query.filter(i => i.id == k)->Query.map(i => i.plain)))
+  item: int,
+}
+
+@deriving(Look)
+type copied = {...numbers, other: bool}
+
+@deriving(Look)
+type texts = {...page<string>}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table items (id integer primary key, plain text not null)")
+  try db->Sql.executeMultiple("insert into items values (1, 'one'), (2, 'two')")
+  let x: numbers = {item: 1}
+  Console.log(Look.look(x, db))
+  let y: copied = {item: 2, other: true}
+  Console.log(Look.look(y, db))
+  let z: texts = {item: "k"}
+  Console.log(Look.look(z, db))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Ok("two one")
+Ok("two two")
+Ok("two one/two")
+"#
+    );
+}
+
+#[test]
+fn a_top_level_value_keeps_no_type_of_an_impl_or_a_derive() {
+    // The one `last` took a value of every type that the `impl` was used at,
+    // and gave it back as another.
+    let wrong = [
+        r#"trait Swap = { let swap: self => option<self> }
+impl Swap for option<'a> = {
+  let swap = value => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(value))
+    before
+  }
+}
+let use = () => (Swap.swap(Some(1)), Swap.swap(Some(["a"])))
+"#,
+        r#"trait Op = { let op: self => option<self> }
+derive Op for record = {
+  let op = value => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(value))
+    before
+  }
+}
+"#,
+        r#"@deriving(Validate)
+type box<'a> = {
+  @with(x => {
+    last->Shared.update(_ => Some([x]))
+    Ok()
+  }) item: 'a,
+}
+"#,
+        r#"trait Op = { let op: self => string }
+derive Op for record where 'field: Show = {
+  @attribute(Field)
+  let first = (n: 'field): 'field => {
+    let before = Shared.get(last)
+    last->Shared.update(_ => Some(n))
+    before ?? n
+  }
+  let op = value => Fields.map(value, f => `${f.attrs.first}`)->Array.join(",")
+}
+"#,
+    ];
+    for (i, code) in wrong.iter().enumerate() {
+        let dir = workdir(&format!("keptoutside{i}"));
+        let file = dir.join("app.hex");
+        let main = "pub let main = (_: array<string>): result<unit, Error.t> => Ok()\n";
+        std::fs::write(&file, format!("let last = Shared.make(None)\n{code}{main}")).unwrap();
+        let built = hex_build_with(&dir, &file, &[]);
+        let (_, stderr) = text(&built);
+        assert!(!built.status.success());
+        assert!(
+            stderr.contains("error: `last` cannot keep a value of the type `")
+                && stderr.contains("is another type at each use")
+                && stderr.contains("(1 error)"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_fold_over_fields_leaves_its_start_alone() {
+    // `mut acc` was the start itself for the first field: a variable of the
+    // derive changed with it, to another value of the type that asks.
+    let run = run(
+        "foldstart",
+        r#"trait Names = { let names: (self, array<string>) => array<array<string>> }
+derive Names for record = {
+  let names = (value, start) => {
+    let out = Fields.fold(value, start, (mut acc, f) => {
+      acc->Array.push(f.name)
+      acc
+    })
+    let more = Fields.fold(value, start, (mut acc, f) => {
+      if f.index == 0 { return [f.name] }
+      acc->Array.push(`${f.index}`)
+      acc
+    })
+    [start, out, more]
+  }
+}
+trait Tell = { let tell: self => string }
+impl Tell for int = { let tell = n => `${n}` }
+impl Tell for string = { let tell = s => s }
+trait Walk = { let walk: (self, self) => array<string> }
+derive Walk for variant where 'field: Tell = {
+  let walk = (value, other) => {
+    let mut seen = []
+    let _ = Constructors.match(value, c =>
+      Fields.fold(c, value, (mut acc, f) => {
+        acc = other
+        seen->Array.push(Tell.tell(f.value))
+        acc
+      }))
+    seen
+  }
+}
+@deriving(Names)
+type user = {id: int, name: string, tags: array<string>}
+@deriving(Walk)
+type t = A(int, int) | B(string, string)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let base = ["base"]
+  Console.log(Names.names({id: 1, name: "a", tags: []}, base))
+  Console.log(base)
+  let (a, b) = (A(1, 2), B("one that is long enough", "another that is long enough"))
+  Console.log((Walk.walk(a, b), Walk.walk(b, a)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        (run.stderr.as_str(), run.stdout.as_str()),
+        (
+            "",
+            "[[\"base\"], [\"base\", \"id\", \"name\", \"tags\"], [\"id\", \"1\", \"2\"]]\n\
+             [\"base\"]\n\
+             ([\"1\", \"2\"], [\"one that is long enough\", \"another that is long enough\"])\n"
+        )
+    );
+}
+
+#[test]
+fn a_type_may_be_taken_to_itself() {
+    // `f` asks for `'a: Into<'a>`: the `'a` in the argument was asked for
+    // the same again, without end, and `(int, int)` then had no `Into`, or
+    // its `int` no `Zero`.
+    let source = r#"trait Zero = { let zero: () => self }
+trait Into<'k> = { let into: self => 'k }
+impl Zero for int = { let zero = () => 1 }
+impl Zero for ('a, 'a) where 'a: Zero = { let zero = () => (Zero.zero(), Zero.zero()) }
+impl Into<('b, 'a)> for ('a, 'b) = { let into = ((a, b)) => (b, a) }
+impl Into<option<string>> for option<int> = { let into = o => o->Option.map(n => `${n}`) }
+let same = (_: 'z, x: 'z): 'z => x
+let f = x => (x, Into.into(x) == x)
+let both = x => (Into.into(same(x, Zero.zero())), Into.into(Into.into(x)) == x)
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(f((9, 7)))
+  Console.log(f((("a", 1), ("a", 1))))
+  Console.log(both((9, 7)))
+  LAST
+  Ok()
+}
+"#;
+    let run = run("into-itself", &source.replace("LAST", ""), &[]);
+    assert_eq!(
+        (run.stdout.as_str(), run.stderr.as_str()),
+        (
+            "((9, 7), false)\n(((\"a\", 1), (\"a\", 1)), true)\n((1, 1), true)\n",
+            ""
+        )
+    );
+    let dir = workdir("into-another");
+    let wrong = [
+        (
+            "Console.log(f((9, \"a\")))",
+            "`(int, string)` implements `Into<(string, int)>`, and this needs `Into<(int, string)>`",
+        ),
+        (
+            "Console.log(f(Some(1)))",
+            "`option<int>` implements `Into<option<string>>`, and this needs `Into<option<int>>`",
+        ),
+    ];
+    for (last, ty) in wrong {
+        let file = dir.join("app.hex");
+        std::fs::write(&file, source.replace("LAST", last)).unwrap();
+        let (_, stderr) = text(&hex_build_with(&dir, &file, &[]));
+        assert!(
+            stderr.contains(ty) && stderr.contains("(1 error)"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn what_a_trait_gives_may_be_kept_as_one_type() {
+    // `keep` takes every type that has a `Conv` to what `last` keeps, which
+    // its uses decide.
+    let code = r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for string = { let conv = s => String.length(s) }
+impl Conv<int> for bool = { let conv = b => if b { 1 } else { 0 } }
+impl Conv<array<string>> for int = { let conv = n => [`<${n}>`] }
+
+let last = Shared.make(None)
+
+let keep = x => {
+  let found = Conv.conv(x)
+  last->Shared.update(_ => Some(found))
+}
+
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  keep("abc")
+  Console.log(Shared.get(last))
+  keep(OTHER)
+  Console.log(Shared.get(last))
+  Ok()
+}
+"#;
+    let dir = workdir("keptargument");
+    let file = dir.join("app.hex");
+    std::fs::write(&file, code.replace("OTHER", "true")).unwrap();
+    assert_eq!(build_and_run(&dir, "app.hex"), "Some(3)\nSome(1)\n");
+    std::fs::write(&file, code.replace("OTHER", "5")).unwrap();
+    let (_, stderr) = text(&hex_build_with(&dir, &file, &[]));
+    assert!(
+        stderr.contains("`int` implements `Conv<array<string>>`, and this needs `Conv<int>`")
+            && stderr.contains("(1 error)"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn what_an_option_in_a_generic_field_holds_may_lack_a_trait() {
+    let dir = workdir("optionlacks");
+    let file = dir.join("app.hex");
+    std::fs::write(
+        &file,
+        r#"trait Tag = { let tag: self => string }
+impl Tag for option<int> = { let tag = _ => "option int" }
+impl Tag for bool = { let tag = _ => "bool" }
+trait Op = { let op: self => string }
+derive Op for record where 'field: Tag = {
+  let op = value => Fields.map(value, f => Tag.tag(f.value),
+    ~optional=f => switch f.value { | Some(x) => Tag.tag(x) | None => "-" })->Array.join(", ")
+}
+@deriving(Op)
+type box<'a> = {item: 'a}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(Op.op({item: true}))
+  Console.log(Op.op({item: Some(3)}))
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let built = hex_build_with(&dir, &file, &[]);
+    let (_, stderr) = text(&built);
+    assert!(!built.status.success());
+    assert!(
+        stderr.contains("error: a type here lacks a trait that it needs")
+            && stderr.contains("`int` does not implement `Tag`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_try_gives_an_error_stored_as_a_number() {
+    // An `opaque` type of a number with an `impl From` is what `try` turns
+    // an error into: the number was taken for an object.
+    let shapes = run(
+        "tryshapes",
+        r#"module Code = {
+  pub opaque type t = int
+  pub impl From<string> for t = { let from = s => String.length(s) + 1000 }
+  pub let get = (c: t): string => `${c}`
+}
+module Big = {
+  pub opaque type t = i128
+  pub impl From<string> for t = { let from = _ => 170141183460469231731687303715884105727i128 }
+  pub let get = (c: t): string => `${c}`
+}
+module Half = {
+  pub opaque type t = f32
+  pub impl From<string> for t = { let from = _ => 1.5f32 }
+  pub let get = (c: t): string => `${c}`
+}
+module Flag = {
+  pub opaque type t = bool
+  pub impl From<string> for t = { let from = s => s == "too big" }
+  pub let get = (c: t): string => `${c}`
+}
+module None = {
+  pub opaque type t = unit
+  pub impl From<string> for t = { let from = _ => () }
+  pub let get = (c: t): string => `${c}`
+}
+module Text = {
+  pub opaque type t = string
+  pub impl From<string> for t = { let from = s => `it is ${s}` }
+  pub let get = (c: t): string => c
+}
+let small = (n: int): result<int, string> => if n > 2 { Error("too big") } else { Ok(n) }
+let a = (n: int): result<int, Code.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let b = (n: int): result<i128, Big.t> => {
+  let v = try small(n)
+  Ok(if v > 0 { 1i128 } else { 0i128 })
+}
+let c = (n: int): result<unit, Half.t> => {
+  let _ = try small(n)
+  Ok()
+}
+let d = (n: int): result<string, Flag.t> => {
+  let v = try small(n)
+  Ok(`${v}`)
+}
+let e = (n: int): result<int, None.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let f = (n: int): result<int, Text.t> => {
+  let v = try small(n)
+  Ok(v + 1)
+}
+let say = (r: result<'a, 'e>, get: 'e => string): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `${v}`
+  | Error(e) => get(e)
+  }
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for n in 2 to 3 {
+    Console.log(`${say(a(n), Code.get)} ${say(b(n), Big.get)} ${say(c(n), Half.get)}`)
+    Console.log(`${say(d(n), Flag.get)} ${say(e(n), None.get)} ${say(f(n), Text.get)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(shapes.status, 0, "{}", shapes.stderr);
+    assert_eq!(
+        shapes.stdout,
+        "3 1 ()\n2 3 3\n\
+         1007 170141183460469231731687303715884105727 1.5\ntrue () it is too big\n"
+    );
+}
+
+#[test]
+fn a_result_thrown_away_is_told_in_the_file_that_knows_it() {
+    // What `g` gives is known after the line that drops it, and is a
+    // `result` only in `Kept.hex`, which is not the last file.
+    let dir = workdir("droppedresult");
+    std::fs::write(
+        dir.join("Kept.hex"),
+        r#"pub opaque type t = result<int, string>
+pub let make = (): t => Error("lost")
+pub let run = () => {
+  let call = g => {
+    g()
+    let _ = [g, make]
+    1
+  }
+  call(make)
+}
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let call = g => {
+    g()
+    let _ = [g, Kept.make]
+    2
+  }
+  Console.log(`${Kept.run()} ${call(Kept.make)}`)
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let built = hex_build_with(&dir, &main, &[]);
+    let (_, said) = text(&built);
+    assert_eq!(built.status.code(), Some(1), "{said}");
+    assert_eq!(said.matches("error: unused `result`").count(), 1, "{said}");
+    assert!(said.contains("Kept.hex:5:5"), "{said}");
+}
+
+#[test]
+fn a_type_variable_behind_an_alias_has_the_operators_of_its_type() {
+    // Attack round 16: `b + b` for a `box<'a>` is the `+` of `'a`, and was
+    // the one of `string` where `'a` is another `opaque` type of the file.
+    // And what `@noShow` hides was shown by the `impl` of the type behind.
+    let dir = workdir("variablebehind");
+    std::fs::write(
+        dir.join("Money.hex"),
+        r#"pub opaque type t = string
+impl Num for t = {
+  let add = (x, y) => `<${x}+${y}>`
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => `-${x}`
+}
+impl Eq for t = { let equal = (_, _) => true }
+impl Ord for t = { let compare = (_, _) => 0 }
+impl Hash for t = { let hash = _ => 7 }
+impl Show for t = { let show = x => `t:${x}` }
+pub let make = (s: string): t => s
+pub let text = (v: t): string => v
+pub opaque type box<'a> = 'a
+pub opaque type big<'a> = box<'a>
+@noShow
+pub opaque type dark<'a> = 'a
+pub type person = {name: string}
+impl Show for person = { let show = p => p.name }
+@noShow
+pub opaque type secret = person
+pub let box = (a: 'a): box<'a> => a
+pub let big = (a: 'a): big<'a> => a
+pub let dark = (a: 'a): dark<'a> => a
+pub let secret = (name: string): secret => {name: name}
+pub let twice = (b: box<'a>): 'a where 'a: Num => b + b
+pub let less = (b: big<'a>): 'a where 'a: Num => -(b + b)
+pub let alike = (a: box<'a>, b: big<'a>): (bool, bool, int, bool, string, bool)
+  where 'a: Ord, 'a: Hash, 'a: Show =>
+  (a == b, a < b, compare(a, b), hash(a) == hash(b), `${a} ${b}`, [a] == [b])
+pub let values = (a: big<'a>, b: big<'a>): (int, bool) where 'a: Ord, 'a: Hash => {
+  let c = compare
+  let h = hash
+  (c(a, b), h(a) == h(b))
+}
+pub let same = (a: t, b: t): (bool, int, string) => (a == b, compare(a, b), `${a}`)
+pub let hidden = (a: dark<'a>, b: secret): string where 'a: Show => `${a} ${[a]} ${b} ${[b]}`
+pub let failed = (r: result<int, 'e>): result<int, Error.t> where 'e: Show => Ok(try r)
+pub let own = (r: result<int, t>): result<int, Error.t> => Ok(try r)
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"type held = {at: Money.secret}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (a, b) = (Money.make("a"), Money.make("b"))
+  Console.log(Money.text(Money.twice(Money.box(a))))
+  Console.log(Money.text(Money.less(Money.big(a))))
+  Console.log(Money.twice(Money.box(21)))
+  Console.log(Money.alike(Money.box(a), Money.big(b)))
+  Console.log(Money.alike(Money.box(1.5), Money.big(2.5)))
+  Console.log(Money.values(Money.big(a), Money.big(b)))
+  Console.log(Money.values(Money.big("a"), Money.big("b")))
+  Console.log(Money.same(a, b))
+  let s = Money.secret("Ana")
+  Console.log(Money.hidden(Money.dark(a), s))
+  Console.log(`${Money.dark(a)} ${[Money.dark(a)]} ${s} ${[s]} ${Some({at: s})}`)
+  Console.log(s)
+  Console.log(Money.failed(Error(a)))
+  Console.log(Money.own(Error(a)))
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+<a+a>
+-<a+a>
+42
+(true, false, 0, true, "t:a t:b", true)
+(false, true, -1, false, "1.5 2.5", false)
+(0, true)
+(-1, false)
+(false, -1, "a")
+<hidden> [<hidden>] <hidden> [<hidden>]
+<hidden> [<hidden>] <hidden> [<hidden>] Some({at: <hidden>})
+<hidden>
+Error(t:a)
+Error(t:a)
+"#);
+}
+
+#[test]
+fn a_module_named_array_is_not_the_core_one() {
+    // Attack round 17: a call of `Array.unsafeGet` counted as one that calls
+    // nothing, by its text, so the update was done as an atomic addition of
+    // what it gave before: other tasks' updates were lost.
+    let program = r#"module Array = {
+  pub let unsafeGet = (c: Shared.t<int>, by: int): int => {
+    let now = Shared.get(c)
+    let mut x = 0
+    for i in 0 to 5000 { x = (x * 31 + i) % 1000003 }
+    if x == -1 { 0 } else { now + by }
+  }
+}
+let cell = Shared.make(1)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let double = () => for _ in 1 to 10 {
+    let _ = cell->Shared.update(n => n + Array.unsafeGet(cell, 0))
+  }
+  Task.scope(s => {
+    for _ in 1 to 4 { s->Task.spawn(double) }
+  })
+  Console.log(Shared.get(cell))
+  Ok()
+}
+"#;
+    let run = run_with_env("ownarray", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "1099511627776\n");
+}
+
+#[test]
+fn an_impl_is_chosen_by_the_only_argument_that_has_one() {
+    // Attack round 17: two `impl`s fit `~x` until `~y` says what `'k` is.
+    // The type checker went by the order of the call, and the code that was
+    // made by that of the function's type: a right program was refused.
+    let program = r#"trait Conv<'k> = { let conv: self => 'k }
+trait Give<'k> = { let give: self => 'k }
+opaque type t = string
+impl Conv<int> for ('a, 'a) = {let conv = _ => 4096}
+impl Conv<string> for (t, string) = {let conv = ((_, b)) => b}
+impl Give<int> for bool = {let give = _ => 77}
+let both = (~x, ~y) => {
+  let a = Conv.conv(x)
+  let b = Give.give(y)
+  `${[a, b]}`
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let v: t = "abc"
+  Console.log(both(~y=true, ~x=(v, "def")))
+  Ok()
+}
+"#;
+    let run = run_with_env("onlyimpl", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "[4096, 77]\n");
+}
+
+#[test]
+fn an_impl_is_chosen_by_what_is_known_of_its_argument() {
+    // Attack round 18: `From.from([])` says that it takes an array and no
+    // more, which leaves one `impl`. The type checker took that one, and the
+    // code that was made the first of all.
+    let program = r#"type err = {text: string}
+impl From<string> for err = { let from = s => {text: `string ${s}`} }
+impl From<option<int>> for err = { let from = o => {text: `option ${o}`} }
+impl From<array<int>> for err = { let from = xs => {text: `ints ${xs}`} }
+let empty = () => From.from([])
+let none = () => From.from(None)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let a: err = empty()
+  let b: err = none()
+  Console.log(`${a.text}, ${b.text}`)
+  Ok()
+}
+"#;
+    let run = run_with_env("partlyknown", program, &[], &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""));
+    assert_eq!(run.stdout, "ints [], option None\n");
+}
+
+#[test]
+fn code_in_the_file_of_a_type_sees_it_as_the_file_does() {
+    // Attack round 17: `let _` at the top of a file took the `impl`s of the
+    // `opaque` type, as code of another file does. And generic code in the
+    // file of a `@noShow` type hid what its own `impl Show` shows.
+    let dir = workdir("codeinthefile");
+    std::fs::write(
+        dir.join("Money.hex"),
+        r#"pub opaque type t = int
+impl Eq for t = { let equal = (_, _) => true }
+impl Num for t = {
+  let add = (x, _) => x
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => x
+}
+impl Show for t = { let show = _ => "own" }
+let a: t = 1
+let b: t = 2
+let shown = `${a} ${a == b} ${a + b}`
+let _ = Console.log(`named ${shown}`)
+let _ = Console.log(`under ${a} ${a == b} ${a + b}`)
+let (_, _) = (Console.log(`pair ${a} ${a == b} ${a + b}`), 1)
+pub let used = 1
+"#,
+    )
+    .expect("a file");
+    std::fs::write(
+        dir.join("Secret.hex"),
+        r#"@noShow
+pub opaque type t = int
+impl Show for t = { let show = _ => "own" }
+@noShow
+pub opaque type plain = int
+@noShow
+pub opaque type nothing = unit
+pub let make = (n: int): t => n
+pub let plain = (n: int): plain => n
+pub let nothing: nothing = ()
+pub let shown = x => `${x} ${[x]}`
+pub let here = (x: t): string => `${x} ${[x]}`
+"#,
+    )
+    .expect("a file");
+    let main = dir.join("main.hex");
+    std::fs::write(
+        &main,
+        r#"let shown = x => `${x} ${[x]}`
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Money.used)
+  let (s, p) = (Secret.make(1), Secret.plain(2))
+  Console.log(`${shown(s)} ${Secret.shown(s)} ${Secret.here(s)}`)
+  Console.log(`${shown(p)} ${Secret.shown(p)}`)
+  Console.log(`${Some(Secret.nothing)} ${Some()}`)
+  Ok()
+}
+"#,
+    )
+    .expect("a file");
+    let run = run_file(&dir, &main, &[]);
+    assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout, @r#"
+named 1 false 3
+under 1 false 3
+pair 1 false 3
+1
+own [own] own [own] <hidden> [own]
+<hidden> [<hidden>] <hidden> [<hidden>]
+Some(<hidden>) Some()
+"#);
+}
+
+#[test]
+fn a_panic_in_an_operator_used_as_a_value_names_its_place() {
+    // Attack round 17: the second `Num.divide` named the place of the first.
+    let program = r#"let apply = (f: (int, int) => int, a: int, b: int): int => f(a, b)
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(apply(Num.divide, 6, 3))
+  Console.log(
+    apply(Num.divide, 6, 0),
+  )
+  Ok()
+}
+"#;
+    let run = run_with_env("placeofvalue", program, &[], &[]);
+    assert_eq!((run.status, run.stdout.as_str()), (101, "2\n"));
+    assert!(run.stderr.contains(":5:11"), "{}", run.stderr);
+}
+
+#[test]
+fn a_variable_taken_apart_and_then_set_in_a_branch_is_released_as_what_it_is() {
+    // Attack round 18: a variable whose constructor a `try` or a `switch` had
+    // found kept that constructor after a branch, a loop or a block set it to
+    // another: its fields were released as the old one's, and a small object's
+    // memory was used for a big one.
+    let program = r#"type t = Big(int, string, int, string) | Small(int)
+let show = (r: result<string, int>): string => switch r {
+| Ok(s) => s
+| Error(n) => `error ${n}`
+}
+let tried = (again: bool, n: int): result<string, int> => {
+  let mut r: result<string, int> = Ok(`the text number ${n}`)
+  let text = try r
+  if again {
+    r = Error(n)
+  }
+  Console.log(show(r))
+  Ok(text)
+}
+let looped = (n: int): result<string, int> => {
+  let mut r: result<string, int> = Ok(`the text number ${n}`)
+  let Ok(text) = r else {
+    return Ok("none")
+  }
+  for i in 1 to 3 {
+    if i > 1 { r = Error(n * i) }
+  }
+  Console.log(show(r))
+  Ok(text)
+}
+let refused = (n: int): result<int, string> =>
+  if n > 1 { Error(`step ${n} failed with a long text`) } else { Ok(n) }
+let filled = (n: int): result<int, string> => {
+  let mut last = refused(0)
+  let first = try last
+  if n > 1 {
+    last = refused(n)
+  }
+  switch last {
+  | Ok(k) => Ok(k + first)
+  | Error(_) => Ok(-1)
+  }
+}
+let sum = (x: t): int => switch x {
+| Big(a, b, c, d) => a + String.length(b) + c + String.length(d)
+| Small(a) => a
+}
+let make = (i: int, again: bool): t => {
+  let mut x = if i >= 0 { Big(i, `a long text of ${i}`, 3, "four") } else { Small(i) }
+  switch x {
+  | Big(a, _, _, _) => {
+      switch again {
+      | true if a > 0 => x = Small(a)
+      | _ => ()
+      }
+      let s = sum(x)
+      Big(s, `${s} is what is in this`, s, "s")
+    }
+  | Small(_) => Small(0)
+  }
+}
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  Console.log(show(tried(false, 4096)))
+  Console.log(show(tried(true, 4096)))
+  Console.log(show(looped(4096)))
+  Console.log(`${filled(1)} ${filled(2)}`)
+  let mut all: array<t> = []
+  for i in 101 to 300 {
+    all->Array.push(Small(i))
+    all->Array.push(make(i, i % 2 == 0))
+  }
+  let mut wrong = 0
+  for i in 101 to 300 {
+    let small = all->Array.unsafeGet(2 * (i - 101))
+    let big = all->Array.unsafeGet(2 * (i - 101) + 1)
+    let s = if i % 2 == 0 { i } else { i + 25 }
+    if sum(small) != i || sum(big) != 2 * s + 23 { wrong = wrong + 1 }
+  }
+  Console.log(`${wrong} wrong`)
+  Ok()
+}
+"#;
+    let run = run_with_env("setinabranch", program, &[], &[("HEX_LEAK_CHECK", "1")]);
+    let expected = "the text number 4096\nthe text number 4096\nerror 4096\n\
+                    the text number 4096\nerror 12288\nthe text number 4096\n\
+                    Ok(0) Ok(-1)\n0 wrong\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str()),
+        (0, expected),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_form_that_is_cut_or_read_late_loses_nothing() {
+    // Attack round 22 (D477): a multipart body of which a part came was read
+    // as an empty one, without a word, by the reader and by each one after
+    // it; and the temporary file of a form read after the answer stayed.
+    use std::io::{Read, Write};
+    let tmp = workdir("cutform_tmp");
+    let served = Served::start_with(
+        "cutform",
+        r#"let size = (req: Http.request): int => Bytes.length(Http.Request.bytes(req))
+let app = (tx: Channel.sender<Http.request>) =>
+  Http.router()
+  ->Http.post("/cut", req => {
+    Console.log(`cut: read ${size(req)} bytes`)
+    Ok(Http.text("saved"))
+  })
+  ->Http.post("/slow", req => {
+    let (limited, whole) = Task.both(
+      () => Task.timeout(~ms=200, () => size(req)),
+      () => {
+        Task.sleep(~ms=20)
+        size(req)
+      },
+    )
+    Ok(Http.text(`${limited} ${whole} ${size(req)}`))
+  })
+  ->Http.post("/later", req => {
+    let n = size(req)
+    tx->Channel.send(req)
+    Ok(Http.text(`${n}`))
+  })
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let (tx, rx) = Channel.bounded(10)
+  try Task.scope(s => {
+    s->Task.spawn(() => switch rx->Channel.receive {
+    | Some(req) => {
+        Task.sleep(~ms=100)
+        let form = Http.Request.formData(req)
+        Console.log(`later: ${form->Result.map(f => Form.files(f)->Array.map(x => x.size))}`)
+      }
+    | None => ()
+    })
+    Http.serve(app(tx), ~port)
+  })
+  Ok()
+}
+"#,
+        &[("TMPDIR", tmp.to_str().unwrap())],
+    );
+    let form = multipart(&[("docs", Some(("a", "a/b")), &vec![b'a'; 100_000])]);
+    let head = |path: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+             content-type: multipart/form-data; boundary=XyZ\r\ncontent-length: {}\r\n\r\n",
+            form.len()
+        )
+    };
+    // The client goes in the middle, and one whose rest comes after the time
+    // limit of one of two readers.
+    let half = form.len() / 2;
+    let mut cut = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+    cut.write_all(head("/cut").as_bytes()).unwrap();
+    cut.write_all(&form[..half]).unwrap();
+    drop(cut);
+    let mut slow = std::net::TcpStream::connect(("127.0.0.1", served.port)).unwrap();
+    slow.write_all(head("/slow").as_bytes()).unwrap();
+    slow.write_all(&form[..half]).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    slow.write_all(&form[half..]).unwrap();
+    let mut answer = String::new();
+    slow.read_to_string(&mut answer).unwrap();
+    let n = form.len();
+    assert!(
+        answer.ends_with(&format!("\r\n\r\nError(Timeout) {n} {n}")),
+        "{answer}"
+    );
+    let later = posted("/later", "multipart/form-data; boundary=XyZ", &form);
+    assert!(exchange(served.port, &later).ends_with(&format!("\n\n{n}")));
+    std::thread::sleep(Duration::from_millis(500));
+    let run = served.stop();
+    assert_eq!(run.stdout, "later: Ok([100000])\n", "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("request panicked").count(),
+        1,
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("the client went away before"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_lives_through_how_it_is_started() {
+    // Attack round 22 (D477): arguments that are not UTF-8 were strings read
+    // past their end; what was printed without a standard output went into the
+    // first file opened; a file that may not grow, and a pipe whose reader has
+    // gone, ended the program, and so did the first wait of one that has all
+    // the files open that it may.
+    use std::os::unix::ffi::OsStrExt;
+    let dir = workdir("started");
+    let file = dir.join("started.hex");
+    let source = r#"let write = (path: string, first: string, rest: string): unit =>
+  switch Fs.openFile(path, ~mode=Write) {
+  | Ok(f) => {
+      let one = File.write(f, first)
+      Console.log("printed")
+      Console.error("an error")
+      Task.sleep(~ms=300)
+      Console.error(`${one} ${File.write(f, rest)}`)
+    }
+  | Error(e) => Console.error(`${e}`)
+  }
+let openAll = (): int => {
+  let mut held: array<Fs.file> = []
+  let mut more = true
+  while more {
+    switch Fs.openFile("/etc/hosts") {
+    | Ok(f) => held->Array.push(f)
+    | Error(_) => more = false
+    }
+  }
+  Task.sleep(~ms=1)
+  Array.length(held)
+}
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let path = args->Array.at(1)->Option.getOr("")
+  switch args->Array.at(0)->Option.getOr("") {
+  | "write" => write(path, "one\n", "two\n")
+  | "large" => write(path, "one\n", String.repeat("x", 2_000_000))
+  | "open" => Console.log(openAll() > 10)
+  | other => Console.log((other, String.toUpperCase(other), String.length(other)))
+  }
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    // Started by a shell, after `before`.
+    let sh = |before: &str, args: &str| {
+        let run = Command::new("sh")
+            .args(["-c", &format!("{before} exec ./started {args}")])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&run);
+        (run.status.code(), stdout, stderr)
+    };
+    for (bytes, printed) in [
+        (&b"caf\xe9"[..], "(\"caf\u{fffd}\", \"CAF\u{fffd}\", 6)\n"),
+        (&b"\xf0"[..], "(\"\u{fffd}\", \"\u{fffd}\", 3)\n"),
+    ] {
+        let run = Command::new(dir.join("started"))
+            .arg(std::ffi::OsStr::from_bytes(bytes))
+            .output()
+            .unwrap();
+        assert_eq!(text(&run), (printed.to_string(), String::new()));
+    }
+    let (status, _, stderr) = sh("exec 0<&- 1>&-;", "write data");
+    assert_eq!(
+        (status, stderr.as_str()),
+        (Some(0), "an error\nOk() Ok()\n")
+    );
+    let (status, stdout, _) = sh("exec 0<&- 2>&-;", "write more");
+    assert_eq!((status, stdout.as_str()), (Some(0), "printed\n"));
+    for name in ["data", "more"] {
+        let written = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert_eq!(written, "one\ntwo\n");
+    }
+    let (status, stdout, stderr) = sh("ulimit -f 100;", "large large");
+    assert_eq!(
+        (status, stdout.as_str()),
+        (Some(0), "printed\n"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("File too large"), "{stderr}");
+    let (status, stdout, stderr) = sh("ulimit -n 64;", "open");
+    assert_eq!((status, stdout.as_str()), (Some(0), "true\n"), "{stderr}");
+    // `head` takes the first line and goes.
+    let (status, stdout, stderr) = sh("mkfifo pipe && { head -n 1 pipe & };", "write pipe");
+    assert_eq!(status, Some(0), "{stdout}{stderr}");
+    assert!(stderr.contains("Broken pipe"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_server_goes_on_after_what_clients_do() {
+    // Attack round 23 (D479). Each connection that its client had reset
+    // before it was accepted held up a server on macOS for a second, and a
+    // stopping one closed those behind it. `formData` after a `bytes` that
+    // the body was too large for lost the beginning of the form. And the
+    // time to read an urlencoded form, or to check a long list, grew with
+    // the square of its length: 200 KB took 44 s.
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    let source = r#"@deriving(Json, Validate)
+type item = {@min(1) n: int}
+
+@deriving(Json, Validate)
+type order = {@nested items: array<item>}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let app = Http.router()
+    ->Http.get("/hi", _ => Ok(Http.text("hi")))
+    ->Http.post("/fields", req => {
+      let form = try req->Http.Request.formData
+      Ok(Http.text(`${Array.length(Form.entries(form))} fields`))
+    })
+    ->Http.post("/form", req => {
+      let first = Task.isolate(() => Http.Request.bytes(req))->Result.isOk
+      let form = try req->Http.Request.formData
+      let files = Form.files(form)->Array.map(f => (f.name, f.size))
+      Ok(Http.text(`${first} ${Form.entries(form)} ${files}`))
+    })
+    ->Http.post("/orders", req => {
+      let order: order = try req->Http.Request.jsonAs
+      switch Validate.check(order) {
+      | Ok(_) => Ok(Http.text("ok"))
+      | Error(errors) => Ok(Http.text(`${Array.length(errors)} errors`))
+      }
+    })
+  try Http.serve(app, ~port)->Error.context("serving")
+  Ok()
+}
+"#;
+    let server = Served::start("clientsdo", source);
+    let port = server.port;
+    let connect = || std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let reset = || {
+        let stream = connect();
+        let linger = libc::linger {
+            l_onoff: 1,
+            l_linger: 0,
+        };
+        // SAFETY: the descriptor is open, and the value is a `linger`.
+        let set = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&raw const linger).cast(),
+                size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0);
+    };
+    let post = |path: &str, kind: &str, body: &[u8]| {
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {kind}\r\n\
+             content-length: {}\r\n\r\n",
+            body.len()
+        );
+        let answer = exchange(port, &[head.as_bytes(), body].concat());
+        answer.rsplit("\n\n").next().unwrap().to_string()
+    };
+
+    let start = Instant::now();
+    for _ in 0..30 {
+        reset();
+    }
+    let hi = "GET /hi HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
+    let answer = exchange(port, hi.as_bytes());
+    assert!(answer.ends_with("\n\nhi"), "{answer}");
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+
+    let part = |head: &str, data: Vec<u8>| {
+        let head = format!("--x\r\ncontent-disposition: form-data; {head}\r\n\r\n");
+        [head.as_bytes(), &data, b"\r\n"].concat()
+    };
+    let body = [
+        part("name=\"owner\"", b"ann".to_vec()),
+        part("name=\"a\"; filename=\"a.bin\"", vec![b'a'; 1_200_000]),
+        part("name=\"b\"; filename=\"b.bin\"", vec![b'b'; 300_000]),
+        part("name=\"last\"", b"1".to_vec()),
+        b"--x--\r\n".to_vec(),
+    ]
+    .concat();
+    assert_eq!(
+        post("/form", "multipart/form-data; boundary=x", &body),
+        r#"false [("owner", "ann"), ("last", "1")] [("a", 1200000), ("b", 300000)]"#
+    );
+
+    let start = Instant::now();
+    let fields = "a&".repeat(200_000);
+    let form = "application/x-www-form-urlencoded";
+    assert_eq!(post("/fields", form, fields.as_bytes()), "200000 fields");
+    let items = vec![r#"{"n":0}"#; 50_000].join(",");
+    let order = format!(r#"{{"items":[{items}]}}"#);
+    let checked = post("/orders", "application/json", order.as_bytes());
+    assert_eq!(checked, "50000 errors");
+    // By the square, minutes.
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(40), "{took:?}");
+
+    // Those behind connections that were reset are answered at a stop.
+    for _ in 0..10 {
+        reset();
+    }
+    let mut clients: Vec<_> = (0..5).map(|_| connect()).collect();
+    for client in &mut clients {
+        client
+            .write_all(b"GET /hi HTTP/1.1\r\nhost: x\r\n\r\n")
+            .unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    let run = server.stop();
+    for client in &mut clients {
+        let mut all = Vec::new();
+        let _ = client.read_to_end(&mut all);
+        assert!(all.starts_with(b"HTTP/1.1 200 OK"));
+    }
+    assert_eq!(run.status, 0, "{}", run.stderr);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_copy_goes_around_named_pipes() {
+    // Attack round 23 (D479): `Fs.copy` to a pipe whose reader had gone
+    // ended the program with SIGPIPE, and a copy of a folder with a pipe
+    // waited for a writer for ever.
+    let dir = workdir("copypipes");
+    let file = dir.join("copies.hex");
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let dir = args->Array.unsafeGet(0)
+  let told = (r: result<unit, Fs.fsError>): string =>
+    switch r {
+    | Ok() => "ok"
+    | Error(Other(e)) => e->String.split("/")->Array.at(-1)->Option.getOr("")
+    | Error(e) => `${e}`
+    }
+  Console.log(told(Fs.copy(`${dir}/from`, `${dir}/to`)))
+  Console.log(told(Fs.copy(`${dir}/from/pipe`, `${dir}/one`)))
+  try Fs.writeText(`${dir}/big`, String.repeat("0123456789", 200_000))
+  Console.log(told(Fs.copy(`${dir}/big`, `${dir}/from/pipe`)))
+  Console.log(told(Fs.copy(`${dir}/big`, `${dir}/copy`)))
+  Console.log((try Fs.readText(`${dir}/copy`))->String.length)
+  Ok()
+}
+"#;
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    std::fs::create_dir(dir.join("from")).unwrap();
+    let pipe = dir.join("from/pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    // Takes a little of what comes, and goes.
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut some = [0; 10];
+        let _ = std::fs::File::open(pipe).and_then(|mut pipe| pipe.read(&mut some));
+    });
+    let ran = Command::new(dir.join("copies")).arg(&dir).output().unwrap();
+    reader.join().unwrap();
+    assert_eq!(
+        (ran.status.code(), &*text(&ran).0),
+        (
+            Some(0),
+            "pipe: cannot copy a named pipe\npipe: cannot copy a named pipe\n\
+             pipe: Broken pipe\nok\n2000000\n"
+        ),
+        "{}",
+        text(&ran).1
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

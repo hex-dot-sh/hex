@@ -37,6 +37,7 @@ let bindRaw: (socket, string, int) => unit
 let sendRaw: (socket, bytes, string, int) => unit
 let receiveRaw: socket => bytes
 let senderHost: () => string
+let senderFamily: () => int
 let senderPort: () => int
 let boundHost: socket => string
 let boundPort: socket => int
@@ -89,7 +90,7 @@ pub let bind = (
 }
 
 /**
-`send(s, msg, ~port, ~address=?)` sends `msg` as one datagram to `address` (the loopback address without it) and `port`.
+`send(s, msg, ~port, ~address=?)` sends `msg` as one datagram to `address` (the loopback address without it) and `port`. Many tasks may send on one socket at once; one at a time receives.
 
 ## Examples
 
@@ -152,20 +153,14 @@ pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
   let code = status()
   let host = senderHost()
   let port = senderPort()
-  if cancelled() { stop() }
-  if code != 0 { return Error(Net.failure(code, problem())) }
-  let from = Net.addressOf(host, port)
-  Ok(
-    (
-      msg,
-      {
-        address: from.address,
-        family: from.family,
-        port,
-        size: Bytes.length(msg),
-      },
-    ),
-  )
+  let family = senderFamily()
+  // A cancelled task stops here only without a datagram, which nothing would
+  // give again; nor does it call a function with one, where it could stop.
+  if code != 0 {
+    if cancelled() { stop() }
+    return Error(Net.failure(code, problem()))
+  }
+  Ok((msg, {address: host, family, port, size: Bytes.length(msg)}))
 }
 
 /**

@@ -82,6 +82,7 @@ impl Code {
         if table.is_null() {
             return code;
         }
+        // SAFETY: within the table, whose first word says how long it is.
         let word = |i: usize| unsafe { *table.add(i) } as usize;
         let ranges = word(0) & RANGES != 0;
         let count = word(0) & !RANGES;
@@ -130,6 +131,15 @@ fn code() -> &'static Code {
 }
 
 /// The header of the running task's stack; `None` outside a task.
+#[cfg(feature = "loom")]
+pub fn current_header() -> Option<*mut TaskHeader> {
+    // A task of a model may run on another stack than its own.
+    // SAFETY: the running task is alive while it runs.
+    task::running().map(|running| unsafe { (*running.task).stack.header() })
+}
+
+/// The header of the running task's stack; `None` outside a task.
+#[cfg(not(feature = "loom"))]
 pub fn current_header() -> Option<*mut TaskHeader> {
     task::running()?;
     let marker = 0u8;
@@ -180,7 +190,7 @@ extern "C" fn unwind_from(mut fp: usize, mut ret: usize) -> ! {
         if let Some(&(pad, frame)) = code.pads.get(&ret) {
             // SAFETY: the pad expects this frame, with the stack pointer of
             // its call.
-            unsafe { arch::resume(pad, fp - frame, fp) }
+            unsafe { resume(pad, fp - frame, fp) }
         }
         if !code.contains(ret) {
             break;
@@ -203,8 +213,21 @@ extern "C" fn unwind_from(mut fp: usize, mut ret: usize) -> ! {
     // unwind goes on.
     unsafe {
         let pc = *((entry - arch::ENTER_PC) as *const usize);
-        arch::resume(pc, entry - arch::ENTER_SP, entry)
+        resume(pc, entry - arch::ENTER_SP, entry)
     }
+}
+
+/// [`arch::resume`], out of the frames below `sp`.
+///
+/// # Safety
+///
+/// The frame at `sp` and `fp` must expect to go on at `pc`.
+#[inline(always)]
+unsafe fn resume(pc: usize, sp: usize, fp: usize) -> ! {
+    #[cfg(feature = "asan")]
+    crate::asan::frames_left();
+    // SAFETY: as the caller promises.
+    unsafe { arch::resume(pc, sp, fp) }
 }
 
 /// `_Unwind_Exception`: what the system's unwinder carries. Its private
@@ -263,6 +286,8 @@ pub extern "C-unwind" fn hex_raise() {
         cleanup: free_exception,
         private: [0; 6],
     }));
+    #[cfg(feature = "asan")]
+    crate::asan::frames_left();
     // SAFETY: `stop` ends the unwind at `hex_enter`; the call returns only
     // if the unwinder could not go on.
     unsafe { _Unwind_ForcedUnwind(exception, stop, entry as *mut c_void) };
@@ -296,7 +321,7 @@ extern "C" fn stop(
     unsafe {
         drop(Box::from_raw(exception));
         let pc = *((entry - arch::ENTER_PC) as *const usize);
-        arch::resume(pc, entry - arch::ENTER_SP, entry)
+        resume(pc, entry - arch::ENTER_SP, entry)
     }
 }
 

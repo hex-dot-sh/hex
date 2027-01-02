@@ -320,7 +320,9 @@ fn annotation_variables_are_rigid() {
          let swap = (x: 'a, y: 'b): 'a => y\n\
          let inc = (x: 'a) => x + 1\n\
          let five: 'a = 5\n\
-         let computed: array<'a> = panic(\"no\")\n"
+         let computed: array<'a> = panic(\"no\")\n\
+         let local = (n: int) => {\n  let mut s: array<'a> = []\n  s->Array.length + n\n}\n\
+         let around = (x: 'a): array<'a> => {\n  let mut s: array<'a> = []\n  s->Array.push(x)\n  s\n}\n"
     ));
 }
 
@@ -1290,6 +1292,35 @@ fn json_deriving_errors() {
 }
 
 #[test]
+fn an_attribute_that_nothing_reads_of_an_optional_field_is_an_error() {
+    // D476: `@Json.default` on one did nothing, without a word. So for an
+    // attribute of any derive that reads it only of required fields, and not
+    // for one that it reads of all, or through `~optional`.
+    let source = "trait Shown = { let shown: self => string }\n\
+         derive Shown for record = {\n\
+           @attribute(Field)\n  let label = (s: string): string => s\n\
+           @attribute(Field)\n  let unit = (s: string): string => s\n\
+           let shown = value => Fields.map(\n\
+             value,\n\
+             f => `${f.attrs.label->Option.getOr(f.name)}${f.attrs.unit->Option.getOr(\"\")}`,\n\
+             ~optional=f => f.attrs.label->Option.getOr(f.name),\n\
+           )->Array.join(\",\")\n\
+         }\n\
+         @deriving(Shown)\n\
+         type fine = {@Shown.label(\"A\") @Shown.unit(\"kg\") a: int, @label(\"B\") b?: int}\n\
+         @deriving(Shown)\n\
+         type wrong = {@unit(\"kg\") weight?: int}\n\
+         @deriving(Json)\n\
+         type server = {@Json.default(80) port: int, @Json.default(Some(1)) limit?: int, \
+         @default(None) name: option<string>, @Json.key(\"h\") host?: string}\n\
+         @deriving(Json)\n\
+         type copy = {...server, @Json.string id: u64}\n\
+         @deriving(Json)\n\
+         type event = Closed | Opened({@Json.default(Some(1)) at?: int})\n";
+    insta::assert_snapshot!(dump(source));
+}
+
+#[test]
 fn types_holding_functions_are_not_compared() {
     insta::assert_snapshot!(dump(
         "type withFn = {f: int => int}\n\
@@ -1392,6 +1423,58 @@ fn flag_attributes_and_types() {
 }
 
 #[test]
+fn a_flag_that_turns_another_off() {
+    // `--no-cache` cleared `cache`, and nothing could set `noCache`.
+    insta::assert_snapshot!(dump(
+        "@deriving(Flag)\ntype a = {cache: bool, noCache: bool}\n\
+         @deriving(Flag)\ntype b = {noCache: string, cache?: bool}\n\
+         @deriving(Flag)\ntype c = {cache: int, noCache: bool}\n"
+    ), @r#"
+error: `cache` and `noCache` both use the flag `--no-cache`
+ --> test.hex:2:24
+  |
+2 | type a = {cache: bool, noCache: bool}
+  |           ----- `cache` uses it too
+  |                        ^^^^^^^ this is already used
+  |
+  = help: rename one of the fields, or give it `@Flag.name`: `--no-cache` turns `--cache` off
+
+error: `noCache` and `cache` both use the flag `--no-cache`
+ --> test.hex:4:28
+  |
+4 | type b = {noCache: string, cache?: bool}
+  |           ------- `noCache` uses it too
+  |                            ^^^^^ this is already used
+  |
+  = help: rename one of the fields, or give it `@Flag.name`: `--no-cache` turns `--cache` off
+"#);
+}
+
+#[test]
+fn an_i64_is_no_column() {
+    // It was taken for an `int`, which could then not be compiled.
+    insta::assert_snapshot!(dump(
+        "@deriving(Query.Table)\n@name(\"rows\")\ntype row = {@primary id: int, v: i64, w?: i64}\n"
+    ), @r#"
+error: the field `v` cannot be a column
+ --> test.hex:3:31
+  |
+3 | type row = {@primary id: int, v: i64, w?: i64}
+  |                               ^ `i64` has no column
+  |
+  = help: write `int`: a column holds 64-bit numbers
+
+error: the field `w` cannot be a column
+ --> test.hex:3:39
+  |
+3 | type row = {@primary id: int, v: i64, w?: i64}
+  |                                       ^ `i64` has no column
+  |
+  = help: write `int`: a column holds 64-bit numbers
+"#);
+}
+
+#[test]
 fn traits_are_declared() {
     // T98: each operation gets its type, generic in `self` and the
     // trait's parameters.
@@ -1474,6 +1557,129 @@ fn local_lets_are_generic_in_their_own_type_variables() {
          let enclosing = (x: 'a): 'a => {\n  let keep = (y: 'a): 'a => y\n  keep(1)\n}\n\
          let computed = (): int => 3\n\
          let notAFunction = (): int => {\n  let y: 'b = computed()\n  y\n}\n"
+    ));
+}
+
+#[test]
+fn a_let_computed_once_has_one_type_through_every_name() {
+    // `Shared.make([])` runs once, so its element type is one type, still
+    // to be found. A later `let` that names the value, in a closure, an
+    // alias, a pattern or a `let rec`, must not become generic in it:
+    // reading an `int` back as a `string` through one crashed.
+    insta::assert_snapshot!(dump(
+        r#"let closure = () => {
+  let s = Shared.make([])
+  let get = () => s->Shared.get
+  let _ = s->Shared.update(_ => [7])
+  let n: array<string> = get()
+  n
+}
+let alias = () => {
+  let s = Shared.make([])
+  let t = s
+  let _ = t->Shared.update(_ => ["a"])
+  let n: array<int> = t->Shared.get
+  n
+}
+let channel = () => {
+  let (tx, rx) = Channel.bounded(4)
+  let receive = () => rx->Channel.receive
+  tx->Channel.send(7)
+  let n: option<string> = receive()
+  n
+}
+let mutable = () => {
+  let mut xs = []
+  let ys = xs
+  xs->Array.push("a")
+  let n: array<int> = ys
+  n
+}
+let recursive = () => {
+  let rec s = Shared.make([])
+  let get = () => s->Shared.get
+  let _ = s->Shared.update(_ => [7])
+  let n: array<string> = get()
+  n
+}
+let top = Shared.make([])
+let getTop = () => top->Shared.get
+let putTop = () => top->Shared.update(_ => [7])
+let wrongTop = (): array<string> => getTop()
+"#
+    ));
+}
+
+#[test]
+fn what_a_trait_gives_has_one_type_for_one_value() {
+    // The type of `x` decides what `Holder.held(x)` gives, so a local
+    // function that reads it is not generic in that, whether `x` is known
+    // to be a `Holder` before the function or from it. A function that
+    // takes the holder itself still is.
+    insta::assert_snapshot!(dump(
+        r#"trait Holder<'a> = {
+  let held: self => 'a
+}
+type box = {n: int}
+type label = {s: string}
+impl Holder<int> for box = {
+  let held = b => b.n
+}
+impl Holder<string> for label = {
+  let held = l => l.s
+}
+let wrong = x => {
+  let g = () => Holder.held(x)
+  let a: int = g()
+  let b: string = g()
+  (a, b)
+}
+let wrongLater = x => {
+  let y = x
+  let g = () => Holder.held(y)
+  let a: int = g()
+  let b: string = g()
+  (a, b)
+}
+let right = x => {
+  let g = () => Holder.held(x)
+  (g(), g())
+}
+let generic = () => {
+  let g = x => Holder.held(x)
+  (g({n: 1}), g({s: "a"}))
+}
+let used = right({n: 1})
+"#
+    ));
+}
+
+#[test]
+fn a_let_computed_once_can_be_read_through_other_names() {
+    // The same shapes used at one type, and a function that is still
+    // generic beside them.
+    insta::assert_snapshot!(dump(
+        r#"let used = () => {
+  let s = Shared.make([])
+  let t = s
+  let get = () => t->Shared.get
+  let pair = x => (x, get())
+  let _ = s->Shared.update(_ => [7])
+  (pair("a"), pair(true))
+}
+let make = () => {
+  let s = Shared.make([])
+  let get = () => s->Shared.get
+  (s, get)
+}
+let two = () => {
+  let (a, _) = make()
+  let (b, _) = make()
+  (a->Shared.update(_ => [1]), b->Shared.update(_ => ["b"]))
+}
+let empty = []
+let both = (empty->Array.concat([1]), empty->Array.concat(["a"]))
+"#
     ));
 }
 
@@ -2284,6 +2490,7 @@ type thing = {
   @primary opt?: int,
   @name("x") field: int,
   @unique(true) u: int,
+  @column("a\u{2}z") control: int,
 }
 @deriving(Query.Table)
 type pair = {
@@ -2655,10 +2862,38 @@ fn programs_need_main() {
     insta::assert_snapshot!(main_errors(
         "pub let main = (args: array<string>, flags: int): result<unit, Error.t> => Ok()\n"
     ));
-    assert_eq!(
-        main_errors("pub let main = (args: array<string>) => Ok()\n"),
-        ""
-    );
+    // Without annotations `main` is generic, and used at the runtime's types.
+    for main in [
+        "(args: array<string>) => Ok()",
+        "_ => Ok()",
+        "args => Error(args)",
+        "_ => panic(\"no\")",
+        "(_args: array<string>): result<unit, 'e> => Ok()",
+    ] {
+        assert_eq!(main_errors(&format!("pub let main = {main}\n")), "");
+    }
+    for main in [
+        "args => args",
+        "n => { let _ = n + n\n  Ok() }",
+        "() => Ok()",
+    ] {
+        let errors = main_errors(&format!("pub let main = {main}\n"));
+        assert!(errors.contains("`main` has the wrong type"), "{errors}");
+    }
+    insta::assert_snapshot!(main_errors(
+        "let run = (_args: array<string>) => Ok()\npub let main = run\n"
+    ));
+    // The program shows the error, which not every type can be: `box<unit>`
+    // for the second, whose `main` is generic.
+    let boxes =
+        "type box<'a> = Box('a)\nimpl Show for box<'a> where 'a: Num = { let show = _ => `box` }\n";
+    for error in ["string", "'e"] {
+        insta::assert_snapshot!(main_errors(&format!(
+            "{boxes}pub let main = (_: array<string>): result<unit, box<{error}>> => Ok()\n"
+        )));
+    }
+    let main = "pub let main = (_: array<string>): result<unit, box<int>> => Error(Box(1))";
+    assert_eq!(main_errors(&format!("{boxes}{main}\n")), "");
     assert_eq!(
         main_errors(
             "type e = Bad\npub let main = (_args: array<string>): result<unit, e> => Error(Bad)\n"
@@ -2685,6 +2920,7 @@ fn shared_types_and_errors() {
          let inc = (v: state): state => {...v, count: v.count + 1}\n\
          let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\n\
          let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\n\
+         let parts = (s: Shared.t<(int, int)>) => s->Shared.modify((mut (a, b)) => a = b)\n\
          let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\n\
          let inRecord = (a: holder) => a < a\n"
     ));
@@ -2999,7 +3235,7 @@ fn sql_deriving_checks_its_columns() {
     // T132 (D115): `@deriving(Sql)` gives a record `toSql` and `fromSql`;
     // a field that cannot be a column, a variant, an unknown attribute, an
     // attribute without the derive, and `Sql.rows` on a type without it or
-    // a type not known yet are errors.
+    // a type not known yet are errors, as are two fields with one column.
     insta::assert_snapshot!(dump(
         r#"type status = Active | Deleted
 type shape = Circle(float) | Square(float)
@@ -3023,6 +3259,10 @@ type plain = {id: int, @Sql.column("x") y: int}
 let noDerive = (rs: Sql.resultSet): result<array<plain>, Sql.sqlError> => rs->Sql.rows
 let unknown = (rs: Sql.resultSet) => rs->Sql.rows
 let asValue = Sql.rows
+
+@deriving(Sql)
+@Sql.case("snake_case")
+type twice = {userId: int, user_id: int, @Sql.column("user_id") third: int}
 "#
     ));
 }
@@ -3167,6 +3407,156 @@ module Inner = {
 }
 
 #[test]
+fn a_schemas_names_are_its_own_in_the_database() {
+    // Postgres names a constraint after its table and column, so two of
+    // them, or one and an index or a table, may have one name: it then
+    // gives the second another, which a migration would not find. SQLite
+    // names no constraint, and takes `Total` and `total` for one name. A
+    // name that the database or `hex db` has already is refused too.
+    let tables = r#"@deriving(Query.Table) @name("a") @unique(["b", "c"])
+type a = {@primary id: int, @unique b_c: string, b: int, c: int}
+type kind = On | Off
+@deriving(Query.Table) @name("b")
+type b = {@primary id: int, @references(d) c_d?: int, e_f: kind, @unique g_h: int}
+@deriving(Query.Table) @name("b_c")
+type bc = {@primary id: int, @references(d) d?: int}
+@deriving(Query.Table) @name("b_e")
+type be = {@primary id: int, f: kind}
+@deriving(Query.Table) @name("b_g")
+type bg = {@primary id: int, @unique h: int}
+@deriving(Query.Table) @name("d")
+type d = {@primary @autoIncrement id: int, @index("d_pkey") n: int}
+@deriving(Query.Table) @name("d_id_seq")
+type seq = {@primary @unique id: int}
+@deriving(Query.Table) @name("totals")
+type total = {@primary id: int, total: int, @column("Total") all: int, @index("d") xmin: int}
+@deriving(Query.Table) @name("hex_push")
+type push = {@primary id: int, @index("sqlite_n") n: int}
+"#;
+    let list = "[a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push]";
+    insta::assert_snapshot!(dump(&format!(
+        "{tables}let schema = Postgres.schema(\"main\", {list})\n"
+    )), @r#"
+schema: Query.schema<Postgres.dialect>
+
+error: the name "xmin" of a column is Postgres's own
+  --> test.hex:20:73
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                         ^^^^^^ this table
+   |
+   = help: give the column another with `@column("...")`
+
+error: the name "hex_push" of a table is `hex db`'s own
+  --> test.hex:20:81
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                                 ^^^^^^^^ this table
+   |
+   = help: give the table another with `@name("...")`
+
+error: the unique constraint of `b_c` in "a" and an index in "a" are both named "a_b_c_key"
+  --> test.hex:20:39
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                       ^ in this table
+   |
+   = help: the database makes this name from the table and the column: write another for the index, as the last argument of `@index` or `@unique`
+
+error: the reference of `d` in "b_c" and the reference of `c_d` in "b" are both named "b_c_d_fkey"
+  --> test.hex:20:45
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                             ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the check of `f` in "b_e" and the check of `e_f` in "b" are both named "b_e_f_check"
+  --> test.hex:20:50
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                                  ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the unique constraint of `h` in "b_g" and the unique constraint of `g_h` in "b" are both named "b_g_h_key"
+  --> test.hex:20:55
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                          - the first
+   |                                                       ^^^ in this table
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the counter of `id` in "d" has the name of a table, "d_id_seq"
+  --> test.hex:20:60
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            ^ in this table
+   |                                                               -------- the first
+   |
+   = help: Postgres makes this name from the table and the column: name one of the tables with `@name("...")`, or one of the columns with `@column("...")`
+
+error: the primary key in "d" and an index in "d" are both named "d_pkey"
+  --> test.hex:20:60
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            ^ in this table
+   |
+   = help: the database makes this name from the table and the column: write another for the index, as the last argument of `@index` or `@unique`
+
+error: an index in "totals" has the name of a table, "d"
+  --> test.hex:20:73
+   |
+20 | let schema = Postgres.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                            - the first
+   |                                                                         ^^^^^^ an index of this table
+   |
+   = help: an index's name is used once in a database: write another as the last argument of `@index` or `@unique`
+"#);
+    insta::assert_snapshot!(dump(&format!(
+        "{tables}let schema = Sqlite.schema(\"main\", {list})\n"
+    )), @r#"
+schema: Query.schema<Sqlite.dialect>
+
+error: `total` and `all` of "totals" are one column in SQLite
+  --> test.hex:20:71
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                       ^^^^^^ "total" and "Total"
+   |
+   = help: name one of them with `@column("...")`
+
+error: the name "hex_push" of a table is `hex db`'s own
+  --> test.hex:20:79
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                               ^^^^^^^^ this table
+   |
+   = help: give the table another with `@name("...")`
+
+error: the name "sqlite_n" of an index is SQLite's own
+  --> test.hex:20:79
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                                               ^^^^^^^^ this table
+   |
+   = help: write another as the last argument of `@index` or `@unique`
+
+error: an index in "totals" has the name of a table, "d"
+  --> test.hex:20:71
+   |
+20 | let schema = Sqlite.schema("main", [a, b, b_c, b_e, b_g, d, d_id_seq, totals, hex_push])
+   |                                                          - the first
+   |                                                                       ^^^^^^ an index of this table
+   |
+   = help: an index's name is used once in a database: write another as the last argument of `@index` or `@unique`
+"#);
+}
+
+#[test]
 fn a_schema_migrates_a_database_of_its_dialect() {
     // T228 (D140 point 8): `Query.migrate` takes a database and a schema
     // of one dialect, so a Postgres schema with a `Sqlite.t` is an error.
@@ -3298,6 +3688,91 @@ fn derive_code_is_checked_once() {
          pub trait Two = {\n  let one: self => int\n  let two: self => int\n}\n\
          derive Two for record = {\n  let one = _ => Fields.list(f => f.index)->Array.length\n}\n\
          let outside = (x: int) => Fields.list(f => 1)\n"
+    ));
+}
+
+#[test]
+fn an_attribute_asks_for_its_own_traits() {
+    // The help said to write the `where` where it was.
+    insta::assert_snapshot!(dump(
+        "pub trait Size = {\n  let size: self => int\n}\n\
+         pub derive Size for record where 'field: Size = {\n\
+         \x20 @attribute(Field)\n\
+         \x20 let weigh = (x: 'field) => Size.size(x)\n\
+         \x20 @attribute(Field)\n\
+         \x20 let twice = (x: 'field) => x + x\n\
+         \x20 @attribute(Field)\n\
+         \x20 let right = (x: 'field): int where 'field: Size => Size.size(x)\n\
+         \x20 let size = value => Fields.fold(value, 0, (n, f) => n + Size.size(f.value))\n\
+         }\n"
+    ), @r#"
+error: `'field` might not implement `Size`
+ --> test.hex:6:40
+  |
+6 |   let weigh = (x: 'field) => Size.size(x)
+  |                              --------- the parameter's type comes from here
+  |                                        ^ expected a type that implements `Size`, found `'field`
+  |
+  = help: add `where 'field: Size` to the attribute itself, after the type it returns, as in `(x: 'field): int where 'field: Size => ...`: the `where` of the derive is not the attribute's
+
+error: cannot use `+` on `'field`
+ --> test.hex:8:30
+  |
+8 |   let twice = (x: 'field) => x + x
+  |                              ^ `'field` might not implement `Num`
+  |                                - `+` needs `Num`
+  |
+  = help: add `where 'field: Num` to the attribute itself, after the type it returns, as in `(x: 'field): int where 'field: Num => ...`: the `where` of the derive is not the attribute's
+"#);
+}
+
+#[test]
+fn an_impl_that_asks_for_itself_without_end() {
+    // `box<'a>` has `Tag` only as `box<box<'b>>`, whose `'b` needs it, and
+    // `'a`, a `box<'b>`, needs it too: the compiler overflowed its stack.
+    insta::assert_snapshot!(dump(
+        "type box<'a> = Box('a)\n\
+         trait Tag = { let tag: self => string }\n\
+         impl Tag for int = { let tag = _ => \"int\" }\n\
+         impl Tag for box<box<'a>> where 'a: Tag = { let tag = _ => \"nested\" }\n\
+         let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`\n"
+    ), @r#"
+g: _ => string
+
+error: `box<'a>` does not implement `Tag`
+ --> test.hex:5:39
+  |
+5 | let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`
+  |                               ------- the parameter's type comes from here
+  |                                       ^^^^^^ this needs `box<'a>` to implement `Tag`
+  |
+  = help: write `impl Tag for box<'a> = { ... }` next to `Tag` or to the type
+
+error: cannot tell which type this is
+ --> test.hex:5:21
+  |
+5 | let g = x => `${Tag.tag(x)} ${Tag.tag(Box(x))}`
+  |                     ^^^ this needs a type that implements `Tag`, but nothing says which
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+"#);
+}
+
+#[test]
+fn what_walks_the_fields_is_called() {
+    // As a value it passed the check, and the compiler then said that it
+    // could not compile it yet.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         pub derive Encode for record = {\n\
+         \x20 let encode = value => {\n\
+         \x20   let map = Fields.map\n\
+         \x20   let _ = Fields.map(_, f => f.name)\n\
+         \x20   let _ = value->Fields.map\n\
+         \x20   Json.null\n\
+         \x20 }\n\
+         }\n\
+         let outside = () => {\n  Constructors.match\n  Ok()\n}\n"
     ));
 }
 
@@ -3700,6 +4175,138 @@ let nested: array<array<align>> = [[Center]]
 }
 
 #[test]
+fn a_recursive_function_knows_its_annotations_in_its_body() {
+    // As any other annotated function: a record, a constructor and `{}`
+    // given to it take the types it says, and so does a field of what it
+    // gives; also of the others of an `and`, and of a local function.
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type align = Start | Center | End
+type textAlign = Left | Center | Right
+type opts = {a?: int, b?: string}
+let rec walk = (n: int, at: step): step => {
+  if n <= 0 { return at }
+  walk(n - 1, {x: at.x + 1, y: at.y})
+}
+let rec turn = (n: int, a: align): align => if n == 0 { a } else { turn(n - 1, Center) }
+let rec far = (n: int): cell => if n == 0 { {x: 0, y: 1} } else { {x: far(n - 1).x + 1, y: 2} }
+let rec size = (n: int, o: opts): int => if n == 0 { o.a ?? 7 } else { size(n - 1, {}) }
+let rec ping = (n: int, at: cell): cell => pong(n - 1, ~from={x: at.y, y: at.x}, {x: 1, y: 2})
+and pong = (n: int, ~from: option<cell>=?, at: cell): cell => if n == 0 { from ?? at } else { ping(n, at) }
+let rec given = (n: int, ~at: step={x: 1, y: 2}): int => if n == 0 { at.x } else { given(n - 1, ~at={x: n, y: 2}) }
+let outer = (n: int): step => {
+  let rec inner = (n: int, at: step): step => if n == 0 { at } else { inner(n - 1, {x: at.x * 2, y: 0}) }
+  inner(n, {x: 1, y: 1})
+}
+let rec some = (n: int, f): int => if n == 0 { f(0) } else { some(n - 1, k => f(k) + 1) }
+let rec repeat = (x: 'a, n: int): array<'a> => if n == 0 { [] } else { [x]->Array.concat(repeat(x, n - 1)) }
+let twice = (repeat("a", 2), repeat(1, 2))
+"#
+    ));
+    // A type variable stays the one type its caller chose, and an error in
+    // an annotation is reported once.
+    insta::assert_snapshot!(dump(
+        r#"let rec poly = (x: 'a, n: int): int => if n == 0 { 0 } else { poly("s", n - 1) }
+let rec deeper = (x: 'a, n: int): int => if n == 0 { 0 } else { deeper([x], n - 1) }
+let rec one = (x: 'a): int => other(x)
+and other = (y: 'b): int => one("s")
+let outer = (n: int): int => {
+  let rec inner = (x: 'c, n: int): int => if n == 0 { 0 } else { inner("s", n - 1) }
+  inner(1, n)
+}
+let rec equal = (x: 'a, y: 'a): bool => x == y || equal(y, x)
+let rec text = (n: int): string => text("a")
+let rec wrong = (n: array<int, int>, ~o: int=?): int => wrong([1], ~o=1)
+"#
+    ));
+}
+
+#[test]
+fn a_record_takes_the_type_expected_in_a_constructor_an_array_and_a_tuple() {
+    // D447: two types have these fields, and the place says which it is, as
+    // for a constructor of two types (D331, D367).
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type opts = {a?: int, b?: string}
+let ok = (n: int): result<cell, string> => {
+  if n == 0 { return Error("none") }
+  Ok({x: n, y: 1})
+}
+let some: option<cell> = Some({x: 1, y: 1})
+let many: array<cell> = [{x: 1, y: 1}, {x: 1, y: 2}]
+let pair: (cell, step) = ({x: 1, y: 1}, {x: 1, y: 1})
+let deep: option<array<(int, cell)>> = Some([(1, {x: 1, y: 1})])
+let first = (c: cell): int => c.x
+let read = {x: 1, y: 1}->first
+let same = (c: cell): bool => c == {x: 1, y: 1}
+let after = (c: cell) => [c, {x: 1, y: 1}]
+let wrapped: option<opts> = Some({a: 1})
+"#
+    ), @r#"
+ok: int => result<cell, string>
+some: option<cell>
+many: array<cell>
+pair: (cell, step)
+deep: option<array<(int, cell)>>
+first: cell => int
+read: int
+same: cell => bool
+after: cell => array<cell>
+wrapped: option<opts>
+"#);
+    // With no type expected, the fields decide as before; and a record that
+    // is not of the expected type is an error at the record.
+    insta::assert_snapshot!(dump(
+        r#"type step = {x: int, y: int}
+type cell = {x: int, y: int}
+type point = {x: int, z: int}
+let open_ = Some({x: 1, y: 1})
+let nearest = [{x: 1, z: 1}]
+let wrong: option<cell> = Some({x: 1, z: 1})
+let text: option<string> = Some({x: 1, z: 1})
+"#
+    ), @r#"
+open_: option<'a>
+nearest: array<point>
+wrong: option<cell>
+text: option<string>
+
+error: cannot tell which record type this is
+ --> test.hex:4:18
+  |
+4 | let open_ = Some({x: 1, y: 1})
+  |                  ^^^^^^^^^^^^ this could be `step` or `cell`
+  |
+  = help: annotate it, as in `let x: step = {...}`
+
+error: `cell` has no field `z`
+ --> test.hex:6:39
+  |
+6 | let wrong: option<cell> = Some({x: 1, z: 1})
+  |                                       ^ unknown field
+  |
+  = help: did you mean `x`?
+
+error: missing field `y` in `cell`
+ --> test.hex:6:32
+  |
+6 | let wrong: option<cell> = Some({x: 1, z: 1})
+  |                                ^^^^^^^^^^^^ `y` not given
+  |
+  = help: add `y` with a value, as in `y: ...`
+
+error: mismatched types
+ --> test.hex:7:28
+  |
+7 | let text: option<string> = Some({x: 1, z: 1})
+  |           -------------- expected because of this annotation
+  |                            ^^^^^^^^^^^^^^^^^^ expected `option<string>`, found `option<point>`
+"#);
+}
+
+#[test]
 fn a_shared_constructor_without_an_expected_type_names_its_types() {
     // D331 (2) rule 3: with no expected type, a name that two visible
     // types have is an error that names them and suggests an annotation;
@@ -3909,12 +4516,14 @@ fn contracts_check_their_routes_and_handlers() {
         r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
 type secret = {key: string}
+type kind = Red | Blue
 
 @deriving(Http.Route)
 type route =
   | @Http.Route.get("/users/:id") User({id: int})
   | @Http.Route.post("/todos") AddTodo
   | @Http.Route.get("/") Home
+  | @Http.Route.get("/kind/:kind") Kind({kind: kind, color?: kind, page?: int})
 
 @deriving(Http.Route)
 type other = | @Http.Route.get("/x") X
@@ -3941,7 +4550,7 @@ type unschemed = {id: int}
 
 @deriving(Http.Contract)
 @routes(route)
-type noSchema = {user: unschemed}
+type noSchema = {user: unschemed, kind: string}
 
 @deriving(Http.Contract)
 @routes(route)
@@ -3964,4 +4573,3526 @@ let otherError: Http.router<int> = Http.router()->Http.contract(handlers)
 let otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)
 "#
     ));
+}
+
+#[test]
+fn a_function_filled_in_later_keeps_the_closure_it_is() {
+    // `f(1, ...)`, `f(_)` and `1->f(...)` give a function that calls `f`
+    // later, so a parameter used so is kept, and a closure that changes a
+    // `let mut` variable cannot be given for it. Taking it for a call let
+    // two tasks change the variable at once.
+    insta::assert_snapshot!(dump(
+        r#"let rest = (f: (int, int) => int) => f(1, ...)
+let hole = (f: int => int) => f(_)
+let piped = (f: (int, int) => int) => 1->f(...)
+let now = (f: (int, int) => int) => f(1, 2)
+
+let a = () => {
+  let mut n = 0
+  rest((_, k) => { n = n + k
+    n })
+}
+let b = () => {
+  let mut n = 0
+  hole(k => { n = n + k
+    n })
+}
+let c = () => {
+  let mut n = 0
+  piped((_, k) => { n = n + k
+    n })
+}
+let fine = () => {
+  let mut n = 0
+  now((_, k) => { n = n + k
+    n })
+}
+"#
+    ));
+}
+
+#[test]
+fn closures_the_stdlib_keeps_without_a_mark() {
+    // What a function of the stdlib does with a closure is read from its
+    // body when no mark tells it: the key of `rateLimit` runs on the task of
+    // each request. `Sql.transaction` runs its function on the spot.
+    insta::assert_snapshot!(dump(
+        r#"let limited = () => {
+  let mut n = 0
+  Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=_ => {
+    n = n + 1
+    "k"
+  })
+}
+let fine = (db: Sql.t<Sqlite.dialect>) => {
+  let mut n = 0
+  let done = Sql.transaction(db, _ => {
+    n = n + 1
+    Ok(n)
+  })
+  (done, n)
+}
+"#
+    ));
+}
+
+#[test]
+fn a_parameter_with_two_names_keeps_a_closure_by_either() {
+    // `h` is the closure too, so `later` gives it to another task: eight
+    // tasks changed one array, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"let later = (s: Task.scope, (g as h): () => unit) => {
+  let _ = s->Task.spawn(() => h())
+}
+let keep = ((g as h)) => g
+let either = ((g | g)) => g
+let here = ((g as h)) => {
+  g()
+  h()
+}
+let run = () => {
+  let mut xs = []
+  Task.scope(s => later(s, () => xs->Array.push(1)))
+  let f = keep(() => xs->Array.push(2))
+  let g = either(() => xs->Array.push(3))
+  here(() => xs->Array.push(4))
+  (f, g, xs)
+}
+"#
+    ));
+}
+
+#[test]
+fn closures_in_a_derive_change_no_let_mut_later() {
+    // The body of a derive follows the rules of any function: `Fields.map`
+    // runs its closure on the spot, `Task.both` does not.
+    insta::assert_snapshot!(dump(
+        r#"trait Enc = { let enc: self => int }
+derive Enc for record = {
+  let enc = value => {
+    let mut n = 0
+    let _ = Fields.map(value, _ => { n = n + 1 })
+    let _ = Task.both(() => { n = n + 1 }, () => { n = n + 1 })
+    n
+  }
+}
+"#
+    ));
+}
+
+#[test]
+fn an_attribute_is_read_at_the_type_it_was_written_at() {
+    // Each use of an attribute chooses its type variables, so the derive
+    // cannot read a value of one: `'field` is known on a field, and on the
+    // type it is the type itself. The derive read `@min(3)` as a string.
+    insta::assert_snapshot!(dump(
+        r#"trait Chk = { let chk: self => string }
+derive Chk for record = {
+  @attribute(Field)
+  let min = (n: 'b): 'b => n
+  let chk = value => {
+    let xs = Fields.map(value, f => switch f.attrs.min {
+      | Some(m) => {
+        let s: string = m
+        s
+      }
+      | None => ""
+    })
+    xs->Array.join(",")
+  }
+}
+
+trait Low = { let low: self => string }
+derive Low for record = {
+  @attribute(Type)
+  let least = (n: 'field): 'field => n
+  let low = _ => switch self.attrs.least {
+    | Some(m) => {
+      let s: string = m
+      s
+    }
+    | None => ""
+  }
+}
+
+trait Test = { let test: self => bool }
+derive Test for record = {
+  @attribute(Type)
+  let rule = (f: 'field => bool): ('field => bool) => f
+  let test = value => switch self.attrs.rule {
+    | Some(f) => f(value)
+    | None => true
+  }
+}
+@deriving(Test)
+@rule(v => v.a > 1)
+type fine = {a: int}
+@deriving(Test)
+@rule((v: string) => v == "x")
+type wrong = {a: int}
+"#
+    ));
+}
+
+#[test]
+fn an_attribute_that_a_spread_copies_names_one_constructor() {
+    // `A` is found by the type the attribute takes, and a derive has one of
+    // its own for records and for variants: the code, written once, cannot
+    // be both.
+    insta::assert_snapshot!(dump(
+        r#"type left = | Center(int) | A
+type right = | B | A
+trait Pos = { let pos: self => string }
+derive Pos for record = {
+  @attribute(Field)
+  let at = (p: left): left => p
+  let pos = _ => "record"
+}
+derive Pos for variant = {
+  @attribute(Field)
+  let at = (p: right): right => p
+  let pos = _ => "variant"
+}
+@deriving(Pos)
+type base = {@at(A) item: int}
+@deriving(Pos)
+type fine = {...base}
+@deriving(Pos)
+type wrong = | V({...base})
+"#
+    ));
+}
+
+#[test]
+fn a_document_is_of_a_contract() {
+    // Any type was accepted here, and `Type.make()` alone became `unit`: the
+    // code generator then said it "cannot be compiled yet".
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int}
+@deriving(Http.Route)
+type route = | @Http.Route.get("/users/:id") User({id: int})
+@deriving(Http.Contract)
+@routes(route)
+type api = {user: user}
+type same = api
+
+let fine: Type.t<same> = Type.make()
+let document = Http.Contract.openapi(fine, ~title="t", ~version="1")
+let write = Http.Contract.openapi(_, ~title="t", ~version="1")
+let written = write(fine)
+let which = Http.Contract.openapi(Type.make(), ~title="t", ~version="1")
+let other: Type.t<user> = Type.make()
+let wrong = other->Http.Contract.openapi(~title="t", ~version="1")
+let any = (c: Type.t<'c>) => Http.Contract.openapi(c, ~title="t", ~version="1")
+"#
+    ), @r#"
+fine: Type.t<api>
+document: string
+write: Type.t<api> => string
+written: string
+which: string
+other: Type.t<user>
+wrong: string
+any: Type.t<'c> => string
+
+error: the contract of `Http.Contract.openapi(...)` is not known
+  --> test.hex:14:13
+   |
+14 | let which = Http.Contract.openapi(Type.make(), ~title="t", ~version="1")
+   |             ^^^^^^^^^^^^^^^^^^^^^ the document of which contract?
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+
+error: `Http.Contract.openapi` writes the document of a contract
+  --> test.hex:16:20
+   |
+16 | let wrong = other->Http.Contract.openapi(~title="t", ~version="1")
+   |                    ^^^^^^^^^^^^^^^^^^^^^ `user` is not one
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+
+error: the contract of `Http.Contract.openapi(...)` is not known
+  --> test.hex:17:30
+   |
+17 | let any = (c: Type.t<'c>) => Http.Contract.openapi(c, ~title="t", ~version="1")
+   |                              ^^^^^^^^^^^^^^^^^^^^^ the document of which contract?
+   |
+   = help: give it the type `@deriving(Http.Contract)` is written on: `let api: Type.t<Api.t> = Type.make()`
+"#);
+}
+
+#[test]
+fn a_contract_is_served_by_a_call() {
+    // The error of the handlers is the router's, which only a call says:
+    // through `mount`, the router read an `int` as a `string`, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int}
+@deriving(Http.Route)
+type route = | @Http.Route.get("/users/:id") User({id: int})
+@deriving(Http.Contract)
+@routes(route)
+type api = {user: user}
+let handlers: apiHandlers<int> = {user: (_req, _) => Error(4096)}
+
+let fine = Http.router()->Http.contract(handlers)
+let mount = Http.contract(_, handlers)
+let app: Http.router<string> = mount(Http.router())
+let serve = Http.contract
+let answer = (req: Http.request) => Http.Contract.handle(handlers, req, ...)
+"#
+    ));
+}
+
+#[test]
+fn a_function_that_changes_its_argument_is_called() {
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  let mut xs = [1]
+  xs->Array.push(2)
+  Array.push(xs, 3)
+  let push = Array.push
+  let nine = Array.push(_, 9)
+  let more = Array.push(xs, ...)
+  let read = Array.length
+  [[1]]->Array.forEach(Array.reverse)
+  read(xs)
+}
+"#
+    ));
+}
+
+#[test]
+fn let_rec_defines_functions() {
+    insta::assert_snapshot!(dump(
+        r#"let rec xs = Some(f)
+and f = (n: int) => n
+let g = () => {
+  let rec k = 5
+  k
+}
+"#
+    ));
+}
+
+#[test]
+fn what_is_generic_in_a_let_that_takes_a_tuple_apart() {
+    // A value that reads a `let mut` or runs code in a `${ }` is made once,
+    // at one type; a generic one is made again at each use.
+    insta::assert_snapshot!(dump(
+        r#"let text = (n: int) => `${n}`
+let f = () => {
+  let (none, same, n) = (None, x => x, 1)
+  let once = (None, `${text(1)}`)
+  let mut m = 1
+  let pair = x => (x, m)
+  let read = (None, m)
+  m = 2
+  let Some(few) = Some([]) else { return m }
+  let _ = few
+  let _ = (a, b) => a + b
+  let strings = (none->Option.getOr("s"), same("s"))
+  let ints = (none->Option.getOr(n), same(n))
+  pair("a")
+  m
+}
+let two = () => {
+  let mut m = 1
+  let pair = x => (x, m)
+  m = 2
+  pair(1)
+  pair("a")
+}
+"#
+    ));
+}
+
+#[test]
+fn what_a_derive_cannot_be() {
+    // A trait with a type parameter gave "expected `'t`, found `'t`" or an
+    // internal error, and `self` in an attribute blamed the type that used it.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = {let conv: self => 't}
+derive Conv for record where 'field: Conv = {
+  let conv = v => Fields.fold(v, None, (_, f) => Some(Conv.conv(f.value)))
+}
+trait Chk = {let chk: self => bool}
+derive Chk for record = {
+  @attribute(Type)
+  let rule = (f: self => bool) => f
+  let chk = v => switch self.attrs.rule {
+  | Some(r) => r(v)
+  | None => true
+  }
+}
+"#
+    ));
+}
+
+#[test]
+fn an_attribute_does_not_ask_for_the_type_that_writes_it() {
+    // It is made once for all of them. `Fields.list` gave `()` for an array,
+    // `Fields.build` a record that is none, and the names were "".
+    insta::assert_snapshot!(dump(
+        r#"trait Zero = {let zero: () => self}
+trait Swap = {let swap: self => array<string>}
+derive Swap for record where 'field: Zero, 'field: Show = {
+  @attribute(Type)
+  let top = (word: string): string => word
+  @attribute(Field)
+  let list = () => Fields.list(f => f.name)
+  @attribute(Field)
+  let build = (word: string): string => {
+    let made = Fields.build(f => Zero.zero())
+    `${word} ${Fields.map(made, f => `${f.value}`)->Array.join("+")}`
+  }
+  @attribute(Field)
+  let inside = (word: string): (() => string) => () => `${word} ${self.name} ${self.arguments}`
+  @attribute(Field)
+  let other = (word: string): string => self.attrs.top ?? word
+  @attribute(Field)
+  let named = (word: string): string => {
+    let keep = (x: self) => word
+    word
+  }
+  let swap = value => Fields.map(value, f => f.attrs.build ?? "none")
+}
+derive Swap for variant where 'field: Zero = {
+  @attribute(Constructor)
+  let all = Constructors.list(c => c.name)
+  let swap = value => Constructors.match(value, c => c.attrs.all ?? [])
+}
+"#
+    ));
+}
+
+#[test]
+fn an_attribute_asks_no_trait_of_what_the_type_is_used_with() {
+    // Nobody was asked whether `'a` has it: `Swap.swap({n: secret})` compared
+    // what `@noEq` says is not compared, and functions.
+    let program = |attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for record = {{
+  @attribute(Field)
+  let hook = (f: 'field => string): ('field => string) => f
+  let swap = value => Fields.map(value, f => switch f.attrs.hook {{
+  | Some(h) => h(f.value)
+  | None => "none"
+  }})
+}}
+@deriving(Swap)
+type t<'a> = {{{attribute} n: 'a}}
+"#
+        )
+    };
+    insta::assert_snapshot!(dump(&program("@hook((x: 'a) where 'a: Eq => `${x == x}`)")));
+    insta::assert_snapshot!(dump(&program("@hook((x: 'a) => `${x == x}`)")));
+    let fine = dump(&program("@hook((x: 'a) => \"a\")"));
+    assert!(!fine.contains("error"), "{fine}");
+}
+
+#[test]
+fn a_computed_attribute_has_one_type() {
+    // The `Shared` was made again at each read, so what a field put in it
+    // was lost.
+    let program = |attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for record where 'field: Show = {{
+  @attribute(Field)
+  {attribute}
+  let swap = value => Fields.map(value, f => if Option.isSome(f.attrs.seen) {{ "yes" }} else {{ "no" }})
+}}
+@deriving(Swap)
+type t = {{@seen n: int, m: string}}
+"#
+        )
+    };
+    insta::assert_snapshot!(dump(&program(
+        "let seen = {\n    let all: Shared.t<array<'field>> = Shared.make([])\n    all\n  }"
+    )));
+    for fine in [
+        "let seen: array<'field> = []",
+        "let seen = Shared.make([1])",
+        "let seen = (): Shared.t<array<'field>> => Shared.make([])",
+    ] {
+        let said = dump(&program(fine));
+        assert!(!said.contains("error"), "{fine}: {said}");
+    }
+}
+
+#[test]
+fn the_field_of_an_attribute_on_a_constructor_is_shown() {
+    let program = |places: &str, attribute: &str| {
+        format!(
+            r#"trait Swap = {{let swap: self => array<string>}}
+derive Swap for variant where 'field: Show = {{
+  @attribute({places})
+  {attribute}
+  let swap = value => Constructors.match(value, c => [if Option.isSome(c.attrs.hook) {{ "yes" }} else {{ "no" }}])
+}}
+@deriving(Swap)
+type t = @hook("a") Aa(int) | Bb
+"#
+        )
+    };
+    let inside =
+        "let hook = (w: string): string => {\n    let z = (x: 'field): string => \"a\"\n    w\n  }";
+    insta::assert_snapshot!(dump(&program("Constructor", inside)));
+    for (places, fine) in [
+        ("Constructor", "let hook = (x: 'field): string => \"a\""),
+        ("Constructor", &*inside.replace("'field", "'a")),
+        ("Constructor, Type", "let hook = (x: string): string => x"),
+    ] {
+        let said = dump(&program(places, fine));
+        assert!(!said.contains("error"), "{fine}: {said}");
+    }
+}
+
+#[test]
+fn an_attribute_goes_where_the_block_of_its_shape_has_it() {
+    // It was dropped without a word when only the other block had the place,
+    // and so was the second of one name in a block.
+    insta::assert_snapshot!(dump(
+        r#"trait Redact = {let redact: self => array<string>}
+derive Redact for record where 'field: Show = {
+  @attribute(Field)
+  let hide = ()
+  let redact = value => Fields.map(value, f => if Option.isSome(f.attrs.hide) { "***" } else { `${f.value}` })
+}
+derive Redact for variant where 'field: Show = {
+  @attribute(Constructor)
+  let hide = ()
+  let redact = value => Constructors.match(value, c => if Option.isSome(c.attrs.hide) { ["***"] } else { Fields.map(c, f => `${f.value}`) })
+}
+@deriving(Redact)
+type login = {user: string, @hide password: string}
+@deriving(Redact)
+type event = @hide Reset(string) | Login({user: string, @hide password: string})
+@deriving(Redact)
+type copy = Login({...login})
+trait Twice = {let twice: self => int}
+derive Twice for record = {
+  @attribute(Field)
+  let mark = ()
+  @attribute(Type)
+  let mark = ()
+  let twice = _ => 1
+}
+"#
+    ));
+}
+
+#[test]
+fn a_public_trait_names_no_private_type() {
+    insta::assert_snapshot!(dump(
+        r#"type hidden = {a: int}
+pub trait Tr = {
+  let op: self => hidden
+  let fine: self => int
+}
+trait Own = { let op: self => hidden }
+pub(package) trait Mid = { let other: hidden => self }
+"#
+    ));
+}
+
+#[test]
+fn a_schema_is_no_value_of_a_function() {
+    // `hex db` reads the tables where the call is written, and saw none.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+type user = {@primary id: int}
+let make = Sqlite.schema
+let twice = [Postgres.schema]
+pub let schema = Sqlite.schema("main", [users])
+"#
+    ));
+}
+
+#[test]
+fn a_type_that_holds_one_with_an_impl_for_some_needs_what_that_needs() {
+    // Each was accepted, and crashed: `==`, `Map`, `${}` and a derive ran
+    // the `impl` of `box` on a string, as if it were a number.
+    let types = r#"type box<'a> = {v: 'a}
+impl Eq for box<'a> where 'a: Num, 'a: Eq = { let equal = (a, b) => a.v + a.v == b.v + b.v }
+impl Show for box<'a> where 'a: Num, 'a: Show = { let show = a => `${a.v + a.v}` }
+type holder<'a> = {b: box<'a>}
+type names = {only: box<string>}
+type rec tree<'a> = Leaf | Node({at: array<tree<'a>>, b: option<box<'a>>})
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let eq = {{b: {{v: "x"}}}} == {{b: {{v: "y"}}}}
+let inside = {{only: {{v: "x"}}}} == {{only: {{v: "y"}}}}
+let shown = `${{{{b: {{v: "x"}}}}}}`
+let deep = (a: tree<string>, b: tree<string>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq => a == b
+"#
+    )));
+    let right = dump(&format!(
+        r#"{types}let eq = {{b: {{v: 1}}}} == {{b: {{v: 2}}}}
+let shown = `${{{{b: {{v: 1.5}}}}}}`
+let deep = (a: tree<int>, b: tree<int>) => a == b
+let generic = (a: holder<'a>, b: holder<'a>): bool where 'a: Eq, 'a: Num => a == b
+let open_ = (a, b) => {{b: {{v: a}}}} == {{b: {{v: b}}}}
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_trait_is_looked_for_as_deep_as_types_go() {
+    // The look stopped after 1000 types and took the rest for right, so
+    // `==` ran the `impl` of `box` on a string, and crashed.
+    let program = |held: &str| {
+        let mut text = format!(
+            "type box<'a> = {{v: 'a}}\n\
+             impl Eq for box<'a> where 'a: Num, 'a: Eq = {{\n  \
+             let equal = (a, b) => a.v + a.v == b.v + b.v\n}}\n\
+             type t0 = {{f0: box<{held}>}}\n"
+        );
+        for i in 1..1100 {
+            text += &format!("type t{i} = {{f{i}: t{}}}\n", i - 1);
+        }
+        text + "let same = (a: t1099, b: t1099) => a == b\n"
+    };
+    // The second look at the types goes as deep on the stack.
+    let checks = move || {
+        let wrong = dump(&program("string"));
+        let said = "error: cannot use `==` on `t1099`";
+        assert!(wrong.contains(said), "{wrong}");
+        let right = dump(&program("int"));
+        assert!(!right.contains("error"), "{right}");
+    };
+    let thread = std::thread::Builder::new().stack_size(64 << 20);
+    thread.spawn(checks).unwrap().join().unwrap();
+}
+
+#[test]
+fn an_impl_for_one_type_says_nothing_of_the_others() {
+    // `holder<string>` compared the functions: code no backend takes.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a, f: () => int}
+impl Eq for box<int> = { let equal = (a, b) => a.v == b.v }
+type holder<'a> = {b: box<'a>}
+let numbers = {b: {v: 1, f: () => 1}} == {b: {v: 1, f: () => 2}}
+let names = {b: {v: "x", f: () => 1}} == {b: {v: "x", f: () => 2}}
+"#
+    ));
+}
+
+#[test]
+fn a_derive_needs_what_the_impl_of_a_field_needs() {
+    // Both were accepted, and crashed.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a}
+trait Look = { let look: self => string }
+impl Look for box<'a> where 'a: Num, 'a: Show = { let look = a => `${a.v + a.v}` }
+derive Look for record where 'field: Look = {
+  let look = value => Fields.map(value, f => Look.look(f.value))->Array.join(",")
+}
+@deriving(Look)
+type holder<'a> = {b: box<'a>}
+@deriving(Look)
+type names = {b: box<string>}
+@deriving(Look)
+type numbers = {b: box<int>}
+"#
+    ));
+}
+
+#[test]
+fn what_a_value_turns_out_to_be_has_the_traits_asked_before() {
+    // The error was dropped, and its type left unknown.
+    insta::assert_snapshot!(dump(
+        r#"type held = {v: int, f: () => int}
+let field = x => {
+  let _ = x + x
+  x.v
+}
+let pattern = x => {
+  let _ = x == x
+  let {f} = x
+  f()
+}
+let loop = x => {
+  let _ = x + x
+  for y in x { Console.log(y) }
+}
+"#
+    ));
+}
+
+#[test]
+fn an_opaque_alias_has_what_its_impls_say_in_its_own_file() {
+    // The traits of what it stands for were enough there, and the `impl`
+    // ran on a string: it crashed. They are needed too: an operator there is
+    // that of what it stands for, so `+` on an array is still refused. With
+    // its own `Eq` it is ordered only by its own `Ord`, as elsewhere.
+    let types = r#"opaque type t<'a> = array<'a>
+let list = (a: t<'a>): array<'a> => a
+let make = (v: 'a): t<'a> => [v]
+impl Eq for t<'a> where 'a: Num, 'a: Eq = {
+  let equal = (a, b) => list(a)->Array.map(x => x + x) == list(b)->Array.map(x => x + x)
+}
+impl Show for t<'a> where 'a: Num, 'a: Show = {
+  let show = a => `${list(a)->Array.map(x => x + x)}`
+}
+impl Num for t<'a> where 'a: Num = {
+  let add = (a, _) => a
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let same = make("x") == make("y")
+let shown = `${{[make("x")]}}`
+let sum = make(1) + make(2)
+let sorted = make(1) < make(2)
+"#
+    )));
+    let right = dump(&format!(
+        r#"{types}let same = make(1) == make(2)
+let shown = `${{[make(1)]}}`
+let lists = list(make("x")) == ["x"]
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_map_is_not_one_of_an_alias_with_its_own_hash() {
+    // In the alias's file they fit each other, and the map kept its keys by
+    // the `Hash` of the string: none was found by that of `name`.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+opaque type id = string
+let named = (s: string): name => s
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let ages: Map.t<name, int> = Map.fromEntries([("Ann", 30)])
+let names: option<Set.t<name>> = Some(Set.fromArray(["Ann"]))
+let pairs: Map.t<(name, int), int> = Map.fromEntries([(("Ann", 1), 30)])
+"#
+    )), @r#"
+named: string => name
+ages: Map.t<name, int>
+names: option<Set.t<name>>
+pairs: Map.t<(name, int), int>
+
+error: mismatched types
+ --> test.hex:6:30
+  |
+6 | let ages: Map.t<name, int> = Map.fromEntries([("Ann", 30)])
+  |           ---------------- expected because of this annotation
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<name, int>`, found `Map.t<string, int>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+ --> test.hex:7:34
+  |
+7 | let names: option<Set.t<name>> = Some(Set.fromArray(["Ann"]))
+  |            ------------------- expected because of this annotation
+  |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `option<Set.t<name>>`, found `option<Set.t<string>>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+ --> test.hex:8:38
+  |
+8 | let pairs: Map.t<(name, int), int> = Map.fromEntries([(("Ann", 1), 30)])
+  |            ----------------------- expected because of this annotation
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Map.t<(name, int), int>`, found `Map.t<(string, int), int>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+"#);
+    let right = dump(&format!(
+        r#"{types}let ages: Map.t<name, int> = Map.fromEntries([(named("Ann"), 30)])
+let ids: Map.t<id, name> = Map.fromEntries([("a", "Ann")])
+let all: array<name> = ["Ann"]
+let found = Map.get(ages, "ANN")
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_map_is_not_one_of_an_alias_through_a_trait_or_a_container() {
+    // The keys of a map that a trait's operation gives, and an `impl Hash`
+    // for a type that holds the alias, or that asks it for a trait of its
+    // own: a key was looked for by another `Hash` than it was put in with.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+trait Source<'k> = { let all: self => Map.t<'k, int> }
+type w = W(int)
+impl Source<string> for w = { let all = _ => Map.fromEntries([("Ann", 1)]) }
+let look = (k, x) => Map.get(Source.all(x), k)
+opaque type low = string
+type box<'a> = Box('a)
+impl Eq for box<low> = { let equal = (_, _) => true }
+impl Hash for box<low> = { let hash = _ => 1 }
+opaque type short = string
+trait Norm = { let norm: self => string }
+impl Norm for string = { let norm = s => s }
+impl Norm for short = { let norm = _ => "" }
+type pair<'a> = Pair('a, 'a)
+impl Eq for pair<'a> where 'a: Norm = { let equal = (_, _) => true }
+impl Hash for pair<'a> where 'a: Norm = { let hash = p => switch p { | Pair(a, _) => hash(Norm.norm(a)) } }
+opaque type plain = string
+impl Show for plain = { let show = _ => "plain" }
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (k: name) => look(k, W(1))
+let b = (m: Map.t<box<string>, int>): Map.t<box<low>, int> => m
+let c = (m: Map.t<pair<string>, int>): Map.t<pair<short>, int> => m
+"#
+    )), @r#"
+look: ('a, 'b) => option<int> where 'a: Eq, 'a: Hash, 'b: Source
+a: name => option<int>
+b: Map.t<box<string>, int> => Map.t<box<low>, int>
+c: Map.t<pair<string>, int> => Map.t<pair<short>, int>
+
+error: mismatched types
+  --> test.hex:21:30
+   |
+21 | let a = (k: name) => look(k, W(1))
+   |                      ---- the parameter's type comes from here
+   |                              ^^^^ `w` implements `Source<string>`, and this needs `Source<name>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:22:63
+   |
+22 | let b = (m: Map.t<box<string>, int>): Map.t<box<low>, int> => m
+   |                                       -------------------- the return type is declared here
+   |                                                               ^ expected `Map.t<box<low>, int>`, found `Map.t<box<string>, int>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `low` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:23:67
+   |
+23 | let c = (m: Map.t<pair<string>, int>): Map.t<pair<short>, int> => m
+   |                                        ----------------------- the return type is declared here
+   |                                                                   ^ expected `Map.t<pair<short>, int>`, found `Map.t<pair<string>, int>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `short` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+"#);
+    let right = dump(&format!(
+        r#"{types}let a = (k: plain) => look(k, W(1))
+let b = (m: Map.t<string, int>): Map.t<plain, int> => m
+type held<'a> = {{both: ('a, array<'a>)}}
+let c = (m: Map.t<held<string>, int>): Map.t<held<plain>, int> => m
+let d = (m: Map.t<option<string>, int>): Map.t<option<low>, int> => m
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_key_that_an_impl_looks_into_keeps_its_aliases_apart() {
+    // An `impl Hash` for `box<string>` is not one for a `box<name>`, and one
+    // that is for both may see which it is: the entries of the map were not
+    // found by the other name.
+    let types = r#"type box<'a> = {v: 'a}
+impl Eq for box<string> = { let equal = (_, _) => true }
+impl Hash for box<string> = { let hash = _ => 7 }
+opaque type name = string
+@noShow opaque type dark = string
+type said<'a> = {v: 'a}
+impl Eq for said<'a> where 'a: Show = { let equal = (a, b) => `${[a.v]}` == `${[b.v]}` }
+impl Hash for said<'a> where 'a: Show = { let hash = a => hash(`${[a.v]}`) }
+type index<'k> = {m: Map.t<said<'k>, int>}
+opaque type own<'a> = 'a
+impl Eq for own<'a> where 'a: Eq = { let equal = (_, _) => true }
+impl Hash for own<'a> where 'a: Hash = { let hash = _ => 7 }
+let owned = (a: 'a): own<'a> => a
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (m: Map.t<box<name>, int>): Map.t<box<string>, int> => m
+let b = (m: Set.t<said<dark>>): Set.t<said<string>> => m
+let c = (m: index<dark>): index<string> => m
+let d = k => [Set.fromArray([k]), Set.fromArray([owned(k)])]
+"#
+    )), @r#"
+owned: 'a => own<'a>
+a: Map.t<box<name>, int> => Map.t<box<string>, int>
+b: Set.t<said<dark>> => Set.t<said<string>>
+c: index<dark> => index<string>
+d: 'a => array<Set.t<'a>> where 'a: Eq, 'a: Hash
+
+error: mismatched types
+  --> test.hex:14:64
+   |
+14 | let a = (m: Map.t<box<name>, int>): Map.t<box<string>, int> => m
+   |                                     ----------------------- the return type is declared here
+   |                                                                ^ expected `Map.t<box<string>, int>`, found `Map.t<box<name>, int>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:15:56
+   |
+15 | let b = (m: Set.t<said<dark>>): Set.t<said<string>> => m
+   |                                 ------------------- the return type is declared here
+   |                                                        ^ expected `Set.t<said<string>>`, found `Set.t<said<dark>>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `dark` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:16:44
+   |
+16 | let c = (m: index<dark>): index<string> => m
+   |                           ------------- the return type is declared here
+   |                                            ^ expected `index<string>`, found `index<dark>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `dark` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+  --> test.hex:17:35
+   |
+17 | let d = k => [Set.fromArray([k]), Set.fromArray([owned(k)])]
+   |               ------------------ the first element sets the element type
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Set.t<'a>`, found `Set.t<own<'a>>`
+   |
+   = help: an `impl` of `Eq` or `Hash` can tell `own` from `'a`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+"#);
+}
+
+#[test]
+fn a_type_variable_that_no_caller_can_choose() {
+    // The type of the function does not have the `'b` that a lambda in it
+    // names, so nothing said what it was, and the compiler stopped with an
+    // internal error. It is `unit`, as a type that nothing decides is.
+    insta::assert_snapshot!(dump(
+        r#"let first = (a: 'a): 'a => Iter.fromArray([])->Iter.reduce(a, (p: 'a, _: 'b) => p)
+trait Named = { let name: self => string }
+let named = (a: 'a): 'a =>
+  Iter.fromArray([])->Iter.reduce(a, (p: 'a, q: 'b) where 'b: Named => {
+    Console.log(Named.name(q))
+    p
+  })
+"#
+    ), @r#"
+first: 'a => 'a
+named: 'a => 'a
+
+error: cannot tell which type this is
+ --> test.hex:4:49
+  |
+4 |   Iter.fromArray([])->Iter.reduce(a, (p: 'a, q: 'b) where 'b: Named => {
+  |                                                 ^^ this needs a type that implements `Named`, but nothing says which
+  |
+  = help: add a type annotation, such as `(a: int)` or `let x: float = ...`
+"#);
+}
+
+#[test]
+fn a_type_that_holds_a_map_keeps_the_type_of_its_keys() {
+    // A map of strings became one of `name` through a record that holds it,
+    // or a `SharedMap`: what a parameter is a key of was not looked for.
+    let types = r#"opaque type name = string
+impl Eq for name = { let equal = (a, b) => String.toLowerCase(a) == String.toLowerCase(b) }
+impl Hash for name = { let hash = a => hash(String.toLowerCase(a)) }
+type index<'v, 'k> = {m: Map.t<'k, 'v>, count: int}
+type rec outer<'k> = One({i: index<int, 'k>}) | Two(() => outer<'k>)
+"#;
+    insta::assert_snapshot!(dump(&format!(
+        r#"{types}let a = (x: index<int, string>): index<int, name> => x
+let b = (x: outer<string>): outer<name> => x
+let c = (x: SharedMap.t<string, int>): SharedMap.t<name, int> => x
+"#
+    )), @r#"
+a: index<int, string> => index<int, name>
+b: outer<string> => outer<name>
+c: SharedMap.t<string, int> => SharedMap.t<name, int>
+
+error: mismatched types
+ --> test.hex:6:54
+  |
+6 | let a = (x: index<int, string>): index<int, name> => x
+  |                                  ---------------- the return type is declared here
+  |                                                      ^ expected `index<int, name>`, found `index<int, string>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+ --> test.hex:7:44
+  |
+7 | let b = (x: outer<string>): outer<name> => x
+  |                             ----------- the return type is declared here
+  |                                            ^ expected `outer<name>`, found `outer<string>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+
+error: mismatched types
+ --> test.hex:8:66
+  |
+8 | let c = (x: SharedMap.t<string, int>): SharedMap.t<name, int> => x
+  |                                        ---------------------- the return type is declared here
+  |                                                                  ^ expected `SharedMap.t<name, int>`, found `SharedMap.t<string, int>`
+  |
+  = help: an `impl` of `Eq` or `Hash` can tell `name` from `string`, so in a key of a `Map` or a `Set` they are two types, in this file too; use one of them for all the keys
+"#);
+    let right = dump(&format!(
+        r#"{types}let a = (x: index<string, int>): index<name, int> => x
+let b = (x: array<string>): array<name> => x
+"#
+    ));
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn an_own_ord_proves_no_eq() {
+    // `Ord` asks for `Eq`, so a bound of `Ord` has both. But a type whose
+    // own `Ord` is for all has `Eq` only where what it holds has: functions,
+    // and a type with `@noEq`, were compared.
+    insta::assert_snapshot!(dump(
+        r#"type cell<'a> = Cell('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Ord for cell<'f> = { let compare = (_, _) => 0 }
+impl Show for two<'f, cell<(int => int)>> where 'f: Ord = {
+  let show = q => switch q { | Two(a, _) => if a == a { "equal" } else { "not equal" } }
+}
+let f = (q: two<'x, 'x>): string where 'x: Show => `${q}`
+"#
+    ), @r#"
+f: two<'x, 'x> => string where 'x: Show
+
+error: cannot use `${}` on `two<'x, 'x>`
+ --> test.hex:7:55
+  |
+7 | let f = (q: two<'x, 'x>): string where 'x: Show => `${q}`
+  |                                                       ^ it contains `'x`, which does not implement `Ord`
+  |
+  = help: add `where 'x: Ord` to the function's signature
+"#);
+}
+
+#[test]
+fn an_alias_is_what_it_stands_for_where_it_is_expected() {
+    // §9: in its own file an `opaque` alias is also the type it stands for,
+    // and decides a constructor, a record and a function's parameters. The
+    // same names in two types show that it does.
+    let right = dump(
+        r#"type user = {name: string, age: int}
+type pet = {name: string, age: int}
+type align = Center | Left
+type text = Center | Bold
+opaque type member = user
+opaque type side = align
+opaque type rule = user => bool
+opaque type sides = array<align>
+opaque type both = (align, int)
+opaque type maybe = option<int>
+opaque type res = result<user, string>
+opaque type n = int
+opaque type tagged<'tag, 'a> = 'a
+let a: side = Center
+let b: member = {name: "a", age: 1}
+let c: rule = u => u.age > 18
+let d: sides = [Center, Left]
+let e: both = (Center, 1)
+let f: res = Ok({name: "a", age: 1})
+let g = (x: option<maybe>): maybe => x ?? Some(0)
+let h = (~x: maybe=?, k: int) => (x ?? 0) + k
+let rec m = (~x: maybe=?, k: int): int => if k == 0 { x ?? 0 } else { m(~x=k, k - 1) }
+let i = (k: n) => {
+  let mut t = 0
+  for i in k downto 0 { t = t + i }
+  t
+}
+let j = (x: 'a): tagged<'t, 'a> => x
+let k = (x: side) => switch x { | Center => 1 | Left => 2 }
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+    // An alias has no derives, so none is advised.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+type align = Center | Left
+opaque type side = align
+@deriving(Json)
+type t = {s: side}
+"#
+    ), @r#"
+error: field `s` of `t` is a `side`, which has no `Json.Codec`
+ --> test.hex:5:11
+  |
+4 | @deriving(Json)
+  |           ---- `@deriving(Json)` asks it of every field
+5 | type t = {s: side}
+  |           ^ `side` does not implement `Json.Codec`
+  |
+  = help: implement it with `impl Codec for side = { ... }`, or give `s` a type that has it
+"#);
+}
+
+#[test]
+fn an_impl_for_what_a_type_holds_is_named() {
+    // `impl Eq` is for some pairs only, and the error for an array of pairs
+    // did not say which trait it is.
+    insta::assert_snapshot!(dump(
+        r#"type pair<'a, 'b> = {l: 'a, r: 'b}
+impl Eq for pair<'b, pair<array<'b>, 'a>> where 'a: Eq = { let equal = (_, _) => true }
+let one = (q: pair<'y, 'x>): bool where 'x: Eq, 'y: Eq => q == q
+let many = (q: array<pair<'y, 'x>>): bool where 'x: Eq, 'y: Eq => q == q
+"#
+    ), @r#"
+one: pair<'y, 'x> => bool where 'y: Eq, 'x: Eq
+many: array<pair<'y, 'x>> => bool where 'y: Eq, 'x: Eq
+
+error: cannot use `==` on `pair<'y, 'x>`
+ --> test.hex:3:59
+  |
+3 | let one = (q: pair<'y, 'x>): bool where 'x: Eq, 'y: Eq => q == q
+  |                                                           ^ an `impl` of `Eq` is for only some of the types that this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `==` on `array<pair<'y, 'x>>`
+ --> test.hex:4:67
+  |
+4 | let many = (q: array<pair<'y, 'x>>): bool where 'x: Eq, 'y: Eq => q == q
+  |                                                                   ^ an `impl` of `Eq` is for only some of the types that one in this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn a_switch_on_128_bits_says_what_it_misses() {
+    // Its size does not fit in an `i128`: a compiler with overflow checks
+    // stopped, and another took the type for a small one.
+    insta::assert_snapshot!(dump(
+        "let a = (n: i128) => switch n {
+| 0i128 => 0
+}
+let b = (n: u128) => switch n {
+| 0u128..5u128 => 0
+}
+"
+    ));
+}
+
+#[test]
+fn nothing_leaves_from_the_default_of_a_parameter() {
+    // It was checked as part of the function around, and ran in the function
+    // itself: a string was read as an array, and the program crashed.
+    insta::assert_snapshot!(dump(
+        r#"let outer = (found: option<int>, e: result<int, string>): result<string, string> => {
+  let first = (~k: int=switch found { | Some(q) => q | None => return Ok("early") }, x: int) => [k, x]
+  let second = (~k: int=try e, x: int): result<int, string> => Ok(k + x)
+  for i in 1 to 3 {
+    let third = (~k: int=if i > 1 { break } else { 1 }, x: int) => k + x
+    let _ = (first(1), second(1), third(1))
+  }
+  Ok("end")
+}
+"#
+    ));
+    // Inside a function in the default, they leave that one.
+    let right = dump(
+        r#"let f = (~pick=(xs: array<int>) => {
+  for x in xs { if x > 1 { return x } }
+  0
+}, xs: array<int>) => pick(xs)
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn no_loop_is_left_from_the_condition_of_a_while() {
+    // The checker took it for the loop around, and the program left the
+    // `while`. The head of a `for` runs once, in the loop around.
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  for k in 1 to 2 {
+    while if k == 1 { break } else { false } { () }
+    while { continue } { () }
+    for _ in 1 to if k == 1 { break } else { 0 } { () }
+  }
+}
+"#
+    ));
+}
+
+#[test]
+fn shared_modify_is_only_called() {
+    // Its closure gives back a value beside the new one, which a function
+    // value has no place for: `m(s, f)` read a number as an address.
+    insta::assert_snapshot!(dump(
+        r#"let s = Shared.make([1])
+let m = Shared.modify
+let given = Shared.modify(s, ...)
+let later = Shared.modify(s, _)
+let set = (mut v: array<int>) => {
+  v = [2]
+  1
+}
+let apply = (f, x) => f(x, set)
+let passed = apply(Shared.modify, s)
+let right = s->Shared.modify((mut v) => {
+  v = [2]
+  1
+})
+"#
+    ));
+}
+
+#[test]
+fn a_panic_with_an_argument_left_out_does_not_diverge() {
+    // It only makes a function, so the name was read without a value.
+    insta::assert_snapshot!(dump(
+        r#"let show = (found: option<array<string>>): int => {
+  let Some(a) = found else { panic(_) }
+  let Some(b) = found else { panic(...) }
+  let Some(c) = found else { panic("none") }
+  a->Array.length + b->Array.length + c->Array.length
+}
+"#
+    ));
+}
+
+#[test]
+fn a_local_function_that_reads_what_changes_is_not_generic() {
+    // An internal error, where the variable of the type is written in the
+    // function and not in an annotation of the `let`.
+    insta::assert_snapshot!(dump(
+        r#"let f = () => {
+  let mut n = 1
+  let count = (xs: array<'b>): int => n + xs->Array.length
+  let rec down = (xs: array<'c>, k: int): int => if k == 0 { n } else { down(xs, k - 1) }
+  let mut same = (x: 'd): 'd => x
+  n = 2
+  same = x => x
+  (count([1]), down([1], 2), same(1))
+}
+"#
+    ));
+    let right = dump(
+        r#"let f = () => {
+  let n = 1
+  let count = (xs: array<'b>): int => n + xs->Array.length
+  count([1]) + count(["a"])
+}
+"#,
+    );
+    assert!(!right.contains("error"), "{right}");
+}
+
+#[test]
+fn a_computed_value_of_an_impl_is_not_generic() {
+    // An internal error: a value is computed once, and this one would have
+    // to be at each type the `impl` is used with.
+    insta::assert_snapshot!(dump(
+        r#"trait Zero = { let zero: self }
+type page<'a> = {items: array<'a>, n: int}
+let start = () => 3
+impl Zero for page<'a> = {
+  let zero: page<'a> = {
+    let n = start()
+    {items: [], n}
+  }
+}
+impl Zero for int = { let zero = start() }
+derive Zero for record where 'field: Zero = {
+  let zero = Fields.build(_ => Zero.zero)
+}
+"#
+    ));
+}
+
+#[test]
+fn alternatives_inside_alternatives_have_one_type() {
+    insta::assert_snapshot!(dump(
+        "type t2 = E(int, int) | F\n\
+         type t = A(int) | B(int) | C(string) | D(t2)\n\
+         let bad = (v: t) => switch v {\n| A(x) | (B(x) | C(x)) => x\n| D(_) => 0\n}\n\
+         let missing = (v: t) => switch v {\n| A(x) | (B(x) | C(_)) => x\n| D(_) => 0\n}\n"
+    ), @r#"
+bad: t => int
+missing: t => int
+
+error: `x` is not bound in every alternative
+ --> test.hex:8:13
+  |
+8 | | A(x) | (B(x) | C(_)) => x
+  |             ^ bound here
+  |                  ---- `x` is missing here
+  |
+  = help: every alternative of `|` must bind the same names
+
+error: mismatched types
+ --> test.hex:4:20
+  |
+4 | | A(x) | (B(x) | C(x)) => x
+  |                    ^ expected `int`, found `string`
+  |                    - every alternative must give it one type
+"#);
+}
+
+#[test]
+fn a_variable_is_one_type_where_two_impls_are_compared() {
+    // `pair<'a, 'a>` is no `pair<int, string>`, and no type is a box of
+    // itself, so each type has one `impl` at most. One that is still open
+    // can have either, unless it says that both parts are one type.
+    let types = "type pair<'a, 'b> = {a: 'a, b: 'b}\n\
+         type box<'a> = Box('a)\n\
+         trait Named = { let label: self => string }\n";
+    insta::assert_snapshot!(dump(&format!(
+        "{types}\
+         impl Named for pair<'a, 'a> = {{ let label = _ => \"same\" }}\n\
+         impl Named for pair<int, string> = {{ let label = _ => \"mixed\" }}\n\
+         impl Named for ('a, box<'a>) = {{ let label = _ => \"deeper\" }}\n\
+         impl Named for ('b, 'b) = {{ let label = _ => \"as deep\" }}\n\
+         let twice = x => Named.label({{a: x, b: x}})\n\
+         @deriving(From)\n\
+         type failure<'a> = Plain('a) | Boxed(box<'a>)\n"
+    )), @"twice: 'a => string");
+    insta::assert_snapshot!(dump(&format!(
+        "{types}\
+         impl Named for pair<'a, 'a> = {{ let label = _ => \"same\" }}\n\
+         impl Named for pair<int, int> = {{ let label = _ => \"ints\" }}\n\
+         impl Named for ('a, box<'b>) = {{ let label = _ => \"right\" }}\n\
+         impl Named for (box<'a>, 'b) = {{ let label = _ => \"left\" }}\n\
+         trait Apart = {{ let apart: self => string }}\n\
+         impl Apart for pair<'a, 'a> = {{ let apart = _ => \"same\" }}\n\
+         impl Apart for pair<int, string> = {{ let apart = _ => \"mixed\" }}\n\
+         let open_ = (x, y) => Apart.apart({{a: x, b: y}})\n\
+         let neither = Apart.apart({{a: 1, b: 2.0}})\n\
+         @deriving(From)\n\
+         type failure<'a, 'b> = Plain('a) | Boxed(box<'b>)\n"
+    )), @r#"
+open_: ('a, 'b) => string
+neither: string
+
+error: `Named` is implemented twice for `pair<int, int>`
+ --> test.hex:5:6
+  |
+4 | impl Named for pair<'a, 'a> = { let label = _ => "same" }
+  |      ----- first implemented here
+5 | impl Named for pair<int, int> = { let label = _ => "ints" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `Named` is implemented twice for `(box<'a>, 'b)`
+ --> test.hex:7:6
+  |
+6 | impl Named for ('a, box<'b>) = { let label = _ => "right" }
+  |      ----- first implemented here
+7 | impl Named for (box<'a>, 'b) = { let label = _ => "left" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: cannot tell which `impl` of `Apart` this needs
+  --> test.hex:11:35
+   |
+11 | let open_ = (x, y) => Apart.apart({a: x, b: y})
+   |                                   ^^^^^^^^^^^^ `pair<'a, 'b>` is not known well enough
+   |
+   = help: add a type annotation, such as `let xs: array<int> = ...`
+
+error: `pair<int, float>` does not implement `Apart`
+  --> test.hex:12:27
+   |
+12 | let neither = Apart.apart({a: 1, b: 2.0})
+   |               ----------- the parameter's type comes from here
+   |                           ^^^^^^^^^^^^^^ expected a type that implements `Apart`, found `pair<int, float>`
+   |
+   = help: write `impl Apart for pair<int, float> = { ... }` next to `Apart` or to the type
+
+error: `Plain` and `Boxed` can wrap the same type
+  --> test.hex:14:36
+   |
+14 | type failure<'a, 'b> = Plain('a) | Boxed(box<'b>)
+   |                        ----- this wraps `'a`
+   |                                    ^^^^^ this wraps `box<'b>`
+   |
+   = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+"#);
+}
+
+#[test]
+fn heads_of_impls_know_the_types_of_their_file() {
+    // They are read before the types are declared, and an alias of the
+    // file was a type of its own there.
+    insta::assert_snapshot!(dump(
+        "type id = int\n\
+         type box<'a> = Box('a)\n\
+         type ints = box<int>\n\
+         trait Named = { let named: self => string }\n\
+         impl Named for id = { let named = _ => \"id\" }\n\
+         impl Named for int = { let named = _ => \"int\" }\n\
+         impl Named for ints = { let named = _ => \"ints\" }\n\
+         impl Named for box<int> = { let named = _ => \"box\" }\n\
+         impl Show for id = { let show = _ => \"id\" }\n\
+         impl Eq for box = { let equal = (_, _) => true }\n"
+    ), @r#"
+error: `Named` is implemented twice for `int`
+ --> test.hex:6:6
+  |
+5 | impl Named for id = { let named = _ => "id" }
+  |      ----- first implemented here
+6 | impl Named for int = { let named = _ => "int" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: `Named` is implemented twice for `box<int>`
+ --> test.hex:8:6
+  |
+7 | impl Named for ints = { let named = _ => "ints" }
+  |      ----- first implemented here
+8 | impl Named for box<int> = { let named = _ => "box" }
+  |      ^^^^^ implemented again here
+  |
+  = help: remove one of them: a program has one `impl` of a trait for a type
+
+error: a program cannot implement `Show` for `int`
+ --> test.hex:9:6
+  |
+9 | impl Show for id = { let show = _ => "id" }
+  |      ^^^^ `Show` and `int` both come with Hex
+  |
+  = help: wrap it in a type of your own, as in `type wrapped = Wrapped(int)`, and implement `Show` for that
+
+error: `box` takes 1 type argument, but 0 were given
+  --> test.hex:10:13
+   |
+10 | impl Eq for box = { let equal = (_, _) => true }
+   |             ^^^ wrong number of type arguments
+   |
+   = help: write `box<'a>`
+"#);
+}
+
+#[test]
+fn from_is_not_derived_of_payloads_that_can_be_one_type() {
+    insta::assert_snapshot!(dump(
+        "@deriving(From)\n\
+         type failure<'a, 'b> = Name('a) | Bad('b) | Both('a, 'b)\n\
+         @deriving(From)\n\
+         type listed<'a> = Many(array<'a>) | Names(array<string>) | One(string)\n\
+         @deriving(From)\n\
+         type fine<'a> = Item(array<'a>) | Pair(('a, 'a)) | Text(string)\n"
+    ), @r#"
+error: `Name` and `Bad` can wrap the same type
+ --> test.hex:2:35
+  |
+2 | type failure<'a, 'b> = Name('a) | Bad('b) | Both('a, 'b)
+  |                        ---- this wraps `'a`
+  |                                   ^^^ this wraps `'b`
+  |
+  = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+
+error: `Many` and `Names` can wrap the same type
+ --> test.hex:4:37
+  |
+4 | type listed<'a> = Many(array<'a>) | Names(array<string>) | One(string)
+  |                   ---- this wraps `array<'a>`
+  |                                     ^^^^^ this wraps `array<string>`
+  |
+  = help: `@deriving(From)` needs one constructor per error type, so `try` knows which to use, whatever the type arguments are; wrap one of them in a type of its own, or remove `From` and convert with `switch`
+"#);
+}
+
+#[test]
+fn chars_have_no_surrogates() {
+    insta::assert_snapshot!(dump(
+        "let all = (c: char) => switch c {\n\
+         | '\\u{0}'..'\\u{D7FF}' => 1\n| '\\u{E000}'..'\\u{10FFFF}' => 2\n}\n\
+         let some = (c: char) => switch c {\n\
+         | '\\u{0}'..'\\u{D7FE}' => 1\n| '\\u{E001}'..'\\u{10FFFF}' => 2\n}\n\
+         let floats = (x: f32) => switch x {\n\
+         | 0.1f32 => 1\n| 0.100000001f32 => 2\n| _ => 3\n}\n"
+    ), @r#"
+all: char => int
+some: char => int
+floats: f32 => int
+
+error: `switch` does not handle every case
+ --> test.hex:5:32
+  |
+5 | let some = (c: char) => switch c {
+  |                                ^ missing case: `'\u{d7ff}'..'\u{e000}'`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+warning: unreachable case
+  --> test.hex:11:3
+   |
+11 | | 0.100000001f32 => 2
+   |   ^^^^^^^^^^^^^^ the cases above already match every value this matches
+   |
+   = help: remove it, or move it above the cases that cover it
+"#);
+}
+
+#[test]
+fn a_type_with_an_eq_for_some_is_a_key_only_with_a_hash_for_them() {
+    // `count` was taken because `box<string>` has a `Hash`, and `box<int>`,
+    // whose own `Eq` says that two are equal, was then hashed by its fields.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = {v: 'a, n: int}
+type holder<'a> = {h: array<box<'a>>}
+impl Eq for box<int> = { let equal = (a, b) => a.v == b.v }
+impl Hash for box<string> = { let hash = b => b.v->hash }
+impl Ord for box<string> = { let compare = (a, b) => compare(a.v, b.v) }
+
+let same = (a, b) => {v: a, n: 1} == {v: b, n: 2}
+let count = (a, b) => Set.fromArray([{v: a, n: 1}, {v: b, n: 2}])->Set.size
+let held = a => Set.fromArray([{h: [{v: a, n: 1}]}])->Set.size
+let less = (a, b) => {v: a, n: 1} < {v: b, n: 2}
+let strings = (a: string) => Set.fromArray([{v: a, n: 1}])->Set.size
+"#
+    ), @r#"
+same: ('a, 'a) => bool where 'a: Eq
+count: ('a, 'a) => int where 'a: Eq
+held: 'a => int where 'a: Eq, 'a: Hash
+less: ('a, 'a) => bool where 'a: Eq
+strings: string => int
+
+error: `box<'a>` does not implement `Hash`
+ --> test.hex:8:37
+  |
+8 | let count = (a, b) => Set.fromArray([{v: a, n: 1}, {v: b, n: 2}])->Set.size
+  |                       ------------- the parameter's type comes from here
+  |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this needs `box<'a>` to implement `Hash`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<'a> = { ... }` next to the type
+
+error: `box<'a>` does not implement `Hash`
+ --> test.hex:9:31
+  |
+9 | let held = a => Set.fromArray([{h: [{v: a, n: 1}]}])->Set.size
+  |                 ------------- the parameter's type comes from here
+  |                               ^^^^^^^^^^^^^^^^^^^^^ this needs `box<'a>` to implement `Hash`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<'a> = { ... }` next to the type
+
+error: cannot use `<` on `box<'a>`
+  --> test.hex:10:22
+   |
+10 | let less = (a, b) => {v: a, n: 1} < {v: b, n: 2}
+   |                      ^^^^^^^^^^^^ `box<'a>` does not implement `Ord`
+   |                                   - `<` needs `Ord`
+   |
+   = help: `box<'a>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<'a> = { ... }` next to the type
+"#);
+}
+
+#[test]
+fn an_impl_for_some_asks_no_more_of_generic_code() {
+    // `box<wrap<'b>>` needs `'b: Eq`, which the `Eq` of `wrap` does not ask
+    // for: `same` is for boxes of a `wrap` alone, and not for functions in
+    // one. `label` says as much of `'b` as the `impl` asks.
+    insta::assert_snapshot!(dump(
+        r#"type wrap<'a> = {w: 'a}
+type box<'a> = {v: 'a}
+impl Eq for wrap<'x> = { let equal = (_, _) => true }
+impl Eq for box<wrap<'b>> where 'b: Eq = { let equal = (a, b) => a.v.w == b.v.w }
+impl Show for box<wrap<'b>> where 'b: Show = { let show = x => `${x.v.w}` }
+
+let label = x => `${{v: x}}`
+let labelled = (x: 'a): string where 'a: Show => `${{v: x}}`
+let same = (a, b) => {v: a} == {v: b}
+let wrong = same({w: () => 1}, {w: () => 2})
+"#
+    ), @r#"
+label: 'a => string where 'a: Show
+labelled: 'a => string where 'a: Show
+same: (wrap<'a>, wrap<'a>) => bool where 'a: Eq
+wrong: bool
+
+error: `() => int` does not implement `Eq`
+  --> test.hex:10:22
+   |
+ 1 | type wrap<'a> = {w: 'a}
+   |                  - the field's type is declared here
+...
+10 | let wrong = same({w: () => 1}, {w: () => 2})
+   |                      ^^^^^^^ expected a type that implements `Eq`, found `() => int`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead
+"#);
+}
+
+#[test]
+fn a_where_bounds_a_variable_of_the_traits_argument() {
+    // The `'b` of `impl From<array<'b>> for keyed` is a variable of the
+    // `impl` as well, and what its `where` asks is asked where it is used.
+    insta::assert_snapshot!(dump(
+        r#"trait Key = { let key: self => string }
+impl Key for int = { let key = n => `${n}` }
+
+type keyed = Keyed(string)
+impl From<array<'b>> for keyed where 'b: Key = {
+  let from = xs => Keyed(xs->Array.map(Key.key)->Array.join(","))
+}
+impl From<option<'b>> for keyed where 'c: Key = { let from = _ => Keyed("") }
+
+let ints = (r: result<int, array<int>>): result<int, keyed> => Ok(try r)
+let texts = (r: result<int, array<string>>): result<int, keyed> => Ok(try r)
+"#
+    ), @r#"
+ints: result<int, array<int>> => result<int, keyed>
+texts: result<int, array<string>> => result<int, keyed>
+
+error: `'c` is not a variable of this `impl`
+ --> test.hex:8:39
+  |
+8 | impl From<option<'b>> for keyed where 'c: Key = { let from = _ => Keyed("") }
+  |                                       ^^ not in the type after `for`, nor in the trait's arguments
+  |
+  = help: bound a variable that the `impl` has, or remove `'c` from `where`
+
+error: `try` cannot turn `array<string>` into `keyed`
+  --> test.hex:11:71
+   |
+11 | let texts = (r: result<int, array<string>>): result<int, keyed> => Ok(try r)
+   |                                              ------------------ the function returns errors of type `keyed`
+   |                                                                       ^^^^^ the error here is `array<string>`
+   |
+   = help: add `@deriving(From)` to `keyed` with a constructor that wraps `array<string>`, or convert the error with `switch`
+"#);
+}
+
+#[test]
+fn an_impl_for_some_of_a_type_is_not_for_all_of_it() {
+    // `two<'x, 'y>` is not always a `two<int, 'i>`: the code of its `impl`
+    // may not run on another, nor without what its `where` asks for. Only a
+    // missing built-in trait was reported, and every other reason was taken
+    // for a yes.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, 'b)
+type box<'a> = Box('a)
+trait Tag = { let tag: self => string }
+impl Tag for int = { let tag = n => `${n}` }
+impl Hash for box<'a> where 'a: Tag = {
+  let hash = b => switch b { | Box(x) => String.length(Tag.tag(x)) }
+}
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `${hash(i)}` }
+}
+
+let shown = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+let nested = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let untagged = `${hash(Box("text"))}`
+let asked = (q: two<'x, 'y>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let known = (q: two<int, box<'y>>): string where 'y: Tag => `${q}`
+"#
+    ), @r#"
+shown: two<'x, 'y> => string where 'x: Show, 'y: Show
+nested: two<'x, box<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+untagged: string
+asked: two<'x, 'y> => string where 'x: Show, 'y: Hash, 'y: Show
+known: two<int, box<'y>> => string where 'y: Tag
+
+error: cannot use `${}` on `two<'x, 'y>`
+  --> test.hex:12:69
+   |
+12 | let shown = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+   |                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:13:85
+   |
+13 | let nested = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: `string` does not implement `Tag`
+  --> test.hex:14:24
+   |
+14 | let untagged = `${hash(Box("text"))}`
+   |                   ---- the parameter's type comes from here
+   |                        ^^^^^^^^^^^ this needs `string` to implement `Tag`
+   |
+   = help: write `impl Tag for string = { ... }` next to `Tag`
+"#);
+}
+
+#[test]
+fn an_impl_of_iterable_for_some_of_a_type() {
+    // `for` took the `impl` for `two<int, 'b>` for any `two`, and the
+    // elements for values of any type.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, array<'b>)
+trait Tag = { let tag: self => string }
+type tagged<'a> = Tagged(array<'a>)
+impl Iterable<'b> for two<int, 'b> = {
+  let toArray = q => switch q { | Two(_, xs) => xs }
+}
+impl Iterable<'a> for tagged<'a> where 'a: Tag = {
+  let toArray = q => switch q { | Tagged(xs) => xs }
+}
+
+let sum = (q: two<'x, 'y>): int => {
+  let mut n = 0
+  for x in q { n = n + x }
+  n
+}
+let right = (q: two<int, int>): int => {
+  let mut n = 0
+  for x in q { n = n + x }
+  n
+}
+let untagged = (q: tagged<'z>): int => {
+  let mut n = 0
+  for _ in q { n = n + 1 }
+  n
+}
+let texts = (q: tagged<string>): int => {
+  let mut n = 0
+  for _ in q { n = n + 1 }
+  n
+}
+"#
+    ), @r#"
+sum: two<'x, 'y> => int
+right: two<int, int> => int
+untagged: tagged<'z> => int
+texts: tagged<string> => int
+
+error: `for` cannot loop over this value
+  --> test.hex:13:12
+   |
+13 |   for x in q { n = n + x }
+   |            ^ this is `two<'x, 'y>`, and its `impl Iterable` is for only some of these types
+   |
+   = help: write the type that the `impl` is for, or an `impl` for all of them
+
+error: `for` cannot loop over this value
+  --> test.hex:23:12
+   |
+23 |   for _ in q { n = n + 1 }
+   |            ^ its `impl Iterable` needs `'z` to implement `Tag`
+   |
+   = help: add `where 'z: Tag` to the function's signature
+
+error: `for` cannot loop over this value
+  --> test.hex:28:12
+   |
+28 |   for _ in q { n = n + 1 }
+   |            ^ its `impl Iterable` needs `string` to implement `Tag`
+   |
+   = help: write `impl Tag for string = { ... }`
+"#);
+}
+
+#[test]
+fn what_one_impl_was_found_to_have_says_nothing_of_the_next() {
+    // The first `impl Show` asks for `Hash` of `w<'x>`, which has it, as
+    // `'x` has `Num`. The second asks for that of `w<'y>`, whose variables
+    // had the same numbers, so the answer of the first was given again.
+    insta::assert_snapshot!(dump(
+        r#"type cell<'a> = Cell('a)
+type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+type quad<'a, 'b, 'c, 'd> = Quad('a, 'b, 'c, 'd)
+
+impl Num for cell<'a> where 'a: Num = {
+  let add = (a, b) => switch (a, b) { | (Cell(x), Cell(y)) => Cell(x + y) }
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let _ = x + x
+    1 } }
+}
+impl Show for quad<cell<'f>, int, 'h, 'i> where 'h: Hash = {
+  let show = q => switch q { | Quad(_, _, h, _) => `one ${hash(h)}` }
+}
+impl Show for quad<int, cell<'f>, 'h, 'i> where 'i: Hash = {
+  let show = q => switch q { | Quad(_, _, _, i) => `two ${hash(i)}` }
+}
+let f = (q: quad<'x, 'y, w<'x>, w<'y>>): string where 'x: Show, 'x: Hash, 'x: Num, 'y: Show, 'y: Hash => `${q}`
+"#
+    ), @r#"
+f: quad<'x, 'y, w<'x>, w<'y>> => string where 'x: Hash, 'x: Show, 'x: Num, 'y: Hash, 'y: Show
+
+error: cannot use `${}` on `quad<'x, 'y, w<'x>, w<'y>>`
+  --> test.hex:25:109
+   |
+25 | let f = (q: quad<'x, 'y, w<'x>, w<'y>>): string where 'x: Show, 'x: Hash, 'x: Num, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                                             ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn an_eq_for_some_of_a_type_takes_the_order_of_those_alone() {
+    // `box<int>` has the structural `Ord`, also inside another type;
+    // `box<string>` has an `Eq` of its own and no `Ord`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type holds = {b: box<string>, n: int}
+type wrap<'a> = Wrap(box<'a>)
+type deep<'a> = Deep(wrap<'a>, int)
+impl Eq for box<string> = { let equal = (_, _) => true }
+let a = (x: holds, y: holds) => x < y
+let b = (x: wrap<string>, y: wrap<string>) => x < y
+let c = (x: wrap<'a>, y: wrap<'a>): bool where 'a: Ord => x < y
+let d = (x: deep<string>, y: deep<string>) => x < y
+let e = (x: deep<int>, y: deep<int>) => x < y
+let f = (x: deep<string>, y: deep<string>) => x == y
+let g = (x: array<(wrap<string>, int)>, y) => x < y
+let h = (x: deep<string>) => hash(x)
+let i = (m: Map.t<deep<string>, int>) => m->Map.size
+"#
+    ), @r#"
+a: (holds, holds) => bool
+b: (wrap<string>, wrap<string>) => bool
+c: (wrap<'a>, wrap<'a>) => bool where 'a: Ord
+d: (deep<string>, deep<string>) => bool
+e: (deep<int>, deep<int>) => bool
+f: (deep<string>, deep<string>) => bool
+g: (array<(wrap<string>, int)>, 'a) => bool
+h: deep<string> => int
+i: Map.t<deep<string>, int> => int
+
+error: cannot use `<` on `holds`
+ --> test.hex:6:33
+  |
+6 | let a = (x: holds, y: holds) => x < y
+  |                                 ^ `holds` does not implement `Ord`
+  |                                   - `<` needs `Ord`
+  |
+  = help: `holds` holds `box`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for box = { ... }`, or for `holds`
+
+error: cannot use `<` on `wrap<string>`
+ --> test.hex:7:47
+  |
+7 | let b = (x: wrap<string>, y: wrap<string>) => x < y
+  |                                               ^ it contains `box<string>`, which does not implement `Ord`
+  |                                                 - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `wrap<'a>`
+ --> test.hex:8:59
+  |
+8 | let c = (x: wrap<'a>, y: wrap<'a>): bool where 'a: Ord => x < y
+  |                                                           ^ it contains `box<'a>`, which does not implement `Ord`
+  |                                                             - `<` needs `Ord`
+  |
+  = help: `box<'a>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<'a> = { ... }` next to the type
+
+error: cannot use `<` on `deep<string>`
+ --> test.hex:9:47
+  |
+9 | let d = (x: deep<string>, y: deep<string>) => x < y
+  |                                               ^ it contains `box<string>`, which does not implement `Ord`
+  |                                                 - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `array<(wrap<string>, int)>`
+  --> test.hex:12:47
+   |
+12 | let g = (x: array<(wrap<string>, int)>, y) => x < y
+   |                                               ^ it contains `box<string>`, which does not implement `Ord`
+   |                                                 - `<` needs `Ord`
+   |
+   = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: `box<string>` does not implement `Hash`
+  --> test.hex:13:35
+   |
+13 | let h = (x: deep<string>) => hash(x)
+   |                              ---- the parameter's type comes from here
+   |                                   ^ this needs `box<string>` to implement `Hash`
+   |
+   = help: `box<string>` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for box<string> = { ... }` next to the type
+"#);
+}
+
+#[test]
+fn what_holds_for_some_of_a_type_is_not_known_of_all() {
+    // `'y` was taken for a `p<'q>` with `'q: Num`, the only type the first
+    // `impl` is for, and then had `Hash`: a `p<string>` was added to itself.
+    // `p` has no `impl`, so `g` is right.
+    insta::assert_snapshot!(dump(
+        r#"type p<'q> = P('q)
+type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Hash for box<p<'q>> where 'q: Num = {
+  let hash = b => switch b { | Box(P(x)) => {
+    let _ = x + x
+    1 } }
+}
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `${hash(i)}` }
+}
+let f = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+let g = (q: two<'x, p<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+"#
+    ), @r#"
+f: two<'x, box<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+g: two<'x, p<'y>> => string where 'x: Show, 'y: Hash, 'y: Show
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:12:80
+   |
+12 | let f = (q: two<'x, box<'y>>): string where 'x: Show, 'y: Show, 'y: Hash => `${q}`
+   |                                                                                ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn a_trait_that_narrows_a_variable_says_nothing_of_all_types() {
+    // A `box` with a `Show` or `Hash` or `Tag` of its own for some types says
+    // nothing of what `'f` can be, unless there is only one.
+    insta::assert_snapshot!(dump(
+        r#"type p<'q> = P('q)
+type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+impl Num for p<'q> = {
+  let add = (a, _) => a
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+impl Show for box<p<'q>> where 'q: Num = { let show = _ => "box" }
+impl Show for two<box<'f>, int> where 'f: Num = {
+  let show = q => switch q { | Two(Box(x), _) => {
+    let _ = x + x
+    "sum" } }
+}
+let f = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+type case<'a> = Case('a)
+impl Eq for case<string> = { let equal = (_, _) => true }
+impl Show for two<case<'f>, string> where 'f: Num = { let show = _ => "sum" }
+let g = (q: two<'x, string>): string where 'x: Show, 'x: Hash => `${q}`
+trait Tag = { let tag: self => string }
+type tagged<'a> = Tagged('a)
+impl Tag for tagged<int> = { let tag = _ => "int" }
+impl Tag for tagged<string> = { let tag = _ => "string" }
+impl Show for two<tagged<'f>, bool> where 'f: Num = { let show = _ => "sum" }
+let h = (q: two<'x, bool>): string where 'x: Show, 'x: Tag => `${q}`
+type one<'a> = One('a)
+impl Tag for one<int> = { let tag = _ => "int" }
+impl Show for two<one<'f>, float> where 'f: Num = { let show = _ => "sum" }
+let right = (q: two<'x, float>): string where 'x: Show, 'x: Tag => `${q}`
+"#
+    ), @r#"
+f: two<'x, 'y> => string where 'x: Show, 'y: Show
+g: two<'x, string> => string where 'x: Hash, 'x: Show
+h: two<'x, bool> => string where 'x: Show, 'x: Tag
+right: two<'x, float> => string where 'x: Show, 'x: Tag
+
+error: cannot use `${}` on `two<'x, 'y>`
+  --> test.hex:18:65
+   |
+18 | let f = (q: two<'x, 'y>): string where 'x: Show, 'y: Show => `${q}`
+   |                                                                 ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, string>`
+  --> test.hex:22:69
+   |
+22 | let g = (q: two<'x, string>): string where 'x: Show, 'x: Hash => `${q}`
+   |                                                                     ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+
+error: cannot use `${}` on `two<'x, bool>`
+  --> test.hex:28:66
+   |
+28 | let h = (q: two<'x, bool>): string where 'x: Show, 'x: Tag => `${q}`
+   |                                                                  ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn the_type_of_a_closure_from_a_trial_that_was_undone() {
+    // The variable of the `impl`, made in the trial that finds what `xs` is,
+    // had the number of the next one made after it: `xs[0]` was a `string`.
+    insta::assert_snapshot!(dump(
+        r#"trait Give<'t> = { let give: self => 't }
+type sole = Sole
+impl Give<array<'b>> for sole = { let give = _ => [] }
+let use = (x, f) => f(Give.give(x))
+let id = x => x
+let shown = () => use(Sole, xs => {
+  let s = id("a")
+  let w = xs[0] ?? 5
+  `${s} ${w}`
+})
+let all = (): array<int> => use(Sole, xs => xs)
+"#
+    ), @r#"
+use: ('a, 'b => 'c) => 'c where 'a: Give
+id: 'a => 'a
+shown: () => string
+all: () => array<int>
+"#);
+}
+
+#[test]
+fn a_trait_whose_argument_holds_the_type_itself() {
+    // What the `impl` asked was asked of the variable after its traits were
+    // read, and lost: `sole` counted as a number. `h` did not end.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = { let conv: self => 't }
+type sole = Sole
+impl Conv<'b> for sole where 'b: Num = { let conv = _ => panic("never") }
+let twice = x => [x, Conv.conv(x)]
+let a = () => twice(Sole)
+type t<'a> = T('a)
+type box<'a> = Box('a)
+impl Conv<'b> for t<'b> = { let conv = x => switch x { | T(v) => v } }
+let g = x => [Box(x), Conv.conv(x)]
+let h = z => g(T(z))
+"#
+    ), @r#"
+twice: 'a => array<'a> where 'a: Conv
+a: () => array<_>
+g: 'a => array<box<'a>> where 'a: Conv
+h: 'a => array<box<_>>
+
+error: `sole` does not implement `Num`
+ --> test.hex:5:21
+  |
+5 | let a = () => twice(Sole)
+  |               ----- the parameter's type comes from here
+  |                     ^^^^ expected a type that implements `Num`, found `sole`
+  |
+  = help: write `impl Num for sole = { ... }` next to the type to use `+`, `-`, `*`, `/`, `%` and unary `-` on it
+
+error: this needs a type that contains itself
+  --> test.hex:10:16
+   |
+10 | let h = z => g(T(z))
+   |                ^^^^ `t<'a>` would have to be a part of itself
+   |
+   = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn a_type_of_its_own_eq_for_some_types_in_another() {
+    // Only the holders of a `box<string>` have no order.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type wrap<'a> = Wrap(box<'a>)
+type numbers = {b: box<int>, n: int}
+type names = {b: box<string>, n: int, m: int}
+impl Eq for box<string> = { let equal = (_, _) => true }
+let a = Wrap(Box(1)) < Wrap(Box(2))
+let b = Wrap(Box("a")) < Wrap(Box("b"))
+let c = (x: numbers, y: numbers) => x < y
+let d = (x: names, y: names) => x < y
+"#
+    ), @r#"
+a: bool
+b: bool
+c: (numbers, numbers) => bool
+d: (names, names) => bool
+
+error: cannot use `<` on `wrap<string>`
+ --> test.hex:7:9
+  |
+7 | let b = Wrap(Box("a")) < Wrap(Box("b"))
+  |         ^^^^^^^^^^^^^^ it contains `box<string>`, which does not implement `Ord`
+  |                        - `<` needs `Ord`
+  |
+  = help: `box<string>` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for box<string> = { ... }` next to the type
+
+error: cannot use `<` on `names`
+ --> test.hex:9:33
+  |
+9 | let d = (x: names, y: names) => x < y
+  |                                 ^ `names` does not implement `Ord`
+  |                                   - `<` needs `Ord`
+  |
+  = help: `names` holds `box`, which has its own `Eq` but no `Ord` to go with it: write `impl Ord for box = { ... }`, or for `names`
+"#);
+}
+
+#[test]
+fn a_look_that_failed_says_nothing_of_the_next() {
+    // What the `impl` for `two<w<string>, _>` asks was looked for in
+    // `w<string>` and not found, and then counted as found: `w<string>` has no
+    // `Hash`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+type two<'a, 'b> = Two('a, 'b)
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+
+impl Show for two<w<string>, 'i> where 'i: Eq = {
+  let show = _ => "first"
+}
+
+impl Show for two<int, 'i> where 'i: Hash, 'i: Show = {
+  let show = q => switch q { | Two(_, i) => `two ${hash(i)}` }
+}
+
+let f = (q: two<'x, w<string>>): string where 'x: Show, 'x: Hash => `${q}`
+"#
+    ), @r#"
+f: two<'x, w<string>> => string where 'x: Hash, 'x: Show
+
+error: cannot use `${}` on `two<'x, w<string>>`
+  --> test.hex:19:72
+   |
+19 | let f = (q: two<'x, w<string>>): string where 'x: Show, 'x: Hash => `${q}`
+   |                                                                        ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn the_arguments_of_a_declared_trait_are_not_known() {
+    // `'x: Conv` says nothing of `'y`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type two<'a, 'b> = Two('a, 'b)
+trait Conv<'t> = { let conv: self => 't }
+impl Conv<string> for int = { let conv = n => `n${n}` }
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+
+impl Show for two<int, 'i> where 'i: Hash = {
+  let show = q => switch q { | Two(_, i) => `two ${hash(i)}` }
+}
+
+let f = (q: two<'x, box<'y>>): string where 'x: Conv, 'x: Show, 'y: Show => `${q}`
+"#
+    ), @r#"
+f: two<'x, box<'y>> => string where 'x: Show, 'y: Show, 'x: Conv
+
+error: cannot use `${}` on `two<'x, box<'y>>`
+  --> test.hex:16:80
+   |
+16 | let f = (q: two<'x, box<'y>>): string where 'x: Conv, 'x: Show, 'y: Show => `${q}`
+   |                                                                                ^ an `impl` of `Show` is for only some of the types that this can be
+   |
+   = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn a_type_with_an_impl_need_not_have_it_from_its_parts() {
+    // `'y: Hash` is `p<box<string>>` too, and `box<string>` has no `Hash`.
+    insta::assert_snapshot!(dump(
+        r#"type box<'a> = Box('a)
+type p<'q> = P('q)
+type cell<'a> = Cell('a)
+
+impl Hash for box<'a> where 'a: Num = {
+  let hash = b => switch b { | Box(x) => {
+    let y = x + x
+    if true { 7 } else { 2 } } }
+}
+impl Hash for p<box<string>> = {
+  let hash = _ => 1
+}
+impl Hash for cell<p<'f>> where 'f: Hash = {
+  let hash = c => switch c { | Cell(P(x)) => hash(x) }
+}
+
+let f = (q: cell<'y>): int where 'y: Hash => hash(q)
+"#
+    ), @r#"
+f: cell<'y> => int where 'y: Hash
+
+error: mismatched types
+  --> test.hex:17:51
+   |
+17 | let f = (q: cell<'y>): int where 'y: Hash => hash(q)
+   |                                              ---- the parameter's type comes from here
+   |                                                   ^ expected `_`, found `cell<'y>`
+   |
+   = help: `'y` stands for any type the caller chooses, so the code cannot assume it is `p<'a>`; write `p<'a>` instead of `'y` if only `p<'a>` is meant
+"#);
+}
+
+#[test]
+fn an_impl_for_a_type_that_holds_itself_ends() {
+    // Each `x` that the `impl` is for holds another one.
+    insta::assert_snapshot!(dump(
+        r#"trait Tag = { let tag: self => string }
+type box<'a> = Box('a)
+type w<'a> = W(box<'a>)
+impl Show for box<(w<'g>, 'i)> where 'i: Hash = {
+  let show = _ => "s"
+}
+let g = x => `${W(Box(x))}`
+"#
+    ), @r#"
+g: 'a => string where 'a: Show
+
+error: cannot use `${}` on `w<'a>`
+ --> test.hex:7:17
+  |
+7 | let g = x => `${W(Box(x))}`
+  |                 ^^^^^^^^^ an `impl` of `Show` is for only some of the types that one in this can be
+  |
+  = help: add what the `where` of that `impl` asks for to the function's `where`, or write the type that the `impl` is for
+"#);
+}
+
+#[test]
+fn what_a_where_says_is_enough_for_each_impl() {
+    // Three cases for each of six variables, and an `impl` that asks for a
+    // declared trait that the `where` has.
+    insta::assert_snapshot!(dump(
+        r#"type two<'a, 'b> = Two('a, 'b)
+impl Show for two<int, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `int ${a}, ${b}` }
+}
+impl Show for two<string, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `string ${a}, ${b}` }
+}
+impl Show for two<bool, 'i> where 'i: Show = {
+  let show = q => switch q { | Two(a, b) => `bool ${a}, ${b}` }
+}
+let f = (q: two<'x5, two<'x4, two<'x3, two<'x2, two<'x1, two<'x0, 'y>>>>>>): string
+where 'x0: Show, 'x1: Show, 'x2: Show, 'x3: Show, 'x4: Show, 'x5: Show, 'y: Show => `${q}`
+trait Tag = { let tag: self => string }
+type both<'a, 'b> = Both('a, 'b)
+
+impl Tag for string = { let tag = s => s }
+
+impl Show for both<int, 'i> where 'i: Tag = {
+  let show = q => switch q { | Both(_, i) => `two ${Tag.tag(i)}` }
+}
+
+let g = (q: both<'x, 'y>): string where 'x: Show, 'y: Show, 'y: Tag => `${q}`
+"#
+    ), @r#"
+f: two<'x5, two<'x4, two<'x3, two<'x2, two<'x1, two<'x0, 'y>>>>>> => string where 'x5: Show, 'x4: Show, 'x3: Show, 'x2: Show, 'x1: Show, 'x0: Show, 'y: Show
+g: both<'x, 'y> => string where 'x: Show, 'y: Show, 'y: Tag
+"#);
+}
+
+#[test]
+fn a_local_function_asks_for_a_trait_with_parameters() {
+    // `'t` was a type of the item around it.
+    insta::assert_snapshot!(dump(
+        r#"trait Conv<'t> = { let conv: self => 't }
+impl Conv<string> for int = { let conv = n => `n${n}` }
+impl Conv<int> for string = { let conv = s => String.length(s) }
+
+let top = (x: 'b) where 'b: Conv => Conv.conv(x)
+
+let outer = (n: int): string => {
+  let g = (x: 'b) where 'b: Conv => Conv.conv(x)
+  let a: string = g(n)
+  a
+}
+"#
+    ), @r#"
+top: 'b => 't where 'b: Conv
+outer: int => string
+"#);
+}
+
+#[test]
+fn an_impl_is_for_a_type_that_holds_a_function() {
+    // `w` has its `Hash` whatever it is given, and so in `holdsW`. `holdsV`
+    // has none, as `v` holds a function.
+    insta::assert_snapshot!(dump(
+        r#"type w<'a> = W('a)
+impl Hash for w<'a> = { let hash = _ => 1 }
+type holdsW = HoldsW(w<int => int>)
+let a = (x: holdsW) => hash(x)
+type v<'a> = V('a)
+type holdsV = {v: v<int => int>}
+let b = (x: holdsV) => hash(x)
+"#
+    ), @r#"
+a: holdsW => int
+b: holdsV => int
+
+error: `holdsV` does not implement `Hash`
+ --> test.hex:7:29
+  |
+7 | let b = (x: holdsV) => hash(x)
+  |                        ---- the parameter's type comes from here
+  |                             ^ expected a type that implements `Hash`, found `holdsV`
+  |
+  = help: `holdsV` holds a function, which cannot be compared or hashed; write `impl Hash for holdsV = { ... }` to compare it another way
+"#);
+}
+
+#[test]
+fn an_alias_with_its_own_eq_is_no_key_in_its_own_file() {
+    // The two names are equal and were two keys of a map (D78).
+    insta::assert_snapshot!(dump(
+        r#"opaque type name = (string, int)
+impl Eq for name = {
+  let equal = ((a, _), (b, _)) => String.toLowerCase(a) == String.toLowerCase(b)
+}
+let ann: name = ("Ann", 1)
+let low: name = ("ann", 2)
+let keys = () => {
+  let mut ages: Map.t<name, int> = Map.make()
+  ages->Map.set(ann, 30)
+  ages
+}
+let less = ann < low
+let equal = ann == low
+"#
+    ), @r#"
+ann: name
+low: name
+keys: () => Map.t<name, int>
+less: bool
+equal: bool
+
+error: `name` does not implement `Hash`
+ --> test.hex:9:3
+  |
+9 |   ages->Map.set(ann, 30)
+  |   ^^^^ this needs `name` to implement `Hash`
+  |         ------- the parameter's type comes from here
+  |
+  = help: `name` has its own `Eq`, so it needs its own `Hash` too: write `impl Hash for name = { ... }` next to the type
+
+error: cannot use `<` on `name`
+  --> test.hex:12:12
+   |
+12 | let less = ann < low
+   |            ^^^ `name` does not implement `Ord`
+   |                - `<` needs `Ord`
+   |
+   = help: `name` has its own `Eq`, so it needs its own `Ord` too: write `impl Ord for name = { ... }` next to the type
+"#);
+}
+
+#[test]
+fn a_client_as_a_value_is_one_of_a_contract() {
+    // Only a call was looked at: at another type, the code generator said
+    // that this "cannot be compiled yet".
+    let program = |annotation: &str| {
+        dump(&format!(
+            r#"@deriving(Http.Route)
+type route = | @get("/n") Number
+@deriving(Http.Contract)
+@routes(route)
+type api = {{number: int}}
+let make{annotation} = Http.client
+"#
+        ))
+    };
+    assert!(!program(": string => apiClient").contains("error"));
+    insta::assert_snapshot!([program(": string => int"), program("")].join("\n"), @r#"
+make: string => int
+
+error: `Http.client` gives the client of a contract
+ --> test.hex:6:27
+  |
+6 | let make: string => int = Http.client
+  |                           ^^^^^^^^^^^ `int` is not one
+  |
+  = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
+
+make: string => 'a
+
+error: the type of `Http.client(...)` is not known
+ --> test.hex:6:12
+  |
+6 | let make = Http.client
+  |            ^^^^^^^^^^^ a client of which contract?
+  |
+  = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
+"#);
+}
+
+#[test]
+fn a_type_that_an_outer_variable_took_is_not_generic() {
+    // `same` asks for `'a: Conv<'a>`, which made what `last` keeps the type of
+    // `w`, through a variable on its way to it whose level was read before:
+    // `swap` stayed generic, and gave the `int` it kept as a `string`.
+    let program = |ty: fn(&str) -> String, same: &str| {
+        dump(&format!(
+            r#"trait Conv<'k> = {{ let conv: self => 'k }}
+impl Conv<{}> for int = {{ let conv = v => {same} }}
+impl Conv<{}> for string = {{ let conv = v => {same} }}
+let last = Shared.make(None)
+let same = v => Conv.conv(v) == {same}
+let swap = w => {{
+  let before = Shared.get(last)
+  last->Shared.update(_ => Some(Conv.conv(w)))
+  let _ = same(w)
+  before
+}}
+let one = swap(1)
+let other = swap("a")
+"#,
+            ty("int"),
+            ty("string")
+        ))
+    };
+    let itself = program(str::to_string, "v");
+    let inside = program(|of| format!("array<{of}>"), "[v]");
+    insta::assert_snapshot!([itself, inside].join("\n"), @r#"
+last: Shared.t<option<int>>
+same: 'a => bool where 'a: Eq, 'a: Conv
+swap: int => option<int>
+one: option<int>
+other: option<int>
+
+error: mismatched types
+  --> test.hex:13:18
+   |
+12 | let one = swap(1)
+   |           ---- this use gives `swap` the type `int => option<int>`
+13 | let other = swap("a")
+   |             ---- the parameter's type comes from here
+   |                  ^^^ expected `int`, found `string`
+
+last: Shared.t<option<array<int>>>
+same: 'a => bool where 'a: Eq, 'a: Conv
+swap: int => option<array<int>>
+one: option<array<int>>
+other: option<array<int>>
+
+error: mismatched types
+  --> test.hex:13:18
+   |
+12 | let one = swap(1)
+   |           ---- this use gives `swap` the type `int => option<array<int>>`
+13 | let other = swap("a")
+   |             ---- the parameter's type comes from here
+   |                  ^^^ expected `int`, found `string`
+"#);
+}
+
+#[test]
+fn a_variable_may_go_to_one_that_is_itself() {
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+let same = v => Conv.conv(v) == v
+let both = w => Conv.conv(w) == w && same(w)
+let nested = w => same(w) && both(w) && same(Conv.conv(w))
+"#), @r#"
+same: 'a => bool where 'a: Eq, 'a: Conv
+both: 'a => bool where 'a: Eq, 'a: Conv
+nested: 'a => bool where 'a: Eq, 'a: Conv
+"#);
+}
+
+#[test]
+fn the_type_of_an_attribute_is_known_where_it_is_written() {
+    // What `top` is was found below the derive: `hook` was read as a value
+    // and written as a function, and a `string` was called.
+    insta::assert_snapshot!(dump(r#"trait Zero = { let zero: () => self }
+impl Zero for int => string = { let zero = () => n => `rule ${n}` }
+let top = Zero.zero()
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let hook = top
+  let look = value => Fields.map(value, f => `${f.attrs.hook->Option.isSome}`)
+}
+let first: int => string = top
+@deriving(Look)
+type item = {@hook(3) size: int}
+"#), @r#"
+top: _
+first: int => string
+
+error: the type of the attribute `hook` is not known here
+ --> test.hex:7:7
+  |
+7 |   let hook = top
+  |       ^^^^ nothing before this says what it is
+  |
+  = help: write its type, as in `let hook: string = ...`
+"#);
+    // Known above it, or written on it.
+    insta::assert_snapshot!(dump(r#"trait Zero = { let zero: () => self }
+impl Zero for int => string = { let zero = () => n => `rule ${n}` }
+let top = Zero.zero()
+let first: int => string = top
+let later = Zero.zero()
+trait Look = { let look: self => array<string> }
+derive Look for record = {
+  @attribute(Field)
+  let hook = top
+  @attribute(Field)
+  let mark: int => string = later
+  let look = value => Fields.map(value, f => `${f.attrs.hook} ${f.attrs.mark}`)
+}
+@deriving(Look)
+type item = {@hook(3) @mark(4) size: int}
+"#), @r#"
+top: int => string
+first: int => string
+later: int => string
+"#);
+}
+
+#[test]
+fn the_type_of_a_field_is_known_where_there_is_a_field() {
+    // Outside the function for each field nothing says which type it is.
+    insta::assert_snapshot!(dump(r#"trait All = { let all: self => string }
+derive All for record where 'field: Show = {
+  let all = value => {
+    let pair = (x: 'field) => [x]
+    let twice = (x: 'field) where 'field: Num => x + x
+    let shown = (x: string) where 'field: Show => x
+    let any = (x: 'a) => [x]
+    let none: option<'field> = None
+    Fields.map(value, f => {
+      let kept: 'field = f.value
+      let held = (x: 'field) => [x]
+      shown(`${any(kept)}${held(kept)}`)
+    })->Array.join(",")
+  }
+}
+@deriving(All)
+type item = {name: string, n: int}
+"#), @r#"
+error: there is no field here
+ --> test.hex:4:20
+  |
+4 |     let pair = (x: 'field) => [x]
+  |                    ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+
+error: there is no field here
+ --> test.hex:5:21
+  |
+5 |     let twice = (x: 'field) where 'field: Num => x + x
+  |                     ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+
+error: `'field` does not appear in the function's signature
+ --> test.hex:6:35
+  |
+6 |     let shown = (x: string) where 'field: Show => x
+  |                                   ^^^^^^ not used by any parameter or the return type
+  |
+  = help: use `'field` in a parameter's type, or remove this bound
+
+error: there is no field here
+ --> test.hex:8:22
+  |
+8 |     let none: option<'field> = None
+  |                      ^^^^^^ `'field` is the type of the field at hand
+  |
+  = help: use `'field` in a function given to `Fields.map`, `fold`, `build`, `tryBuild` or `list`, or in an attribute; if the function takes a value of any type, write `'a`
+"#);
+}
+
+#[test]
+fn a_type_found_while_a_trait_is_asked_of_another() {
+    // `box<'b>` is to be the type of `k`, and is asked for the `Num` of `k`,
+    // which only `box<int>` has. That makes `'b` an `int`, whose `Conv`
+    // makes `k` an `int` in turn: `k` was both, and was read as either.
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for int = { let conv = x => x * 1000 }
+type box<'a> = {v: 'a}
+impl Num for box<int> = {
+  let add = (a, b) => {v: a.v + b.v}
+  let subtract = (a, _) => a
+  let multiply = (a, _) => a
+  let divide = (a, _) => a
+  let remainder = (a, _) => a
+  let negate = a => a
+}
+type pair<'a> = {a: 'a, f: int => int}
+impl Eq for pair<int> = { let equal = (x, y) => x.a == y.a }
+let both = (a, b) => [Conv.conv(a), Conv.conv(b)]
+let added = w => {
+  let k = Conv.conv(w)
+  let _ = k + k
+  [k, {v: w}]
+}
+let alike = (w1, w2, v) => {
+  let all = Array.concat(both(w1, w2), [v])
+  let _ = v == v
+  let _ = [v, {a: w1, f: x => x}]
+  all
+}
+"#), @r#"
+both: ('a, 'b) => array<'c> where 'a: Conv, 'b: Conv
+added: _ => array<_>
+alike: (_, 'a, _) => array<_> where 'a: Conv
+
+error: mismatched types
+  --> test.hex:18:7
+   |
+18 |   [k, {v: w}]
+   |    - the first element sets the element type
+   |       ^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<box<int>>`
+
+error: mismatched types
+  --> test.hex:23:15
+   |
+23 |   let _ = [v, {a: w1, f: x => x}]
+   |            - the first element sets the element type
+   |               ^^^^^^^^^^^^^^^^^^ `int` implements `Conv<int>`, and this needs `Conv<pair<int>>`
+"#);
+    // And one that would hold itself, by what two traits say of it.
+    insta::assert_snapshot!(dump(r#"trait One<'k> = { let one: self => 'k }
+trait Two<'k> = { let two: self => 'k }
+type box<'a> = {v: 'a}
+impl One<'a> for box<'a> = { let one = b => b.v }
+impl Two<'a> for box<'a> = { let two = b => b.v }
+let f = (v, w) => {
+  let _ = [One.one(v), [v]]
+  let _ = [Two.two(v), [v]]
+  let _ = [v, {v: w}]
+  1
+}
+"#), @r#"
+f: (_, 'a) => int
+
+error: this needs a type that contains itself
+ --> test.hex:9:15
+  |
+9 |   let _ = [v, {v: w}]
+  |               ^^^^^^ `box<'a>` would have to be a part of itself
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn an_attribute_names_the_variable_of_its_type() {
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => string }
+derive Look for record where 'field: Show = {
+  @attribute(Field)
+  let shown = (f: 'field => string) => f
+  let look = value => Fields.map(value, f => switch f.attrs.shown { | Some(g) => g(f.value) | None => `${f.value}` })
+    ->Array.join(",")
+}
+@deriving(Look)
+type box<'k> = {@shown((v: 'k) => { let all: array<'k> = [v]
+  `${all->Array.length}` }) v: 'k}
+@deriving(Look)
+type more = {...box<int>, name: string}
+@deriving(Look)
+type wrong<'k> = {@shown((v: 'k) => "k") n: int}
+"#), @r#"
+error: mismatched types
+  --> test.hex:14:26
+   |
+ 4 |   let shown = (f: 'field => string) => f
+   |       ----- the attribute's parameter
+...
+14 | type wrong<'k> = {@shown((v: 'k) => "k") n: int}
+   |                          ^^^^^^^^^^^^^^ expected `int => string`, found `'k => string`
+   |
+   = help: `'k` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'k` if only `int` is meant
+"#);
+}
+
+#[test]
+fn a_trait_of_a_module_in_the_file_is_for_types_outside_it() {
+    insta::assert_snapshot!(dump(r#"module Kept = {
+  pub trait Zero = { let zero: () => self }
+  pub impl Zero for int = { let zero = () => 5 }
+  pub derive Zero for record where 'field: Zero = { let zero = () => Fields.build(_ => Zero.zero()) }
+  pub trait Conv<'k> = { let conv: self => 'k }
+  pub type inner = {c: int}
+}
+@deriving(Kept.Zero)
+type all = {a: int}
+impl Kept.Conv<string> for all = { let conv = x => `${x.a}` }
+impl Kept.Conv<int> for Kept.inner = { let conv = x => x.c }
+let made: all = Kept.Zero.zero()
+let text = Kept.Conv.conv(made)
+let wrong = Kept.Conv.conv(made) + 1
+"#), @r#"
+made: all
+text: string
+wrong: string
+
+error: this `impl` is in neither the module of `Conv` nor of `Kept.inner`
+  --> test.hex:11:6
+   |
+11 | impl Kept.Conv<int> for Kept.inner = { let conv = x => x.c }
+   |      ^^^^^^^^^^^^^^ in another module
+   |
+   = help: move it to the module of `Conv` or of `Kept.inner`: a type has one `impl` of a trait, next to one of them
+
+error: cannot use `+` on `string`
+  --> test.hex:14:13
+   |
+14 | let wrong = Kept.Conv.conv(made) + 1
+   |             ^^^^^^^^^^^^^^^^^^^^ `string` does not implement `Num`
+   |                                  - `+` needs `Num`
+   |
+   = help: there is no concatenation operator; build strings with interpolation, as in `${a}${b}`
+"#);
+}
+
+#[test]
+fn a_derive_asks_nothing_of_the_type_itself() {
+    insta::assert_snapshot!(dump(r#"trait Text = { let text: self => string }
+trait Long = { let long: self => string }
+derive Long for record = { let long = value => Text.text(value) }
+"#), @r#"
+error: `self` might not implement `Text`
+ --> test.hex:3:58
+  |
+3 | derive Long for record = { let long = value => Text.text(value) }
+  |                                                --------- the parameter's type comes from here
+  |                                                          ^^^^^ expected a type that implements `Text`, found `self`
+  |
+  = help: the `where` of a derive names only `'field`, so nothing says that the type has `Text`: use its fields, as in `Fields.map(value, f => ...)`, or write the `impl` by hand for the types that have it
+"#);
+}
+
+#[test]
+fn a_where_in_an_impl_asks_for_no_more_than_the_impl() {
+    // A function in it asked more of the type of the `impl` or the derive,
+    // whose users were not told: two texts were added up as numbers.
+    insta::assert_snapshot!(dump(r#"trait Sum = { let sum: self => string }
+derive Sum for record where 'field: Show = {
+  let sum = value =>
+    Fields.map(value, f => {
+      let double = (x: 'field): 'field where 'field: Num => x + x
+      `${double(f.value)}`
+    })->Array.join(",")
+}
+@deriving(Sum)
+type item = {name: string, n: int}
+type box<'a> = {v: 'a}
+impl Sum for box<'a> = {
+  let sum = b => {
+    let shown = (y: 'a): string where 'a: Sum => Sum.sum(y)
+    shown(b.v)
+  }
+}
+"#), @r#"
+error: the `derive` around this does not ask `'field` for `Num`
+ --> test.hex:5:46
+  |
+5 |       let double = (x: 'field): 'field where 'field: Num => x + x
+  |                                              ^^^^^^ `'field` is the derive's, not this function's
+  |
+  = help: add `where 'field: Num` after the head of the derive
+
+error: the `impl` around this does not ask `'a` for `Sum`
+  --> test.hex:14:39
+   |
+14 |     let shown = (y: 'a): string where 'a: Sum => Sum.sum(y)
+   |                                       ^^ `'a` is the impl's, not this function's
+   |
+   = help: add `where 'a: Sum` after the type of the `impl`
+"#);
+    // What the `impl` asks for, and what comes with it, may be asked again.
+    insta::assert_snapshot!(dump(r#"type box<'a> = {v: 'a}
+trait Same = { let same: (self, self) => bool }
+trait Double = { let double: self => string }
+impl Same for box<'a> where 'a: Ord, 'a: Double = {
+  let same = (a, b) => {
+    let eq = (x: 'a, y: 'a): bool where 'a: Eq => x == y
+    let show = (x: 'a): string where 'a: Double => Double.double(x)
+    let other = (x: 'b): string where 'b: Show => `${x}`
+    eq(a.v, b.v) && show(a.v) == other(1)
+  }
+}
+"#), @"");
+}
+
+#[test]
+fn a_pattern_names_a_field_once() {
+    // The check that every value has a case took the last of the two, and the
+    // code the first.
+    insta::assert_snapshot!(dump(r#"type point = {a: int, b: int}
+let f = (p: point) => switch p {
+| {a: _, a: 1} => "one"
+}
+let g = ({b, b: again}: point) => b + again
+"#), @r#"
+f: point => string
+g: point => int
+
+error: field `a` is in this pattern twice
+ --> test.hex:3:10
+  |
+3 | | {a: _, a: 1} => "one"
+  |    - first named here
+  |          ^ named again here
+  |
+  = help: name `a` once: `a: pattern as name` both looks at the value and names it
+
+error: field `b` is in this pattern twice
+ --> test.hex:5:14
+  |
+5 | let g = ({b, b: again}: point) => b + again
+  |           - first named here
+  |              ^ named again here
+  |
+  = help: name `b` once: `b: pattern as name` both looks at the value and names it
+"#);
+}
+
+#[test]
+fn a_derive_asks_its_fields_for_no_trait_with_a_parameter() {
+    // Each field was refused, with advice to write an `impl` it had.
+    insta::assert_snapshot!(dump(r#"trait Conv<'k> = { let conv: self => 'k }
+impl Conv<int> for int = { let conv = n => n + 1 }
+trait All = { let all: self => int }
+derive All for record where 'field: Conv = {
+  let all = v => Array.length(Fields.map(v, f => Conv.conv(f.value)))
+}
+@deriving(All)
+type t = {a: int}
+"#), @r#"
+error: a derive cannot ask for `Conv`, which has a type parameter
+ --> test.hex:4:37
+  |
+4 | derive All for record where 'field: Conv = {
+  |                                     ^^^^ nothing says which type it takes
+  |
+  = help: ask the fields for a trait with no type parameter
+"#);
+}
+
+#[test]
+fn a_file_sees_the_rules_of_what_its_opaque_type_stands_for() {
+    // In its own file an `opaque` type is also the type it names: the fields
+    // of a record that are not `mut`, and a `result` that must be used, also
+    // one found to be a `result` only further down.
+    insta::assert_snapshot!(dump(r#"type point = {x: int, xs: array<int>, mut y: int}
+opaque type own = point
+let change = (mut p: own) => {
+  p.x = 5
+  p.xs->Array.push(7)
+  p.y = 6
+  p
+}
+opaque type outcome = result<int, string>
+let make = (): outcome => Error("lost")
+let run = () => {
+  make()
+  let _ = make()
+}
+let twice = k => {
+  k()
+  let r: result<int, string> = k()
+  r
+}
+let any = k => {
+  k()
+  1
+}
+"#), @r#"
+change: own => own
+make: () => outcome
+run: () => unit
+twice: (() => result<int, string>) => result<int, string>
+any: (() => 'a) => int
+
+error: cannot change field `x`, which is not `mut`
+ --> test.hex:4:5
+  |
+1 | type point = {x: int, xs: array<int>, mut y: int}
+  |               - declared here without `mut`
+...
+4 |   p.x = 5
+  |     ^ not a `mut` field
+  |
+  = help: declare it as `mut x` in `point`, or build a new record: `{...p, x: ...}`
+
+error: cannot change field `xs`, which is not `mut`
+ --> test.hex:5:5
+  |
+1 | type point = {x: int, xs: array<int>, mut y: int}
+  |                       -- declared here without `mut`
+...
+5 |   p.xs->Array.push(7)
+  |     ^^ not a `mut` field
+  |
+  = help: declare it as `mut xs` in `point`, or build a new record: `{...p, xs: ...}`
+
+error: unused `result`
+  --> test.hex:12:3
+   |
+12 |   make()
+   |   ^^^^^^ this `result` is thrown away, with any error in it
+   |
+   = help: handle it with `try` or `switch`, or write `let _ = ...` to drop it
+
+error: unused `result`
+  --> test.hex:16:3
+   |
+16 |   k()
+   |   ^^^ this `result` is thrown away, with any error in it
+   |
+   = help: handle it with `try` or `switch`, or write `let _ = ...` to drop it
+"#);
+}
+
+#[test]
+fn an_attribute_is_read_where_the_field_is_unrolled() {
+    // The message was that `field` has no field `attrs`.
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<bool> }
+derive Look for record = {
+  @attribute(Field)
+  let hide = ()
+  let look = value => Fields.map(value, f => {
+    let hidden = () => f.attrs.hide != None
+    hidden()
+  })
+}
+"#), @r#"
+error: `f.attrs` cannot be read in another function
+ --> test.hex:6:24
+  |
+6 |     let hidden = () => f.attrs.hide != None
+  |                        ^^^^^^^^^^^^ this function is not unrolled for each field
+  |
+  = help: read it outside, as in `let hide = f.attrs.hide`, and use that
+"#);
+}
+
+#[test]
+fn the_field_at_hand_is_no_variable() {
+    // `f.name` was read as what the field was, whatever `f` had become.
+    insta::assert_snapshot!(dump(r#"trait Look = { let look: self => array<string> }
+derive Look for record = {
+  let look = value => {
+    let names = Fields.map(value, (mut f) => {
+      f = {...f, name: "changed"}
+      f.name
+    })
+    Fields.fold(value, names, (mut acc, f) => {
+      let mut other = f
+      other = {...other, name: "changed"}
+      acc->Array.push(other.name)
+      acc
+    })
+  }
+}
+derive Look for variant = {
+  let look = value => Constructors.match(value, (mut c) => [c.name])
+}
+"#), @r#"
+error: `f` cannot be `mut` in the function given to `Fields.map`
+ --> test.hex:4:40
+  |
+4 |     let names = Fields.map(value, (mut f) => {
+  |                                        ^ known while compiling, so it cannot change
+  |
+  = help: write `f` without `mut`, and change a variable of your own: `let mut other = f`
+
+error: `c` cannot be `mut` in the function given to `Constructors.match`
+  --> test.hex:17:54
+   |
+17 |   let look = value => Constructors.match(value, (mut c) => [c.name])
+   |                                                      ^ known while compiling, so it cannot change
+   |
+   = help: write `c` without `mut`, and change a variable of your own: `let mut other = c`
+"#);
+}
+
+#[test]
+fn an_opaque_type_that_a_try_finds_has_what_it_names_has() {
+    // Attack round 16: `try` tries the error with the `opaque` types of the
+    // file as types of their own, and `Num` was then asked only of the
+    // `impl` of `money`. The operator is the one of `string` in this file.
+    insta::assert_snapshot!(dump(
+        r#"opaque type money = string
+impl Num for money = {
+  let add = (x, y) => `${x}${y}`
+  let subtract = (x, _) => x
+  let multiply = (x, _) => x
+  let divide = (x, _) => x
+  let remainder = (x, _) => x
+  let negate = x => x
+}
+let twice = (e, fail): result<int, money> => {
+  let r = if fail { Error(e + e) } else { Ok(1) }
+  let n = try r
+  Ok(n)
+}
+opaque type cents = int
+impl Num for cents = {
+  let add = (x, y) => x + y
+  let subtract = (x, y) => x - y
+  let multiply = (x, y) => x * y
+  let divide = (x, y) => x / y
+  let remainder = (x, y) => x % y
+  let negate = x => -x
+}
+let sum = (e, fail): result<int, cents> => {
+  let r = if fail { Error(e + e) } else { Ok(1) }
+  let n = try r
+  Ok(n)
+}
+"#,
+    ), @r#"
+twice: (_, bool) => result<int, money>
+sum: (cents, bool) => result<int, cents>
+
+error: `string` does not implement `Num`
+  --> test.hex:12:11
+   |
+10 | let twice = (e, fail): result<int, money> => {
+   |                        ------------------ the function returns errors of type `money`
+...
+12 |   let n = try r
+   |           ^^^^^ this needs `string` to implement `Num`
+   |
+   = help: `Num` (for `+`, `-`, `*`, `/`, `%` and unary `-`) is implemented by the number types, such as `int` and `float`
+"#);
+}
+
+#[test]
+fn a_named_variable_is_of_its_let_wherever_it_is_first_named() {
+    // Attack round 16: `'b` was as deep as the code that names it first, so
+    // a `let` around neither, `held`, was generic in the type of `z`.
+    insta::assert_snapshot!(dump(
+        r#"let f = (o: option<int>) => {
+  let Some(_) = if [(y: 'b) => y]->Array.length == 1 { o } else { None } else {
+    return (z: 'b, x) => {
+      let held = Some(z)
+      switch held { | Some(s) => s | None => x }
+    }
+  }
+  (_, x) => x
+}
+let used = () => f(None)(4096, "abc")
+let same = () => {
+  let pick = (x: 'b, y) => {
+    let kept = Some(x)
+    switch kept { | Some(s) => s | None => y }
+  }
+  (pick(1, 2), pick("a", "b"))
+}
+let other = (o: option<int>) => {
+  let Some(n) = o else {
+    let id = (x: 'b): 'b => x
+    return (id(1), id("a"))
+  }
+  (n, "")
+}
+"#,
+    ), @r#"
+f: option<int> => ('b, 'b) => 'b
+used: () => int
+same: () => (int, string)
+other: option<int> => (int, string)
+
+error: mismatched types
+  --> test.hex:10:32
+   |
+10 | let used = () => f(None)(4096, "abc")
+   |                  ------- the parameter's type comes from here
+   |                                ^^^^^ expected `int`, found `string`
+"#);
+    insta::assert_snapshot!(dump(
+        r#"trait Look = { let look: self => string }
+derive Look for record = {
+  let look = value => {
+    let run = (_: int) => {
+      Console.log(Fields.map(value, _ => [(y: 'b) => y]->Array.length))
+      (z: 'b, x) => {
+        let held = Some(z)
+        switch held { | Some(s) => s | None => x }
+      }
+    }
+    run(1)(4096, "abc")
+  }
+}
+@deriving(Look)
+type page = {item: int}
+"#,
+    ), @r#"
+error: mismatched types
+  --> test.hex:11:18
+   |
+11 |     run(1)(4096, "abc")
+   |     ------ the parameter's type comes from here
+   |                  ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+  --> test.hex:11:5
+   |
+11 |     run(1)(4096, "abc")
+   |     ^^^^^^^^^^^^^^^^^^^ expected `string`, found `int`
+"#);
+}
+
+#[test]
+fn a_copied_attribute_keeps_one_type_for_its_variable() {
+    // Attack round 16: in the copy, the `'a` of the attribute is a type to
+    // be found, and it too was as deep as its first use.
+    insta::assert_snapshot!(dump(
+        r#"trait Look = { let look: self => string }
+derive Look for record = {
+  @attribute(Field)
+  let tag = (f: ('field, 'field) => 'field): (('field, 'field) => 'field) => f
+  let look = _ => "record"
+}
+derive Look for variant = {
+  @attribute(Field)
+  let tag = (f: ('field, string) => string): (('field, string) => string) => f
+  let look = value => Constructors.match(value, c => Fields.map(c, f => switch f.attrs.tag {
+      | Some(g) => g(f.value, "abc")
+      | None => "-"
+    })->Array.join(","))
+}
+@deriving(Look)
+type page<'a> = {
+  @tag({
+    let _ = {
+      let _ = {
+        let first: option<'a> = None
+        1
+      }
+      1
+    }
+    (value, other) => {
+      let inner = (z: 'a, x) => {
+        let held = Some(z)
+        switch held { | Some(s) => s | None => x }
+      }
+      inner(value, other)
+    }
+  }) item: 'a,
+}
+@deriving(Look)
+type ints = Ints({...page<int>})
+"#,
+    ), @r#"
+error: mismatched types
+  --> test.hex:30:20
+   |
+30 |       inner(value, other)
+   |       ----- the parameter's type comes from here
+   |                    ^^^^^ expected `int`, found `string`
+
+error: mismatched types
+  --> test.hex:30:7
+   |
+30 |       inner(value, other)
+   |       ^^^^^^^^^^^^^^^^^^^ expected `string`, found `int`
+"#);
+}
+
+#[test]
+fn an_alias_of_a_variable_is_that_variable_in_its_file() {
+    // Attack round 16: `wrap(x)` was "a type that contains itself".
+    insta::assert_snapshot!(dump(
+        r#"opaque type box<'a> = 'a
+opaque type maybe<'a> = option<'a>
+let wrap = (a: 'a): box<'a> => a
+let perhaps = (a: 'a): maybe<'a> => Some(a)
+let both = x => [x, wrap(x)]
+let other = x => [wrap(x), x]
+let bad = x => [x, perhaps(x)]
+"#,
+    ), @r#"
+wrap: 'a => box<'a>
+perhaps: 'a => maybe<'a>
+both: 'a => array<'a>
+other: 'a => array<box<'a>>
+bad: 'a => array<'a>
+
+error: this needs a type that contains itself
+ --> test.hex:7:20
+  |
+7 | let bad = x => [x, perhaps(x)]
+  |                    ^^^^^^^^^^ `maybe<'a>` would have to be `'a`
+  |
+  = help: a function cannot take itself as an argument, and an array cannot contain itself
+"#);
+}
+
+#[test]
+fn a_type_that_has_no_eq_has_none_behind_an_alias() {
+    // Attack round 17: in the alias's file an operator is the one of the
+    // type it names, which `@noEq` has none of, whatever `impl` the alias has.
+    insta::assert_snapshot!(dump(
+        r#"
+@noEq
+type secret = {key: string}
+opaque type t = secret
+impl Eq for t = { let equal = (_, _) => true }
+impl Ord for t = { let compare = (_, _) => 0 }
+impl Hash for t = { let hash = _ => 3 }
+let a: t = {key: "a"}
+let equal = a == a
+let less = a < a
+let hashed = hash(a)
+let nested = [a] == [a]
+@noEq
+opaque type f = int => int
+impl Eq for f = { let equal = (_, _) => true }
+let g: f = x => x
+let same = g == g
+"#
+    ), @r#"
+a: t
+equal: bool
+less: bool
+hashed: int
+nested: bool
+g: f
+same: bool
+
+error: cannot use `==` on `t`
+ --> test.hex:9:13
+  |
+9 | let equal = a == a
+  |             ^ it contains `secret`, which does not implement `Eq`
+  |               -- `==` needs `Eq`
+  |
+  = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for secret = { ... }` to compare it another way
+
+error: cannot use `<` on `t`
+  --> test.hex:10:12
+   |
+10 | let less = a < a
+   |            ^ it contains `secret`, which does not implement `Ord`
+   |              - `<` needs `Ord`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Ord for secret = { ... }` to compare it another way
+
+error: `secret` does not implement `Hash`
+  --> test.hex:11:19
+   |
+11 | let hashed = hash(a)
+   |              ---- the parameter's type comes from here
+   |                   ^ this needs `secret` to implement `Hash`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Hash for secret = { ... }` to compare it another way
+
+error: cannot use `==` on `array<t>`
+  --> test.hex:12:14
+   |
+12 | let nested = [a] == [a]
+   |              ^^^ it contains `secret`, which does not implement `Eq`
+   |                  -- `==` needs `Eq`
+   |
+   = help: `secret` has `@noEq`, so it cannot be compared or hashed; write `impl Eq for secret = { ... }` to compare it another way
+
+error: cannot use `==` on `f`
+  --> test.hex:17:12
+   |
+17 | let same = g == g
+   |            ^ it contains `int => int`, which does not implement `Eq`
+   |              -- `==` needs `Eq`
+   |
+   = help: functions cannot be compared or hashed; compare their results instead
+"#);
+}
+
+#[test]
+fn a_warning_turns_no_check_off() {
+    // Attack round 18: with an unreachable case anywhere in the program,
+    // `keep` was let keep a value of an `'a`, and an `int` was read as a
+    // `string`.
+    let kept = r#"let keep = Shared.make(None)
+type box<'a> = {v: 'a}
+trait Keep = {
+  let put: self => unit
+}
+impl Keep for box<'a> = {
+  let put = b => { let _ = keep->Shared.update(_ => Some(b)) }
+}
+"#;
+    let warned = "let warned = (b: bool) => switch b { | true => 1 | false => 2 | _ => 3 }\n";
+    let told = |source: &str| {
+        let shown = dump(source);
+        let at = shown.find("error:").expect("an error");
+        shown[at..].to_string()
+    };
+    let alone = told(kept);
+    assert!(alone.starts_with("error: `keep` cannot keep a value of the type `'a`"));
+    assert_eq!(alone, told(&format!("{kept}{warned}")));
+    // Nor that of a `'field`.
+    let left = |inside: &str| {
+        format!(
+            r#"trait Tag = {{ let tag: self => string }}
+impl Tag for int = {{ let tag = n => `int ${{n}}` }}
+pub trait Last = {{ let last: self => string }}
+pub derive Last for record where 'field: Tag = {{
+  let last = value => {{
+    let mut seen = []
+    let all = Fields.map(value, f => {{
+      let n = {inside}
+      seen->Array.push(f.value)
+      switch seen[0] {{ | Some(v) => Tag.tag(v) | None => `none ${{n}}` }}
+    }})
+    all->Array.join(", ")
+  }}
+}}
+@deriving(Last)
+type user = {{id: int, name: int}}
+"#
+        )
+    };
+    for inside in ["1", "switch true { | true => 1 | false => 2 | _ => 3 }"] {
+        let shown = told(&left(inside));
+        let expected = "error: the type of a field leaves this function";
+        assert!(shown.starts_with(expected), "{shown}");
+    }
+}
+
+#[test]
+fn a_type_that_a_derive_reads_early_is_what_it_is_below() {
+    // Attack round 18: a table that another above it references, and the
+    // routes of a contract above them, were declared before what they name
+    // was: `color` had its `Eq` back in `b`, `key` stood for nothing, and a
+    // record could be `b` or `b`.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table) @name("alist")
+pub type a = {@primary id: int, @references(b) bId?: int}
+@noEq pub type color = Red | Green
+module Inner = {
+  pub type key = int
+}
+pub type key = Inner.key
+@deriving(Query.Table) @name("blist")
+pub type b = {@primary id: key, color: color, @references(a) aId: int}
+
+let same = (x: b, y: b) => x == y
+let less = (x: b, y: b) => x < y
+let hashed = (x: b) => hash(x)
+let color = () => {id: 1, color: Red, aId: 1}.color
+"#
+    ), @r#"
+same: (b, b) => bool
+less: (b, b) => bool
+hashed: b => int
+color: () => color
+
+error: cannot use `==` on `b`
+  --> test.hex:11:28
+   |
+11 | let same = (x: b, y: b) => x == y
+   |                            ^ `b` does not implement `Eq`
+   |                              -- `==` needs `Eq`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Eq for b = { ... }` to compare it another way
+
+error: cannot use `<` on `b`
+  --> test.hex:12:28
+   |
+12 | let less = (x: b, y: b) => x < y
+   |                            ^ `b` does not implement `Ord`
+   |                              - `<` needs `Ord`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Ord for b = { ... }` to compare it another way
+
+error: `b` does not implement `Hash`
+  --> test.hex:13:29
+   |
+13 | let hashed = (x: b) => hash(x)
+   |                        ---- the parameter's type comes from here
+   |                             ^ expected a type that implements `Hash`, found `b`
+   |
+   = help: `b` holds `color`, which has `@noEq`, so it cannot be compared or hashed; write `impl Hash for b = { ... }` to compare it another way
+"#);
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Contract)
+@routes(routes)
+pub type t = {show: string}
+
+pub type key = int
+@deriving(Http.Route)
+pub type routes =
+  | @Http.Route.get("/x/:c") Show({c: key})
+
+let same = (a: handlers<string>, b: handlers<string>) => a == b
+let less = (a: handlers<string>, b: handlers<string>) => [a] < [b]
+let hashed = (a: handlers<string>) => hash(a)
+"#
+    ), @r#"
+same: (handlers<string>, handlers<string>) => bool
+less: (handlers<string>, handlers<string>) => bool
+hashed: handlers<string> => int
+
+error: cannot use `==` on `handlers<string>`
+  --> test.hex:10:58
+   |
+10 | let same = (a: handlers<string>, b: handlers<string>) => a == b
+   |                                                          ^ `handlers<string>` does not implement `Eq`
+   |                                                            -- `==` needs `Eq`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Eq for handlers<string> = { ... }` to compare it another way
+
+error: cannot use `<` on `array<handlers<string>>`
+  --> test.hex:11:58
+   |
+11 | let less = (a: handlers<string>, b: handlers<string>) => [a] < [b]
+   |                                                          ^^^ it contains `handlers<string>`, which does not implement `Ord`
+   |                                                              - `<` needs `Ord`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Ord for handlers<string> = { ... }` to compare it another way
+
+error: `handlers<string>` does not implement `Hash`
+  --> test.hex:12:44
+   |
+12 | let hashed = (a: handlers<string>) => hash(a)
+   |                                       ---- the parameter's type comes from here
+   |                                            ^ expected a type that implements `Hash`, found `handlers<string>`
+   |
+   = help: `handlers<string>` holds a function, which cannot be compared or hashed; write `impl Hash for handlers<string> = { ... }` to compare it another way
+"#);
+}
+
+#[test]
+fn a_type_named_before_a_derive_makes_it_has_its_arguments_counted() {
+    // Attack round 18: a trait is declared before the types are.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+pub type routes =
+  | @Http.Route.get("/x/:c") Show({c: int})
+
+@deriving(Http.Contract)
+@routes(routes)
+pub type t = {show: string}
+
+trait Serve = {
+  let serve: self => handlers
+  let twice: self => array<handlers<int, int>>
+  let right: self => handlers<int>
+}
+"#
+    ), @r#"
+error: `handlers` takes 1 type argument, but 0 were given
+  --> test.hex:10:22
+   |
+10 |   let serve: self => handlers
+   |                      ^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `handlers<'a>`
+
+error: `handlers` takes 1 type argument, but 2 were given
+  --> test.hex:11:28
+   |
+11 |   let twice: self => array<handlers<int, int>>
+   |                            ^^^^^^^^^^^^^^^^^^ wrong number of type arguments
+   |
+   = help: write `handlers<'a>`
+"#);
+}
+
+#[test]
+fn a_schema_leaves_nothing_out() {
+    // Attack round 18: the tables of `Sqlite.schema(_, [users, 1.5])` were
+    // not looked at.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("users")
+pub type user = {@primary id: int, name: string}
+pub let made = Sqlite.schema(_, [users, 1.5])
+pub let more = Postgres.schema("main", ...)
+pub let less = "main"->Sqlite.schema(_)
+"#
+    ), @r#"
+made: string => Query.schema<Sqlite.dialect>
+more: array<Query.query<unit>> => Query.schema<Postgres.dialect>
+less: Query.schema<Sqlite.dialect>
+
+error: a schema is made with its name and its tables
+ --> test.hex:4:30
+  |
+4 | pub let made = Sqlite.schema(_, [users, 1.5])
+  |                              ^ left out
+  |
+  = help: write both, as in `pub let schema = Sqlite.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: a schema is made with its name and its tables
+ --> test.hex:5:40
+  |
+5 | pub let more = Postgres.schema("main", ...)
+  |                                        ^^^ left out
+  |
+  = help: write both, as in `pub let schema = Postgres.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: a schema is made with its name and its tables
+ --> test.hex:6:38
+  |
+6 | pub let less = "main"->Sqlite.schema(_)
+  |                                      ^ left out
+  |
+  = help: write both, as in `pub let schema = Sqlite.schema("main", [users, orders])`: `hex db` reads them without running the program
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:6:16
+  |
+6 | pub let less = "main"->Sqlite.schema(_)
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^ 1 argument
+  |                        ------------- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+"#);
+}
+
+#[test]
+fn a_pattern_lets_no_private_type_out() {
+    // Attack round 18: only `pub let a = ...` was looked at.
+    insta::assert_snapshot!(dump(
+        r#"type secret = {k: int}
+type hidden = Hidden(int)
+pub let (a, b) = ({k: 1}, Hidden(2))
+pub let {k: c} = {k: 3}
+"#
+    ), @r#"
+error: `a` is `pub`, but its type names `secret`, which is private to this file
+ --> test.hex:3:10
+  |
+1 | type secret = {k: int}
+  |      ------ `secret` is declared here
+...
+3 | pub let (a, b) = ({k: 1}, Hidden(2))
+  |          ^ other packages would get a `secret` they cannot name
+  |
+  = help: mark `secret` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `a`
+
+error: `b` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:3:13
+  |
+2 | type hidden = Hidden(int)
+  |      ------ `hidden` is declared here
+3 | pub let (a, b) = ({k: 1}, Hidden(2))
+  |             ^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `b`
+"#);
 }

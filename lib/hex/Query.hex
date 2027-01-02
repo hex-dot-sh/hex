@@ -121,7 +121,8 @@ let tableOf: () => table<'a>
 // building (D140 point 5): as `all` runs it (0), with `limit 1` for `first`
 // (1, T180), without `returning` for `run` (2, T182), or as a select
 // inside a query built on it (3, T181), whose parameters are numbered
-// between `\u{2}` and `\u{3}`; empty for a query that writes rows.
+// between `\u{2}` and `\u{3}`; empty for a query that writes rows. It begins
+// with `\u{4}` when it has parts to fill in (`chosen` and `filled`).
 let sqlOf: (Sql.t<'d>, int, int) => string
 
 // The frames of a query built on the query `number` with `args`, which
@@ -131,6 +132,30 @@ let framesOn = (
   args: array<Sql.value>,
   inner: array<frame>,
 ): array<frame> => Array.concat([{frameNumber: number, frameArgs: args}], inner)
+
+// `inner` for a query whose parameters have the dates `dates`: with one more
+// frame, of no query, when a column cannot hold one of them. Only in the
+// years 0 to 9999 do dates sort as their text does, which is what SQLite
+// stores; the text of another has a sign.
+let dated = (inner: array<frame>, dates: array<Sql.value>): array<frame> => {
+  for date in dates {
+    switch date {
+    | Sql.Text(text) if String.startsWith(text, "+") || String.startsWith(text, "-") =>
+      return Array.concat(inner, [{frameNumber: -1, frameArgs: [date]}])
+    | _ => ()
+    }
+  }
+  inner
+}
+
+// The error for the date in a frame of `dated`.
+let farDate = (args: array<Sql.value>): Sql.sqlError => {
+  let date = switch args {
+  | [Sql.Text(text)] => text
+  | _ => "this one"
+  }
+  Sql.Decode(`a database column holds dates of the years 0 to 9999, not ${date}`)
+}
 
 // `text` with each parameter's number, between `\u{2}` and `\u{3}`,
 // counted after `offset` others.
@@ -147,6 +172,74 @@ let numbered = (text: string, offset: int): string => {
   out
 }
 
+// `text` with one of the two texts that stand between two `\u{6}`, parted by
+// `\u{7}` after the number of a parameter: the first when that one of `args`
+// is NULL (D486). One plan serves both badly: an index that finds the rows
+// with a value is of no use for `a = b or (a is null and b is null)`.
+let chosen = (text: string, args: array<Sql.value>): string => {
+  let parts = text->String.split("\u{6}")
+  let mut out = parts->Array.unsafeGet(0)
+  let mut i = 1
+  while i + 1 < Array.length(parts) {
+    let choice = parts->Array.unsafeGet(i)->String.split("\u{7}")
+    let n = Int.parse(choice->Array.unsafeGet(0))->Option.getOr(1)
+    let way = switch args->Array.get(n - 1) {
+    | Some(Sql.Null) => 1
+    | _ => 2
+    }
+    out = `${out}${choice->Array.unsafeGet(way)}${parts->Array.unsafeGet(i + 1)}`
+    i = i + 2
+  }
+  out
+}
+
+// What the query of a value gives the one built on it (T181): its text, how
+// each of its sort keys goes, and which of its leaves are UUIDs (see
+// `hex-types/src/query/sql.rs`).
+type inside = {insideText: string, insideWays: array<string>, insideUuids: string}
+
+// `text` with its parts between two `\u{4}` filled in, each of them fields
+// parted by `\u{5}`, by what the query inside it is (T181, D486).
+let filled = (text: string, inside: inside): string => {
+  let parts = text->String.split("\u{4}")
+  let mut out = parts->Array.unsafeGet(0)
+  let mut i = 1
+  while i + 1 < Array.length(parts) {
+    let fields = parts->Array.unsafeGet(i)->String.split("\u{5}")
+    let field = (n: int): string => fields->Array.get(n)->Option.getOr("")
+    let number = (n: int): int => Int.parse(field(n))->Option.getOr(0)
+    let hole = switch field(0) {
+    | "uuid" if inside.insideUuids->String.includes(`,${field(1)},`) => field(3)
+    | "uuid" => field(2)
+    | "keys" =>
+      inside.insideWays
+      ->Array.mapWithIndex((_, j) => {
+        let given = Int.toString(number(2) + j)
+        `, ${field(3)}${Int.toString(number(1) + j)}" as "#order.${given}"`
+      })
+      ->Array.join("")
+    | "order" =>
+      inside.insideWays
+      ->Array.mapWithIndex((way, j) => {
+        let lead = if j == 0 { field(1) } else { ", " }
+        `${lead}${field(3)}${Int.toString(number(2) + j)}"${way}`
+      })
+      ->Array.join("")
+    | _ => inside.insideWays->Array.map(way => `${way};`)->Array.join("")
+    }
+    out = `${out}${hole}${parts->Array.unsafeGet(i + 1)}`
+    i = i + 2
+  }
+  out
+}
+
+// `text`, one of `sqlOf`, without the mark that it has parts to fill in, and
+// with those that `args` decide.
+let marked = (text: string, args: array<Sql.value>): string => {
+  if !String.startsWith(text, "\u{4}") { return text }
+  chosen(text->String.slice(1, String.length(text))->Option.getOr(""), args)
+}
+
 // The text of `q` in the dialect of `db` for `mode`, with its parameters.
 // A query built on a query value is put together from the texts of its
 // frames (T181), each written when building: the text of each goes into
@@ -156,28 +249,36 @@ let textOf = (
   q: query<'a>,
   mode: int,
 ): result<(string, array<Sql.value>), Sql.sqlError> => {
-  let text = sqlOf(db, q.queryNumber, mode)
+  let text = marked(sqlOf(db, q.queryNumber, mode), q.queryArgs)
   if Array.length(q.queryInner) == 0 {
     return Ok((text, q.queryArgs))
   }
   let mut args = q.queryArgs
   let mut texts = []
   for f in q.queryInner {
+    if f.frameNumber < 0 { return Error(farDate(f.frameArgs)) }
     let inner = sqlOf(db, f.frameNumber, 3)
     if inner == "" {
       let hint = "run it first, and work on the rows it gives back"
       return Error(Sql.Decode(`a query that writes rows cannot start another; ${hint}`))
     }
-    texts->Array.push(numbered(inner, Array.length(args)))
+    texts->Array.push(numbered(marked(inner, f.frameArgs), Array.length(args)))
     args = Array.concat(args, f.frameArgs)
   }
-  let mut inner = ""
+  // From the innermost on, as each tells the next what it is.
+  let mut inside: inside = {insideText: "", insideWays: [], insideUuids: ","}
   let mut i = Array.length(texts) - 1
   while i >= 0 {
-    inner = texts->Array.unsafeGet(i)->String.replace("\u{1}", inner)
+    let parts = filled(texts->Array.unsafeGet(i), inside)->String.split("\u{8}")
+    let ways = parts->Array.unsafeGet(1)->String.split(";")
+    inside = {
+      insideText: parts->Array.unsafeGet(0)->String.replace("\u{1}", inside.insideText),
+      insideWays: ways->Array.slice(0, Array.length(ways) - 1),
+      insideUuids: parts->Array.unsafeGet(2),
+    }
     i = i - 1
   }
-  Ok((text->String.replace("\u{1}", inner), args))
+  Ok((filled(text, inside)->String.replace("\u{1}", inside.insideText), args))
 }
 
 
@@ -323,7 +424,7 @@ let execute = (
   mode: int,
 ): result<Sql.resultSet, Sql.sqlError> => {
   if Array.length(q.queryInner) == 0 {
-    return Sql.execute(db, sqlOf(db, q.queryNumber, mode), q.queryArgs)
+    return Sql.execute(db, marked(sqlOf(db, q.queryNumber, mode), q.queryArgs), q.queryArgs)
   }
   let (text, args) = try textOf(db, q, mode)
   Sql.execute(db, text, args)
@@ -407,13 +508,23 @@ let firstTexts = (found: Sql.resultSet): array<string> =>
     }
   )
 
+// `e` with `what` before its message.
+let because = (what: string, e: Sql.sqlError): Sql.sqlError =>
+  switch e {
+  | Sql.Database({code, message}) => Sql.Database({code, message: `${what}: ${message}`})
+  | Sql.Connection(message) => Sql.Connection(`${what}: ${message}`)
+  | Sql.Decode(message) => Sql.Decode(`${what}: ${message}`)
+  }
+
 // Runs the first migration of `schema` that `tx` has not run, with its
 // row in `hex_migrations`, and gives `true`; `false` when it ran them all.
 // The history is read inside the transaction, under the lock, so a
 // migration that another program ran while this one waited is not run.
+// `at` gets its name, and why it failed when it did.
 let nextMigration = (
   tx: Sql.t<'d>,
   schema: schema<'d>,
+  at: Shared.t<(string, option<Sql.sqlError>)>,
 ): result<bool, Sql.sqlError> => {
   let postgres = tx.dialect == "postgres"
   let (one, two) = if postgres { ("$1", "$2") } else { ("?", "?") }
@@ -456,21 +567,27 @@ let nextMigration = (
   }
   | _ => ()
   }
+  let _ = at->Shared.update(_ => (name, None))
   switch Sql.executeMultiple(tx, sql) {
   | Ok() => ()
   | Error(e) => {
-    let failed = `${quoted(name)} of ${quoted(key)} failed, and nothing of it was kept`
-    return Error(
-      switch e {
-      | Sql.Database({code, message}) => Sql.Database({code, message: `${failed}: ${message}`})
-      | Sql.Connection(message) => Sql.Connection(`${failed}: ${message}`)
-      | Sql.Decode(message) => Sql.Decode(`${failed}: ${message}`)
-      },
-    )
+    let _ = at->Shared.update(_ => (name, Some(e)))
+    let kept = switch e {
+    // Lost in the middle: also after a `commit` in the file, perhaps.
+    | Sql.Connection(_) =>
+      "was cut short, and nothing of it was kept unless it has a `commit` of its own"
+    | _ => "failed, and nothing of it was kept"
+    }
+    return Error(because(`${quoted(name)} of ${quoted(key)} ${kept}`, e))
   }
   }
   let record = `insert into "hex_migrations" ("schema", "name") values (${one}, ${two})`
-  let _ = try Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])
+  let row = Sql.execute(tx, record, [Sql.Text(key), Sql.Text(name)])
+  let _ = try row->Result.mapError(e => {
+    let _ = at->Shared.update(_ => (name, Some(e)))
+    let hint = `could not be recorded in ${quoted("hex_migrations")}, and nothing of it was kept`
+    because(`${quoted(name)} of ${quoted(key)} ${hint}`, e)
+  })
   Ok(true)
 }
 
@@ -506,10 +623,26 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
   | None => db.begin
   }
   let mut more = true
+  let at = Shared.make(("", None))
   while more {
-    more = switch try Sql.transactionWith(begin, tx => nextMigration(tx, schema)) {
-    | Ok(ran) => ran
-    | Error(e) => return Error(e)
+    let _ = at->Shared.update(_ => ("", None))
+    let ran = Sql.transactionWith(begin, tx => nextMigration(tx, schema, at))
+    more = switch ran {
+    | Ok(Ok(ran)) => ran
+    | Ok(Error(e)) => return Error(e)
+    // The transaction has not ended as it should.
+    | Error(e) => {
+      let (name, why) = at->Shared.get
+      if name == "" { return Error(e) }
+      let kept = switch e {
+      | Sql.Database({code}) if code == "25P01" || code == "SQLITE_MISUSE" =>
+        "failed, and a part of it may have been kept, as it has a `commit` or `rollback` of its own"
+      | Sql.Connection(_) => "was cut short, and may have been kept or not"
+      | _ => "failed, and nothing of it was kept"
+      }
+      let what = `${quoted(name)} of ${quoted(schema.schemaKey)} ${kept}`
+      return Error(because(what, why->Option.getOr(e)))
+    }
     }
   }
   Ok()
@@ -517,16 +650,38 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
 
 // A `Date.t` as a column holds it (T182): ISO 8601 text in UTC with
 // milliseconds, as `Date.toISOString` writes it (D102), which Postgres
-// reads into a `timestamptz`.
+// reads into a `timestamptz(3)`.
 let ofDate = (d: Date.t): Sql.value => Sql.Text(Date.toISOString(d))
+
+// The text of a date in SQLite, in UTC when it names no zone: so SQLite's own
+// `current_timestamp` and `datetime` write one, as `2027-01-01 03:28:14`,
+// which `Date.fromString` takes for the local time, as JS does.
+let inUtc = (text: string): string => {
+  // A year has four digits, or six and a sign.
+  let signed = String.startsWith(text, "-") || String.startsWith(text, "+")
+  let year = if signed { 7 } else { 4 }
+  let day = text->String.slice(year, year + 1) == Some("-")
+  let time = switch text->String.slice(year + 6, year + 7) {
+  | Some(" ") | Some("T") | Some("t") if day =>
+    text->String.slice(year + 7, String.length(text))
+  | _ => None
+  }
+  switch time {
+  | Some(t) if t->String.includes(":") && !["Z", "z", "+", "-"]->Array.some(z => t->String.includes(z)) =>
+    `${text}Z`
+  | _ => text
+  }
+}
 
 // A `Date.t` from a column: the milliseconds since 1970 that Postgres
 // gives (`Dialect::read_date`), or the text SQLite stores.
 let dateAt = (v: Sql.value, column: string): result<Date.t, Sql.sqlError> =>
   switch v {
+  | Sql.Int(ms) if ms > 8640000000000000 || ms < -8640000000000000 =>
+    Error(Sql.Decode(`column ${column} holds a time ${ms} ms from 1970, further than a date goes`))
   | Sql.Int(ms) => Ok(Date.fromTime(ms))
   | Sql.Text(text) =>
-    switch Date.fromString(text) {
+    switch Date.fromString(inUtc(text)) {
     | Some(d) => Ok(d)
     | None => Error(Sql.Decode(`column ${column} holds "${text}", which is not a date`))
     }

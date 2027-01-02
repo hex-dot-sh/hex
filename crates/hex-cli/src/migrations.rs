@@ -17,7 +17,7 @@ use crate::cli;
 
 /// The migration files of `dir`, `0001_init.sql` and on, in order: their
 /// names without `.sql`, and their paths. A folder that is not there has
-/// none.
+/// none. A name with a control character is an error.
 pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -40,6 +40,15 @@ pub(crate) fn files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
             && stem.as_bytes()[..4].iter().all(u8::is_ascii_digit)
             && stem.as_bytes()[4] == b'_'
         {
+            // `hex db` hands the names to the program that runs them, a line
+            // for each.
+            if stem.contains(char::is_control) {
+                return Err(format!(
+                    "the name of the migration {name:?} in `{}` has a tab, a line break or \
+                     another control character in it; rename the file",
+                    dir.display()
+                ));
+            }
             files.push((stem.to_string(), entry.path()));
         }
     }
@@ -90,6 +99,7 @@ pub(crate) fn embed(
     mounts: &Mounts,
 ) -> Result<Vec<(PathBuf, Vec<(String, String)>)>, String> {
     let mut read_from = Vec::new();
+    let mut keys = Vec::new();
     for schema in &mut checked.schemas {
         let package = if schema.package.is_empty() {
             own.map(|(dir, name)| (dir.to_path_buf(), name.to_string()))
@@ -110,6 +120,77 @@ pub(crate) fn embed(
         let folder = dir.join("migrations").join(&schema.name);
         schema.migrations = read(&folder)?;
         read_from.push((folder, schema.migrations.clone()));
+        keys.push(schema.key.clone());
+    }
+    let schemas: Vec<Recorded> = (keys.iter().zip(&read_from))
+        .map(|(key, (folder, migrations))| (key.as_str(), folder.as_path(), migrations))
+        .collect();
+    if let Some(shared) = one_record_for_two(&schemas) {
+        eprintln!("hex: warning: {shared}");
     }
     Ok(read_from)
+}
+
+/// A schema's name in `hex_migrations`, the folder of its migrations, and
+/// these: their names and their SQL.
+type Recorded<'a> = (&'a str, &'a Path, &'a Vec<(String, String)>);
+
+/// What to say of two packages of one name that both have a schema of one
+/// name: a database keeps one record for the two, `<package>/<name>`, so of
+/// two migrations of one name it runs the first and takes the other for
+/// done. Two copies of one package, with the same files, may share it.
+fn one_record_for_two(schemas: &[Recorded]) -> Option<String> {
+    for (i, (key, folder, migrations)) in schemas.iter().enumerate() {
+        for (_, other, theirs) in schemas[..i]
+            .iter()
+            .filter(|(k, f, _)| k == key && f != folder)
+        {
+            let clash = (migrations.iter())
+                .find(|(name, sql)| theirs.iter().any(|(n, text)| n == name && text != sql));
+            if let Some((name, _)) = clash {
+                return Some(format!(
+                    "`{}` and `{}` both have a migration `{name}`, and a database records both \
+                     as `{key}`, by the name of the package: once one has run, `Query.migrate` \
+                     takes the other for done; give one of the packages another `name` in its \
+                     `hex.toml`, or each a database of its own",
+                    other.display(),
+                    folder.display(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_packages_of_one_name_do_not_share_a_record_in_silence() {
+        // Attack round 21: the second `Query.migrate` gave `Ok()` and ran
+        // nothing, so its tables were not there.
+        let one = vec![("0001_init".to_string(), "create table a".to_string())];
+        let two = vec![("0001_init".to_string(), "create table b".to_string())];
+        let named = vec![("0001_logs".to_string(), "create table b".to_string())];
+        let said = |key: &str, migrations: &Vec<(String, String)>| {
+            one_record_for_two(&[
+                ("lib/main", Path::new("one/migrations/main"), &one),
+                (key, Path::new("two/migrations/main"), migrations),
+            ])
+        };
+        let text = said("lib/main", &two).unwrap();
+        assert!(
+            text.starts_with(
+                "`one/migrations/main` and `two/migrations/main` both have a migration \
+                 `0001_init`, and a database records both as `lib/main`"
+            ),
+            "{text}"
+        );
+        // Another package, two copies of one, and names of their own, which
+        // `Query.migrate` tells apart.
+        assert_eq!(said("other/main", &two), None);
+        assert_eq!(said("lib/main", &one), None);
+        assert_eq!(said("lib/main", &named), None);
+    }
 }

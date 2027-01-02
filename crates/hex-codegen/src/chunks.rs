@@ -5,8 +5,10 @@
 //! a load, a store and a branch each round, and the store keeps LLVM from
 //! making vector code of the loop. So a `for` loop, whose rounds are known
 //! as it starts, becomes two loops: one over chunks of at most [`CHUNK`]
-//! rounds, which pays for a whole chunk before it runs it, and one over
-//! the rounds of a chunk, which pays nothing.
+//! rounds, or [`CHUNK_OF_CALLS`], which pays for a whole chunk before it
+//! runs it, and one over the rounds of a chunk, which pays nothing. When
+//! its rounds call the runtime it only looks whether the budget is gone
+//! ([`Charge::Look`]).
 //!
 //! Lowering writes the one loop ([`Charge::Chunks`]), and [`split`] makes
 //! the two of it for the LLVM backend, so only in a `--release` build:
@@ -50,6 +52,35 @@ use crate::ir::{ArithOp, Charge, Chunks, CmpOp, Const, Function, Stmt, Ty, Value
 /// budget is 20,000 rounds and function entries (D30), so a task lets
 /// others run at most a twentieth of that later than it would.
 pub(crate) const CHUNK: i128 = 1024;
+
+/// The same for a loop whose rounds call the runtime. Such a call may go
+/// over a long text, and nobody asks for the budget in it: with 1,024 of
+/// them a task kept its worker for a tenth of a second (D479). Beside a
+/// call, a budget point in 64 rounds costs next to nothing.
+///
+/// Each of the 64 may take long too, so each looks whether the monitor of
+/// the scheduler took the budget (D480): a load and a branch.
+const CHUNK_OF_CALLS: i128 = 64;
+
+/// How many rounds the chunks of a loop with the body `body` have, and what
+/// each of these does about the budget.
+fn rounds_of(body: &[Stmt]) -> (i128, Charge) {
+    fn calls(stmts: &[Stmt]) -> bool {
+        stmts.iter().any(|stmt| match stmt {
+            // What makes the text of a panic runs once.
+            Stmt::Let(_, Value::Runtime(name, _)) => !name.ends_with("_message"),
+            Stmt::If { then, else_, .. } => calls(then) || calls(else_),
+            Stmt::Block { body, .. } => calls(body),
+            Stmt::Loop { body, step, .. } => calls(body) || calls(step),
+            _ => false,
+        })
+    }
+    if calls(body) {
+        (CHUNK_OF_CALLS, Charge::Look)
+    } else {
+        (CHUNK, Charge::Free)
+    }
+}
 
 const U64: Ty = Ty::Int {
     bits: 64,
@@ -212,7 +243,8 @@ fn chunked(
     // rounds the chunk has.
     let stop = var(vars, ty);
     let rounds = var(vars, U64);
-    chunk(chunks, stop, rounds, vars, out);
+    let (most, look) = rounds_of(&body);
+    chunk(chunks, most, stop, rounds, vars, out);
 
     // A `break` of the loop leaves both loops.
     leave_block(&mut body, label);
@@ -229,8 +261,13 @@ fn chunked(
     let mut outer = vec![Stmt::Loop {
         body,
         step: inner_step,
-        held: Vec::new(),
-        charge: Charge::Free,
+        // As at the start of a round of the one loop.
+        held: if look == Charge::Look {
+            held.clone()
+        } else {
+            Vec::new()
+        },
+        charge: look,
     }];
     let done = let_(
         &mut outer,
@@ -253,7 +290,7 @@ fn chunked(
         Value::Arith(op, counter, one, at),
     );
     next_chunk.push(Stmt::Assign(counter, next));
-    chunk(chunks, stop, rounds, vars, &mut next_chunk);
+    chunk(chunks, most, stop, rounds, vars, &mut next_chunk);
 
     out.push(Stmt::Block {
         label,
@@ -267,9 +304,16 @@ fn chunked(
 }
 
 /// Sets `stop` to the last value of the chunk that starts at the counter,
-/// and `rounds` to how many rounds the chunk has: [`CHUNK`] of them, or
-/// fewer when `end` comes first.
-fn chunk(chunks: &Chunks, stop: VarId, rounds: VarId, vars: &mut Vec<Ty>, out: &mut Vec<Stmt>) {
+/// and `rounds` to how many rounds the chunk has: `size` of them, or fewer
+/// when `end` comes first.
+fn chunk(
+    chunks: &Chunks,
+    size: i128,
+    stop: VarId,
+    rounds: VarId,
+    vars: &mut Vec<Ty>,
+    out: &mut Vec<Stmt>,
+) {
     let Chunks {
         counter,
         end,
@@ -289,11 +333,11 @@ fn chunk(chunks: &Chunks, stop: VarId, rounds: VarId, vars: &mut Vec<Ty>, out: &
         U64,
         Value::Arith(ArithOp::WrappingSub, far, near, at),
     );
-    let most = let_(out, vars, U64, Value::Const(Const::Int(CHUNK - 1)));
+    let most = let_(out, vars, U64, Value::Const(Const::Int(size - 1)));
     let whole = let_(out, vars, Ty::Bool, Value::Compare(CmpOp::Gt, room, most));
 
     let mut then = Vec::new();
-    let ahead = let_(&mut then, vars, ty, Value::Const(Const::Int(CHUNK - 1)));
+    let ahead = let_(&mut then, vars, ty, Value::Const(Const::Int(size - 1)));
     let op = if down {
         ArithOp::WrappingSub
     } else {
@@ -301,7 +345,7 @@ fn chunk(chunks: &Chunks, stop: VarId, rounds: VarId, vars: &mut Vec<Ty>, out: &
     };
     let last = let_(&mut then, vars, ty, Value::Arith(op, counter, ahead, at));
     then.push(Stmt::Assign(stop, last));
-    let all = let_(&mut then, vars, U64, Value::Const(Const::Int(CHUNK)));
+    let all = let_(&mut then, vars, U64, Value::Const(Const::Int(size)));
     then.push(Stmt::Assign(rounds, all));
 
     let mut else_ = Vec::new();

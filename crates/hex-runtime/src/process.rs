@@ -39,12 +39,17 @@
 //! The functions are written with `hex-ffi`, like `file.rs`:
 //! `process_spawn` is the symbol `hex_export_hex_runtime_processSpawn`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
-use hex_ffi::{export, opaque, record, Bytes, HexOpaque};
+use hex_ffi::{export, opaque, record, Bytes};
+
+use crate::sync::atomic::{AtomicBool, Ordering};
+use crate::sync::{Mutex, MutexGuard};
+use crate::value::{self, abi, or_failed, Any, Borrowed, Func, Opaque, Own};
 
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "starts processes and waits for them")]
 mod unix;
 #[cfg(unix)]
 use unix::Real;
@@ -61,6 +66,8 @@ const PERMISSION_DENIED: i64 = 2;
 const OTHER: i64 = 3;
 #[cfg(unix)]
 const CANCELLED: i64 = 4;
+/// `SIGKILL` for [`process_kill`]: its place in `Process.signal`.
+const SIGKILL: i64 = 1;
 
 /// Why a call failed: the `code` of `Process.processError` and its text
 /// (the program for `NotFound` and `PermissionDenied`).
@@ -116,7 +123,7 @@ pub struct ChildProcess {
 }
 
 enum Kind {
-    Real(Real),
+    Real(Box<Real>),
     Mock(MockChild),
 }
 
@@ -125,7 +132,26 @@ enum Kind {
 #[derive(Default)]
 pub struct Mocks {
     answers: Mutex<HashMap<String, Finished>>,
-    calls: Mutex<Vec<Call>>,
+    calls: Mutex<Vec<Logged>>,
+}
+
+/// A [`Call`] as it comes in: a character may be in two writes.
+struct Logged {
+    program: String,
+    args: Vec<String>,
+    stdin: Vec<u8>,
+}
+
+impl Mocks {
+    fn calls(&self) -> Vec<Call> {
+        let calls = lock(&self.calls);
+        let call = |call: &Logged| Call {
+            program: call.program.clone(),
+            args: call.args.clone(),
+            stdin: String::from_utf8_lossy(&call.stdin).into_owned(),
+        };
+        calls.iter().map(call).collect()
+    }
 }
 
 /// The mocks as Hex holds them.
@@ -138,8 +164,10 @@ pub struct ProcessMock {
 struct MockChild {
     mocks: Arc<Mocks>,
     call: usize,
-    stdout: Mutex<Vec<u8>>,
-    stderr: Mutex<Vec<u8>>,
+    /// Whether its stdin is closed, which a write after that is told.
+    ended: AtomicBool,
+    stdout: Mutex<VecDeque<u8>>,
+    stderr: Mutex<VecDeque<u8>>,
     status: Option<i64>,
     signal: Option<String>,
 }
@@ -148,7 +176,7 @@ impl MockChild {
     fn log_stdin(&self, data: &[u8]) {
         let mut calls = lock(&self.mocks.calls);
         if let Some(call) = calls.get_mut(self.call) {
-            call.stdin.push_str(&String::from_utf8_lossy(data));
+            call.stdin.extend_from_slice(data);
         }
     }
 }
@@ -172,7 +200,7 @@ pub fn process_spawn(
     let real = Real::spawn(program, args, cwd, env)?;
     Ok(ChildProcess {
         program: program.to_string(),
-        kind: Kind::Real(real),
+        kind: Kind::Real(Box::new(real)),
     })
 }
 
@@ -193,10 +221,10 @@ fn spawn_mock(
     };
     let call = {
         let mut calls = lock(&mocks.calls);
-        calls.push(Call {
+        calls.push(Logged {
             program: program.to_string(),
             args,
-            stdin: String::new(),
+            stdin: Vec::new(),
         });
         calls.len() - 1
     };
@@ -205,8 +233,9 @@ fn spawn_mock(
         kind: Kind::Mock(MockChild {
             mocks,
             call,
-            stdout: Mutex::new(answer.stdout.into_bytes()),
-            stderr: Mutex::new(answer.stderr.into_bytes()),
+            ended: AtomicBool::new(false),
+            stdout: Mutex::new(answer.stdout.into_bytes().into()),
+            stderr: Mutex::new(answer.stderr.into_bytes().into()),
             status: answer.status,
             signal: answer.signal,
         }),
@@ -239,6 +268,7 @@ pub fn process_kill(child: &ChildProcess, signal: i64) -> i64 {
 pub fn process_write(child: &ChildProcess, data: &[u8]) -> Result<i64, Failure> {
     match &child.kind {
         Kind::Real(real) => real.write(&child.program, data),
+        Kind::Mock(mock) if mock.ended.load(Ordering::Acquire) => Err(is_closed(&child.program)),
         Kind::Mock(mock) => {
             mock.log_stdin(data);
             Ok(data.len() as i64)
@@ -250,10 +280,16 @@ pub fn process_write(child: &ChildProcess, data: &[u8]) -> Result<i64, Failure> 
 /// `subprocess.stdin.end()`. Gives 0.
 #[export]
 pub fn process_end(child: &ChildProcess) -> i64 {
-    if let Kind::Real(real) = &child.kind {
-        real.end();
+    match &child.kind {
+        Kind::Real(real) => real.end(),
+        Kind::Mock(mock) => mock.ended.store(true, Ordering::Release),
     }
     0
+}
+
+/// What a write to a child's closed stdin gives.
+fn is_closed(program: &str) -> Failure {
+    failure(OTHER, format!("{program}: its stdin is closed (EPIPE)"))
 }
 
 /// The next bytes from the child's stdout (`which` 1) or stderr (2),
@@ -271,27 +307,51 @@ pub fn process_read(child: &ChildProcess, which: i64) -> Result<Option<Bytes>, F
             if rest.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(Bytes::from(std::mem::take(&mut *rest))))
+            // As much at once as a pipe gives, so that what takes a piece for
+            // all of it is found in a test.
+            let some = rest.len().min(64 * 1024);
+            Ok(Some(Bytes::from(rest.drain(..some).collect::<Vec<u8>>())))
         }
     }
 }
 
+/// Starts `program` as [`process_spawn`] does and waits for it as
+/// [`process_wait`] does, for `Process.run`. One call, as nobody else knows
+/// the child: when the wait does not come to its end, because the task is
+/// cancelled, the child is killed, and between two calls a cancelled task
+/// could stop and leave it running.
+#[export]
+pub fn process_run(
+    program: &str,
+    args: Vec<String>,
+    cwd: &str,
+    env: i64,
+    env_names: Vec<String>,
+    env_values: Vec<String>,
+    input: &[u8],
+) -> Result<Finished, Failure> {
+    let child = process_spawn(program, args, cwd, env, env_names, env_values)?;
+    let done = process_wait(&child, input);
+    if done.is_err() {
+        process_kill(&child, SIGKILL);
+    }
+    done
+}
+
 /// Writes `input` to the child's stdin and closes it, reads the rest of
 /// its stdout and stderr, all at once, and waits for it to end. When the
-/// task is cancelled meanwhile, the child is killed if `kill_on_cancel` is
-/// 1, as `Process.run` does.
+/// task is cancelled meanwhile, the child keeps what was read, for the next
+/// call that asks for it.
 #[export]
-pub fn process_wait(
-    child: &ChildProcess,
-    input: &[u8],
-    kill_on_cancel: i64,
-) -> Result<Finished, Failure> {
+pub fn process_wait(child: &ChildProcess, input: &[u8]) -> Result<Finished, Failure> {
     match &child.kind {
-        Kind::Real(real) => real.wait(&child.program, input, kill_on_cancel == 1),
+        Kind::Real(real) => real.wait(&child.program, input),
         Kind::Mock(mock) => {
             mock.log_stdin(input);
-            let take = |m: &Mutex<Vec<u8>>| {
-                String::from_utf8_lossy(&std::mem::take(&mut *lock(m))).into_owned()
+            mock.ended.store(true, Ordering::Release);
+            let take = |m: &Mutex<VecDeque<u8>>| {
+                let rest = Vec::from(std::mem::take(&mut *lock(m)));
+                String::from_utf8_lossy(&rest).into_owned()
             };
             Ok(Finished {
                 stdout: take(&mock.stdout),
@@ -336,41 +396,23 @@ pub fn process_mock_add(
 /// The calls made under `mock`, in order.
 #[export]
 pub fn process_mock_calls(mock: &ProcessMock) -> Vec<Call> {
-    lock(&mock.mocks.calls).clone()
+    mock.mocks.calls()
 }
 
 /// Runs `closure`, through `call`, with `mock` answering the processes it
 /// starts, as `hex_fs_memory_run` does with files.
-///
-/// # Safety
-///
-/// `mock` must be a live mock, and `closure` a live closure that `call`
-/// runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_process_mock_run(
-    mock: *mut crate::object::Header,
-    closure: *mut crate::object::Header,
-    call: u64,
-) -> *mut crate::object::Header {
-    // SAFETY: the compiler gives the address of a function of `Entry`'s
-    // convention.
-    let call: crate::unwind::Entry =
-        unsafe { std::mem::transmute::<u64, crate::unwind::Entry>(call) };
-    // SAFETY: a live mock, held by the caller during the call.
-    let mocks = unsafe { ProcessMock::borrow(mock.cast()) }.mocks.clone();
-    let scope = crate::scope::Cancel::with_context(mocks);
-    // SAFETY: the call takes over a reference to the closure.
-    let result = scope.run(|| unsafe {
-        crate::object::hex_inc(closure);
-        crate::unwind::enter(call, closure as usize, 0)
-    });
-    match result {
-        Some(object) => object as *mut crate::object::Header,
-        None => crate::scope::failed(),
-    }
+#[abi]
+pub fn hex_process_mock_run(
+    mock: Opaque<'_, ProcessMock>,
+    closure: Borrowed<'_, Func>,
+    call: value::Call,
+) -> Own<Any> {
+    let scope = crate::scope::Cancel::with_context(mock.mocks.clone());
+    or_failed(call.run_in(&scope, closure))
 }
 
 #[cfg(all(test, unix))]
+#[allow(unsafe_code, reason = "asks the system about the processes it started")]
 mod tests {
     use super::unix::Status;
     use super::*;
@@ -389,24 +431,49 @@ mod tests {
         assert_eq!(got.as_slice(), b"hello\n");
         // Much more than a pipe holds, both ways at once.
         let big = vec![b'x'; 1 << 20];
-        let done = process_wait(&cat, &big, 0).unwrap();
+        let done = process_wait(&cat, &big).unwrap();
         assert_eq!(done.stdout.len(), big.len());
         assert_eq!((done.status, done.signal), (Some(0), None));
         assert_eq!(process_read(&cat, 1).unwrap(), None);
         assert_eq!(process_kill(&cat, 0), 0);
 
         let sh = spawn("sh", &["-c", "echo out; echo err >&2; exit 3"]).unwrap();
-        let done = process_wait(&sh, b"", 0).unwrap();
+        let done = process_wait(&sh, b"").unwrap();
         assert_eq!(done.stdout, "out\n");
         assert_eq!(done.stderr, "err\n");
         assert_eq!(done.status, Some(3));
     }
 
+    /// Attack round 43 (D502): a mock gave all at once, so that a program
+    /// that takes the first piece for everything passed its test.
+    #[test]
+    fn a_mock_gives_as_much_at_once_as_a_pipe() {
+        let mocks = Arc::new(Mocks::default());
+        let answer = Finished {
+            stdout: "x".repeat(200_000),
+            stderr: "e".repeat(10),
+            status: Some(0),
+            signal: None,
+        };
+        lock(&mocks.answers).insert("made".to_string(), answer);
+        let child = spawn_mock("made", Vec::new(), mocks).unwrap();
+        let mut pieces = Vec::new();
+        for _ in 0..2 {
+            pieces.push(process_read(&child, 1).unwrap().unwrap().as_slice().len());
+        }
+        assert_eq!(pieces, [64 * 1024; 2]);
+        // And the rest.
+        let done = process_wait(&child, b"").unwrap();
+        assert_eq!(done.stdout.len(), 200_000 - 2 * 64 * 1024);
+        assert_eq!(done.stderr.len(), 10);
+        assert_eq!(process_read(&child, 1).unwrap(), None);
+    }
+
     #[test]
     fn signals_and_missing_programs() {
         let sleep = spawn("sleep", &["30"]).unwrap();
-        assert_eq!(process_kill(&sleep, 1), 1);
-        let done = process_wait(&sleep, b"", 0).unwrap();
+        assert_eq!(process_kill(&sleep, SIGKILL), 1);
+        let done = process_wait(&sleep, b"").unwrap();
         assert_eq!(
             (done.status, done.signal.as_deref()),
             (None, Some("SIGKILL"))
@@ -438,12 +505,90 @@ mod tests {
     }
 
     #[test]
+    fn a_program_starts_with_no_signal_blocked() {
+        // Attack round 38 (D496): a native crate may have blocked some on the
+        // thread, and `kill` did nothing to what it started from there.
+        std::thread::spawn(|| {
+            // SAFETY: of this thread, which ends with the test.
+            let blocked = |change| unsafe {
+                let (mut signals, mut before) = (std::mem::zeroed(), std::mem::zeroed());
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGTERM);
+                libc::pthread_sigmask(change, &signals, &mut before);
+                libc::sigismember(&before, libc::SIGTERM) == 1
+            };
+            assert!(!blocked(libc::SIG_BLOCK));
+            let sleep = spawn("sleep", &["30"]).unwrap();
+            assert!(blocked(libc::SIG_BLOCK), "it stays so for the thread");
+            assert_eq!(process_kill(&sleep, 0), 1);
+            let done = process_wait(&sleep, b"").unwrap();
+            assert_eq!(done.signal.as_deref(), Some("SIGTERM"));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_start_lets_no_signal_through_to_this_thread() {
+        // Attack round 39 (D498): the thread let all signals through while it
+        // started a program, and took those that another one waited for.
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        static TAKEN: AtomicUsize = AtomicUsize::new(0);
+        static BLOCKED: AtomicBool = AtomicBool::new(false);
+        static DONE: AtomicBool = AtomicBool::new(false);
+        extern "C" fn taken(_: libc::c_int) {
+            TAKEN.fetch_add(1, Ordering::SeqCst);
+        }
+        let handler = taken as extern "C" fn(libc::c_int);
+        // SAFETY: a handler that only counts, for a signal of this test.
+        unsafe { libc::signal(libc::SIGUSR2, handler as libc::sighandler_t) };
+        let starts = std::thread::spawn(|| {
+            // SAFETY: of this thread, which ends with the test.
+            let signals = unsafe {
+                let mut signals = std::mem::zeroed();
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGUSR2);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &signals, std::ptr::null_mut());
+                signals
+            };
+            BLOCKED.store(true, Ordering::SeqCst);
+            for _ in 0..40 {
+                // One that waits already is not let through.
+                // SAFETY: only what is for this thread.
+                unsafe {
+                    let (mut waiting, mut which) = (std::mem::zeroed(), 0);
+                    libc::sigpending(&mut waiting);
+                    if libc::sigismember(&waiting, libc::SIGUSR2) == 1 {
+                        libc::sigwait(&signals, &mut which);
+                    }
+                }
+                let done = process_wait(&spawn("true", &[]).unwrap(), b"").unwrap();
+                assert_eq!(done.status, Some(0));
+            }
+            DONE.store(true, Ordering::SeqCst);
+            // The thread is there while it is signalled.
+            std::thread::park();
+        });
+        while !DONE.load(Ordering::SeqCst) && !starts.is_finished() {
+            use std::os::unix::thread::JoinHandleExt;
+            if BLOCKED.load(Ordering::SeqCst) {
+                // SAFETY: the thread has not been joined.
+                unsafe { libc::pthread_kill(starts.as_pthread_t() as _, libc::SIGUSR2) };
+            }
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
+        starts.thread().unpark();
+        starts.join().unwrap();
+        assert_eq!(TAKEN.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
     fn cwd_and_env_are_the_childs() {
         let names = vec!["HEX_A".to_string(), "PATH".to_string()];
         let values = vec!["1".to_string(), std::env::var("PATH").unwrap()];
         let args = vec!["-c".to_string(), "pwd; env | sort".to_string()];
         let sh = process_spawn("sh", args, "/", 1, names, values).unwrap();
-        let done = process_wait(&sh, b"", 0).unwrap();
+        let done = process_wait(&sh, b"").unwrap();
         let lines: Vec<&str> = done.stdout.lines().collect();
         assert_eq!(lines[0], "/");
         assert!(lines.contains(&"HEX_A=1"), "{lines:?}");
@@ -483,7 +628,7 @@ mod tests {
             let values = set.iter().map(|p| p.to_string()).collect();
             let child = process_spawn(program, args, cwd, path.is_some() as i64, names, values);
             child.map_err(|e| e.code).map(|child| {
-                let done = process_wait(&child, b"", 0).unwrap();
+                let done = process_wait(&child, b"").unwrap();
                 assert_eq!(done.status, Some(0), "{program}: {}", done.stderr);
                 done.stdout
             })
@@ -546,20 +691,23 @@ mod tests {
             },
         );
         let git = spawn_mock("git", vec!["log".into()], mocks.clone()).unwrap();
-        process_write(&git, b"in").unwrap();
-        let done = process_wait(&git, b"put", 0).unwrap();
+        // Attack round 42: a character in two writes became two U+FFFD.
+        process_write(&git, b"in\xc3").unwrap();
+        let done = process_wait(&git, b"\xa9put").unwrap();
+        // And a write after the end was told as done.
+        let late = process_write(&git, b"late").unwrap_err();
+        assert_eq!(late.code, OTHER);
         assert_eq!(done.stdout, "abc\n");
         assert_eq!(process_pid(&git), 0);
         assert_eq!(process_kill(&git, 0), 0);
         let missing = spawn_mock("make", Vec::new(), mocks.clone()).err().unwrap();
         assert_eq!(missing.code, NOT_FOUND);
-        let calls = lock(&mocks.calls).clone();
         assert_eq!(
-            calls,
+            mocks.calls(),
             vec![Call {
                 program: "git".into(),
                 args: vec!["log".into()],
-                stdin: "input".into(),
+                stdin: "inéput".into(),
             }]
         );
     }

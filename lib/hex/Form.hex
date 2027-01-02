@@ -64,6 +64,13 @@ pub let fromEntries = (pairs: array<(string, string)>): t => {
   uploads: [],
 }
 
+// A form that `Http.Request.formData` read: made once, as `append` for each
+// field would copy those before it.
+pub(package) let read = (
+  fields: array<(string, string)>,
+  uploads: array<file>,
+): t => {fields, uploads}
+
 let fields = (f: t): array<(string, string)> => f.fields
 
 /**

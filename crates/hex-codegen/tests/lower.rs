@@ -1,18 +1,26 @@
 //! Snapshot tests for lowering to the IR (T35).
 
 use hex_codegen::lower;
-use hex_syntax::{parse, SourceFile};
+use hex_syntax::{parse, SourceFile, Span};
+use hex_types::check::Checked;
+use hex_types::types::{TyCon, Type};
 use hex_types::{check, resolve_program, NoFiles};
 
 /// The IR of a program, or its errors.
 fn ir(text: &str) -> String {
+    ir_of(text, |_| {})
+}
+
+/// [`ir`], with what the type checker found changed by `change`.
+fn ir_of(text: &str, change: impl FnOnce(&mut Checked)) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &mut res);
+    let mut checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
+    change(&mut checked);
     match lower(&file, &parsed.module, &res, &checked) {
         Ok(program) => program.to_string(),
         Err(diagnostics) => diagnostics
@@ -38,6 +46,25 @@ fn instances_and_reference_counts() {
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let hi = id(\"hi\")\n  twice(hi)\n  let _ = pick(\"a\", \"b\")\n  \
          let n = id(42)\n  let o = Some(\"x\")\n  Ok()\n}\n"));
+}
+
+#[test]
+fn arithmetic_on_what_is_not_a_number() {
+    // The type checker refuses it; if it did not, no code is made that adds
+    // two addresses, in any build (D468).
+    let text = "let double = (n: int) => n + n\nlet less = (n: int) => -n\n\
+        pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+        let _ = double(less(1))\n  Ok()\n}\n";
+    for sum in ["n + n", "-n"] {
+        let start = text.find(sum).unwrap() as u32;
+        let at = Span::new(start, start + sum.len() as u32);
+        let said = ir_of(text, |checked| {
+            let found = checked.expr_types.insert(at, Type::con(TyCon::String));
+            assert!(found.is_some(), "`{sum}` is no expression");
+        });
+        let wanted = "arithmetic on what is not a number: `string`";
+        assert!(said.contains(wanted), "{said}");
+    }
 }
 
 #[test]
@@ -143,6 +170,21 @@ fn closures_and_boxes() {
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let step = 2\n  let _ = apply(x => x * step, 3)\n  let _ = apply(inc, 3)\n  \
          let mut total = 0\n  each([1], x => total = total + x)\n  let _ = total\n  Ok()\n}\n"
+    ));
+}
+
+#[test]
+fn a_read_of_a_box_that_a_call_may_change_is_counted() {
+    // The closure sets `xs` while `each` still reads what it held, so
+    // `main` holds that too, for as long as the call lasts (D421). Not
+    // so for `length` before it, which runs no code of the program.
+    insta::assert_snapshot!(ir(
+        "let each = (f: string => unit, xs: array<string>): unit => {\n  \
+         for x in xs { f(x) }\n}\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut xs = args\n  let _ = xs->Array.length\n  \
+         each(x => xs = [x], xs)\n  \
+         let _ = xs->Array.length\n  Ok()\n}\n"
     ));
 }
 
@@ -760,4 +802,175 @@ fn derives_written_in_hex_leave_no_reflection() {
     let written = functions(hand, "Main.Encode[user].encode");
     let body = |text: &str| text.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(body(&derived), body(&written), "{derived}\n\n{written}");
+}
+
+#[test]
+fn a_top_level_value_is_computed_before_it_is_read() {
+    // An `impl` or a derive reads what no name in the value tells of. Each
+    // of these read a null reference, or a number that was 0 and then 42.
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let later = "let later = [40, 2]->Array.reduce(0, (a, b) => a + b)\n";
+    let wrong = [
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet early = Go.go(3)\n{later}\
+             impl Go for int = {{ let go = _ => later }}\n"
+        ),
+        format!(
+            "type t = {{a: int}}\nlet early = `${{{{a: 1}}}}`\n{later}\
+             impl Show for t = {{ let show = _ => `${{later}}` }}\n"
+        ),
+        // Through a generic function, and in a value without a name.
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet twice = x => Go.go(x) + Go.go(x)\n\
+             let _ = twice(3)\n{later}impl Go for int = {{ let go = _ => later }}\n"
+        ),
+        // Nothing says that the closure is not called before `later`.
+        format!(
+            "trait Go = {{ let go: self => int }}\nlet early = [() => Go.go(3)]\n{later}\
+             impl Go for int = {{ let go = _ => later }}\n"
+        ),
+    ];
+    let errors: Vec<String> = (wrong.iter())
+        .map(|program| ir(&format!("{program}{main}")))
+        .collect();
+    insta::assert_snapshot!(errors.join("\n"));
+    let right = ir(&format!(
+        "trait Go = {{ let go: self => int }}\n{later}\
+         impl Go for int = {{ let go = _ => later }}\nlet early = Go.go(3)\n{main}"
+    ));
+    assert!(right.contains("fn init"), "{right}");
+}
+
+#[test]
+fn a_generic_value_is_not_made_of_itself() {
+    // It is made at each use, so the compiler went on without end: in an
+    // `impl` of a type with parameters, and in a derive.
+    let program = |body: &str, ty: &str| {
+        format!(
+            "trait Zero = {{ let zero: self }}\ntrait One = {{ let one: self }}\n\
+             trait Look = {{ let look: self => string }}\n{body}\n\
+             let use = (x: {ty}) => {{\n  let _ = x\n  ()\n}}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             let zero: {ty} = Zero.zero\n  use(zero)\n  Ok()\n}}\n"
+        )
+    };
+    let two = "type two<'a> = Two(array<'a>)\n";
+    let twice = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 let a: page<int> = {item: 1}\n  let b: page<string> = {item: \"b\"}\n  \
+                 Console.log(`${Look.look(a)} ${Look.look(b)}`)\n  Ok()\n}\n";
+    let wrong = [
+        program(
+            &format!("{two}impl Zero for two<'a> = {{ let zero = Zero.zero }}"),
+            "two<int>",
+        ),
+        // Through another value, and in a closure that is made at once.
+        program(
+            &format!(
+                "{two}impl Zero for two<'a> = {{ let zero = One.one }}\n\
+                 impl One for two<'a> = {{ let one = Zero.zero }}"
+            ),
+            "two<int>",
+        ),
+        program(
+            "type rec page<'a> = {xs: array<'a>, make: () => page<'a>}\n\
+             impl Zero for page<'a> = { let zero = {xs: [], make: () => Zero.zero} }",
+            "page<int>",
+        ),
+        // At types that grow.
+        program(
+            "type rec nest<'a> = {inner: option<nest<array<'a>>>, xs: array<'a>}\n\
+             impl Zero for nest<'a> = { let zero = {inner: Some(Zero.zero), xs: []} }",
+            "nest<int>",
+        ),
+        // At two types, told once.
+        format!(
+            "trait Look = {{ let look: self => string }}\n\
+             derive Look for record = {{\n  let look = Look.look\n}}\n\
+             @deriving(Look)\ntype page<'a> = {{item: 'a}}\n{twice}"
+        ),
+    ];
+    let errors: Vec<String> = wrong.iter().map(|program| ir(program)).collect();
+    insta::assert_snapshot!(errors.join("\n"));
+}
+
+#[test]
+fn a_generic_function_that_reads_a_record_is_called_with_one() {
+    // A function without types passes the record it is given on to
+    // `Flag.parse` or `Sql.rows`, for which the compiler writes code from
+    // the record. A call that says no record, or one that derives nothing,
+    // was told that this "cannot be compiled yet".
+    let flags = |call: &str| {
+        let program = r#"@deriving(Flag)
+type options = {port: int}
+type plain = {port: int}
+
+let read = (args, defaults): unit =>
+  switch defaults {
+  | Some(defaults) => Console.log(Flag.parse(args, ~defaults))
+  | None => ()
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let full: options = {port: 1}
+  let bare: plain = {port: 1}
+  read(args, CALL)
+  Ok()
+}
+"#;
+        ir(&program.replace("CALL", call))
+    };
+    let rows = |call: &str| {
+        let program = r#"type plain = {port: int}
+
+let same = (rs, row): bool => rs->Sql.rows == Ok([row])
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let bare: plain = {port: 1}
+  let rs: Sql.resultSet = {columns: [], rows: [], rowsAffected: 0, lastInsertRowid: None}
+  Console.log(same(rs, CALL))
+  Ok()
+}
+"#;
+        ir(&program.replace("CALL", call))
+    };
+    let right = flags("Some(full)");
+    assert!(right.contains("Flag.parse<options>"), "{right}");
+    let errors = [
+        flags("None"),
+        flags("Some(bare)"),
+        flags("Some(3)"),
+        rows("bare"),
+        rows("panic(\"no row\")"),
+    ];
+    insta::assert_snapshot!(errors.join("\n"));
+}
+
+#[test]
+fn code_that_never_runs_has_no_blocks_and_no_closures() {
+    // The code after a `panic` or a `return`, as deep as it goes, is left
+    // out, and what stands for the value has the type that is expected.
+    insta::assert_snapshot!(ir(r#"let half = (n: int): int => {
+  let x: int = panic("not written yet")
+  if n > 7 {
+    let add = (k: int) => x + k
+    add(n)
+  } else {
+    n
+  }
+}
+let early = (n: int): int => {
+  if n > 5 {
+    let xs: array<string> = return 2
+    for x in xs {
+      let show = () => Console.log(x)
+      show()
+    }
+  }
+  n
+}
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let _ = half(early(1))
+  Ok()
+}
+"#));
 }

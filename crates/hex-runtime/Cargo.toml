@@ -12,6 +12,19 @@ license.workspace = true
 name = "hex_runtime"
 crate-type = ["rlib"]
 
+[features]
+# For `scripts/asan.sh` alone, with `-Zsanitizer=address` (D421): memory
+# from the system's allocator, and switches between stacks that the
+# sanitizer knows of (`src/asan.rs`). Off, nothing of it is compiled.
+asan = []
+# For `scripts/loom.py` alone (D425): the locks and atomics between tasks
+# become those of `loom`, which runs a small test in every order of its
+# threads (`src/sync.rs`). A runtime built with it runs no program.
+loom = ["dep:loom"]
+# For `scripts/fuzz/fuzz.py` in CI (D482): a task lets the others run at
+# every function entry and loop round, not after some thousand of them.
+restless = []
+
 [dependencies]
 # The allocator of heap objects and array buffers (T90, D67).
 libmimalloc-sys = { version = "0.1", default-features = false }
@@ -27,11 +40,16 @@ mio = { version = "1", features = ["os-poll", "net", "os-ext"] }
 sonic-rs = "0.5"
 serde = "1"
 # `Crypto`: hashes, HMAC, PBKDF2, AES-GCM, Ed25519 and secure random
-# (T121, D85); TLS uses it too (D83).
-ring = "0.17"
-# `Tls`, and HTTPS in `Http` (T122, T123, D83): rustls on ring, with the
-# system's root certificates.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# (T121, D85); TLS uses it too, for its post-quantum key exchange, which
+# `ring` does not have (D83, D465). Its C and assembly are built with `cc`.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+# Random bytes for `Crypto` and all that is made of them, from the system:
+# the generator of `aws-lc` first gathers its own, for 22 ms (D480).
+getrandom = "0.4"
+# `Tls`, and HTTPS in `Http` (T122, T123, D83): rustls on aws-lc-rs, with
+# the system's root certificates. `prefer-post-quantum` puts
+# X25519MLKEM768 first (D465).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 rustls-native-certs = "0.8"
 # HTTP/2 for `Http.serve` and `Http.fetch` (T126, T127, D84): `h2`, driven
 # on Hex's tasks by `http/h2.rs`; tokio brings only its io traits, no
@@ -47,8 +65,9 @@ tz-rs = "0.7"
 # `hex_tzdata_install`; otherwise the linker leaves the data out.
 jiff-tzdb = "1"
 # `Sqlite` (T226, D136 point 7, D147): SQLite itself, built with the
-# runtime. A program that does not call it does not hold it.
-rusqlite = { version = "0.42", features = ["bundled"] }
+# runtime. A program that does not call it does not hold it. A native crate
+# with SQLite uses this one (D473): `unlock_notify` is there for sqlx.
+rusqlite = { version = "0.42", features = ["bundled", "functions", "hooks", "unlock_notify"] }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
 # One-byte `String.indexOf` and `includes` (T260): already here through
@@ -68,3 +87,7 @@ flate2 = "1.1"
 brotli = { version = "9.1", default-features = false, features = ["std"] }
 # `sqlite.rs` is written with `#[export]`, as a `[native]` crate is.
 hex-ffi = { path = "../hex-ffi" }
+# `#[abi]`, which writes the C entries of the runtime's own functions (D422).
+hex-ffi-macros = { path = "../hex-ffi-macros" }
+# Only with the feature `loom`, so never in a program or in `hex` (D425).
+loom = { version = "0.7.3", optional = true }

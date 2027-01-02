@@ -535,11 +535,11 @@ fn kind_of(ty: &TypeShape) -> Result<ColumnKind, (String, String)> {
         TypeShape::Bytes => ColumnKind::Bytes,
         TypeShape::Date => ColumnKind::Date,
         TypeShape::Enum { constructors, .. } => ColumnKind::Enum(constructors.clone()),
-        TypeShape::Int { .. } | TypeShape::Float { .. } => {
-            let wide = if matches!(ty, TypeShape::Int { .. }) {
-                "int"
-            } else {
+        TypeShape::Int { .. } | TypeShape::I64 | TypeShape::Float { .. } => {
+            let wide = if matches!(ty, TypeShape::Float { .. }) {
                 "float"
+            } else {
+                "int"
             };
             return Err((
                 format!("`{}` has no column", ty.shown()),
@@ -743,6 +743,17 @@ fn column(i: usize, field: &Field, cx: &mut Cx) -> Option<Column> {
                         .help(format!("write `{}(\"{}\")`", attr.written, column.name)),
                     );
                     ok = false;
+                } else if name.contains(char::is_control) {
+                    // Two of them stand in the text of a query (T181).
+                    cx.report(
+                        Report::new(
+                            At::Arg(owner, k, 0),
+                            "a column's name cannot have a control character",
+                            "has one",
+                        )
+                        .help(format!("write `{}(\"{}\")`", attr.written, column.name)),
+                    );
+                    ok = false;
                 } else {
                     column.name = name.clone();
                 }
@@ -914,6 +925,14 @@ fn default_value(
             ));
         }
     };
+    if matches!(&literal, Literal::String(s) if s.contains('\0')) {
+        return Err(wrong(
+            true,
+            format!("the default of `{fname}` has the character `\\u{{0}}`"),
+            "no SQL text can hold it",
+            format!("remove it, or give `{fname}` its value when inserting a row"),
+        ));
+    }
     if let (Some(max), Literal::String(s)) = (column.max_length, &literal) {
         if s.chars().count() > max as usize {
             return Err(wrong(
@@ -959,8 +978,13 @@ fn primary_keys(fields: &[Field], cx: &mut Cx) {
 }
 
 /// The primary key of a table: its column, kind and field type, when it
-/// has exactly one that can be a column.
-fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
+/// has exactly one that can be a column. A key that is a reference is what
+/// the key it refers to is, also when that is the key of the table the derive
+/// runs on, whose fields are `own`.
+fn key_of(
+    fields: &[Field],
+    own: Option<&[Field]>,
+) -> Option<(String, ColumnKind, TypeShape, String)> {
     let mut keys = fields
         .iter()
         .filter(|f| f.attrs.iter().any(|a| a.name == "primary"));
@@ -974,6 +998,20 @@ fn key_of(fields: &[Field]) -> Option<(String, ColumnKind, TypeShape, String)> {
         match (attr.name.as_str(), attr.args.as_slice()) {
             ("uuid", _) if kind == ColumnKind::String => kind = ColumnKind::Uuid,
             ("column", [Value::String(column)]) if !column.is_empty() => name = column.clone(),
+            ("references", [Value::Type(target)]) => {
+                let referred = match &target.target {
+                    Target::Derives(other) => match &other.body {
+                        ShapeBody::Record(fields) => key_of(fields, own),
+                        _ => None,
+                    },
+                    // Once: two keys may refer to each other.
+                    Target::Itself => own.and_then(|fields| key_of(fields, None)),
+                    _ => None,
+                };
+                if let Some((_, referred, ..)) = referred {
+                    kind = referred;
+                }
+            }
             _ => {}
         }
     }
@@ -1080,7 +1118,11 @@ fn reference(
         }
         Target::Unread => return,
     };
-    let Some((key, kind, ty, key_field)) = key_of(fields) else {
+    let own = match &shape.body {
+        ShapeBody::Record(fields) => Some(fields.as_slice()),
+        _ => None,
+    };
+    let Some((key, kind, ty, key_field)) = key_of(fields, own) else {
         cx.report(
             Report::new(
                 at,

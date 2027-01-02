@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Query.Table)\n@name(\"users\")\ntype user = {@primary id: int}\nlet make = Sqlite.schema\nlet twice = [Postgres.schema]\npub let schema = Sqlite.schema(\"main\", [users])\n\"#)"
+---
+make: (string, array<Query.query<'a>>) => Query.schema<Sqlite.dialect>
+twice: array<(string, array<Query.query<'a>>) => Query.schema<Postgres.dialect>>
+schema: Query.schema<Sqlite.dialect>
+
+error: `Sqlite.schema` must be called directly
+ --> test.hex:4:12
+  |
+4 | let make = Sqlite.schema
+  |            ^^^^^^^^^^^^^ used here as a value
+  |
+  = help: write the call as the value of a `let` at the top of a module, where `hex db` reads its tables: `pub let schema = Sqlite.schema("main", [users])`
+
+error: `Postgres.schema` must be called directly
+ --> test.hex:5:14
+  |
+5 | let twice = [Postgres.schema]
+  |              ^^^^^^^^^^^^^^^ used here as a value
+  |
+  = help: write the call as the value of a `let` at the top of a module, where `hex db` reads its tables: `pub let schema = Postgres.schema("main", [users])`

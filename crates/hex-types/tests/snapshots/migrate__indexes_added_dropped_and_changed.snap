@@ -4,8 +4,8 @@ expression: "migration(BASE, &after, &Renames::default())"
 ---
 -- Postgres
 -- no index: posts.author
-alter index "users_tenant_email_key" rename to "by_mail";
 drop index "posts_author_idx";
+alter index "users_tenant_email_key" rename to "by_mail";
 create index "users_tenant_age_idx" on "users" ("tenant", "age");
 create index "posts_title_idx" on "posts" ("title");
 -- SQLite

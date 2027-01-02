@@ -1,0 +1,17 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: out
+---
+Ok(Ok("[\"first\", \"n\"] [[Text(\"Ada\"), Int(1)]]"))
+Ok(Ok("[\"code\", \"first\", \"ok\"] [[Text(\"007\"), Text(\"Ada\"), Bool(true)]]"))
+["n"] [[Int(5)]], ["k", "n"] [[Int(1), Int(5)]], ["k", "n", "v"] [[Int(1), Int(5), Null]]
+["n"] [[Int(3000000000)]], ["k", "n"] [[Int(2), Int(3000000000)]], ["k", "n"] [[Int(1), Int(5)]]
+["n"] [[Text("c")]], ["k", "n"] [[Int(3), Text("c")]], ["k", "n"] [[Int(1), Text("5")]]
+false
+Ok(Ok("[\"k\", \"n\"] [[Int(3), Text(\"\\\"c\\\"\")]]"))
+invalid input syntax for type json: The input string ended unexpectedly. (22P02)
+["n"] [[Text("4")]]
+["few"] [[Bool(true)]]
+60 60
+["min", "max", "count"] [[Int(1), Int(1), Int(60)]]
+3

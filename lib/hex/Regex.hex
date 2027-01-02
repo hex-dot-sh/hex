@@ -4,7 +4,8 @@
 // backtracking. One match or all is chosen by the function, not by a `g`
 // flag, and matching is always by character, as JS's `u`. Offsets are
 // bytes, as in `String` (D13). Where Hex knowingly differs from JS (a
-// group in a repeat, line ends with `~multiline`) is in D158.
+// group in a repeat, line ends with `~multiline`, `\P{...}` with
+// `~ignoreCase`) is in D158.
 
 /***
 Regular expressions with the syntax of JavaScript's `RegExp`, matched in
@@ -70,6 +71,9 @@ pub type match = {
 }
 
 let compileRaw: (string, int) => result<native, regexError>
+// The same without flags, for a pattern of the program: kept, so that it is
+// compiled once.
+let keptRaw: string => result<native, regexError>
 let namesRaw: native => array<string>
 let testRaw: (native, string) => int
 let execRaw: (native, string) => array<int>
@@ -84,6 +88,10 @@ let splitRaw: (native, string) => array<string>
 A pattern that needs backtracking (a backreference such as `\1`, a
 lookahead or a lookbehind) is `Unsupported`, and one JS would not accept
 is `InvalidPattern`; the message says why.
+
+With `~ignoreCase`, `\P{...}` leaves out the characters of the property in
+both cases: `\P{Lu}` matches neither `A` nor `a`, as `[^\p{Lu}]` does,
+where JS matches both.
 
 ## Examples
 
@@ -107,6 +115,10 @@ switch Regex.make("^a", ~multiline=true) {
 }
 switch Regex.make("a.b", ~dotAll=true) {
 | Ok(re) => re->Regex.test("a\nb") && `${re}` == "/a.b/s"
+| Error(_) => false
+}
+switch Regex.make("\\P{Lu}", ~ignoreCase=true) {
+| Ok(re) => !(re->Regex.test("a")) && !(re->Regex.test("A")) && re->Regex.test("1")
 | Error(_) => false
 }
 switch Regex.make("") {
@@ -138,6 +150,13 @@ pub let make = (
   let s = if dotAll { "s" } else { "" }
   let native = try compileRaw(pattern, bits)
   Ok({source: pattern, flags: `${i}${m}${s}`, native, names: namesRaw(native)})
+}
+
+// `make(pattern)` for a pattern written in the program, as `@pattern` has
+// it, which reads each value with it.
+pub(package) let kept = (pattern: string): result<t, regexError> => {
+  let native = try keptRaw(pattern)
+  Ok({source: pattern, flags: "", native, names: namesRaw(native)})
 }
 
 /**
@@ -225,6 +244,10 @@ switch date {
 switch Regex.make("a(b)?") {
 | Ok(re) =>
   re->Regex.exec("a")->Option.map(m => m.captures) == Some([None]) && re->Regex.exec("z") == None
+| Error(_) => false
+}
+switch Regex.make("(a)(b){0}") {
+| Ok(re) => re->Regex.exec("ab")->Option.map(m => m.captures) == Some([Some("a"), None])
 | Error(_) => false
 }
 ```

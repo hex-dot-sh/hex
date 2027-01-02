@@ -7,11 +7,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hex_ffi::{export, opaque, record, HexOpaque};
+use hex_ffi::{export, opaque, record};
 
-use crate::object::Header;
 use crate::scope::Overrides;
-use crate::string::{bytes, hex_string_new};
+use crate::value::{abi, text, Any, Borrowed, Call, Func, Opaque, Own, Text};
 
 /// The `Env.withVars` calls running.
 static VARS: Overrides = Overrides::new();
@@ -36,21 +35,13 @@ pub fn env_vars_new(names: Vec<String>, values: Vec<String>) -> EnvVars {
 
 /// Runs `closure`, through `call`, with `vars` as the only variables of
 /// the code it runs and the tasks it starts.
-///
-/// # Safety
-///
-/// `vars` must be live variables, and `closure` a live closure that `call`
-/// runs with no arguments and that gives an object.
-#[no_mangle]
-pub unsafe extern "C" fn hex_env_vars_run(
-    vars: *mut Header,
-    closure: *mut Header,
-    call: u64,
-) -> *mut Header {
-    // SAFETY: live variables, held by the caller during the call.
-    let vars = unsafe { EnvVars::borrow(vars.cast()) }.vars.clone();
-    // SAFETY: as the caller promised.
-    unsafe { VARS.run(vars, closure, call) }
+#[abi]
+pub fn hex_env_vars_run(
+    vars: Opaque<'_, EnvVars>,
+    closure: Borrowed<'_, Func>,
+    call: Call,
+) -> Own<Any> {
+    VARS.run(vars.vars.clone(), closure, call)
 }
 
 /// The value of the variable `name`, from `Env.withVars` inside one.
@@ -66,44 +57,26 @@ fn value(name: &str) -> Option<String> {
     std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
 }
 
-/// # Safety
-///
-/// `name` must be a live string.
-unsafe fn lookup(name: *const Header) -> Option<String> {
-    // SAFETY: a string's bytes are UTF-8.
-    value(unsafe { std::str::from_utf8_unchecked(bytes(&name)) })
-}
-
 /// Whether the variable `name` is set.
-///
-/// # Safety
-///
-/// `name` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_env_has(name: *const Header) -> bool {
-    unsafe { lookup(name) }.is_some()
+#[abi]
+pub fn hex_env_has(name: &str) -> bool {
+    value(name).is_some()
 }
 
 /// The value of the variable `name`, or "" when it is not set.
-///
-/// # Safety
-///
-/// `name` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_env_get(name: *const Header) -> *mut Header {
-    let value = unsafe { lookup(name) }.unwrap_or_default();
-    // SAFETY: valid UTF-8 of that length.
-    unsafe { hex_string_new(value.as_ptr(), value.len() as u64) }
+#[abi]
+pub fn hex_env_get(name: &str) -> Own<Text> {
+    let value = value(name).unwrap_or_default();
+    text(&value)
 }
 
 /// The working directory, or "/" when it cannot be read (it was removed).
-#[no_mangle]
-pub extern "C" fn hex_env_cwd() -> *mut Header {
+#[abi]
+pub fn hex_env_cwd() -> Own<Text> {
     let dir = std::env::current_dir()
         .map(|dir| dir.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "/".to_string());
-    // SAFETY: valid UTF-8 of that length.
-    unsafe { hex_string_new(dir.as_ptr(), dir.len() as u64) }
+    text(&dir)
 }
 
 /// A variable, for `Env.all`.

@@ -1,0 +1,8 @@
+name = "HexCore"
+defaultTargets = ["HexCore"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "HexCore"

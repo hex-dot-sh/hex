@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"type state = {mut count: int}\\n\\\n         type holder = {hits: Shared.t<int>}\\n\\\n         let make = () => Shared.make({count: 0})\\n\\\n         let bump = (s: Shared.t<state>) => s->Shared.modify((mut v) => {\\n  \\\n         v.count = v.count + 1\\n  v.count\\n})\\n\\\n         let counted = (s: Shared.t<int>) => {\\n  let mut seen = 0\\n  \\\n         let n = s->Shared.update(n => {\\n    seen = seen + 1\\n    n + 1\\n  })\\n  \\\n         let _ = s->Shared.modify((mut v) => seen = v)\\n  n + seen\\n}\\n\\\n         let inc = (v: state): state => {...v, count: v.count + 1}\\n\\\n         let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\\n\\\n         let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\\n\\\n         let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\\n\\\n         let inRecord = (a: holder) => a < a\\n\")"
+expression: "dump(\"type state = {mut count: int}\\n\\\n         type holder = {hits: Shared.t<int>}\\n\\\n         let make = () => Shared.make({count: 0})\\n\\\n         let bump = (s: Shared.t<state>) => s->Shared.modify((mut v) => {\\n  \\\n         v.count = v.count + 1\\n  v.count\\n})\\n\\\n         let counted = (s: Shared.t<int>) => {\\n  let mut seen = 0\\n  \\\n         let n = s->Shared.update(n => {\\n    seen = seen + 1\\n    n + 1\\n  })\\n  \\\n         let _ = s->Shared.modify((mut v) => seen = v)\\n  n + seen\\n}\\n\\\n         let inc = (v: state): state => {...v, count: v.count + 1}\\n\\\n         let byValue = (s: Shared.t<state>) => s->Shared.modify(inc)\\n\\\n         let notMut = (s: Shared.t<state>) => s->Shared.modify(v => v.count)\\n\\\n         let parts = (s: Shared.t<(int, int)>) => s->Shared.modify((mut (a, b)) => a = b)\\n\\\n         let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b\\n\\\n         let inRecord = (a: holder) => a < a\\n\")"
 ---
 make: () => Shared.t<state>
 bump: Shared.t<state> => int
@@ -8,6 +8,7 @@ counted: Shared.t<int> => int
 inc: state => state
 byValue: Shared.t<state> => state
 notMut: Shared.t<state> => int
+parts: Shared.t<(int, int)> => unit
 same: (Shared.t<int>, Shared.t<int>) => bool
 inRecord: holder => bool
 
@@ -27,19 +28,27 @@ error: the closure given to `Shared.modify` must take the value as `mut`
    |
    = help: write `(mut v) => ...`; to only read the value, use `Shared.get`
 
-error: cannot use `==` on `Shared.t<int>`
-  --> test.hex:20:52
+error: the closure given to `Shared.modify` must name the value it changes
+  --> test.hex:20:64
    |
-20 | let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b
+20 | let parts = (s: Shared.t<(int, int)>) => s->Shared.modify((mut (a, b)) => a = b)
+   |                                                                ^^^^^^ a pattern takes copies of its parts, so changes are lost
+   |
+   = help: write `(mut v) => ...`, and set `v` to the new value
+
+error: cannot use `==` on `Shared.t<int>`
+  --> test.hex:21:52
+   |
+21 | let same = (a: Shared.t<int>, b: Shared.t<int>) => a == b
    |                                                    ^ `Shared.t<int>` does not implement `Eq`
    |                                                      -- `==` needs `Eq`
    |
    = help: `Shared` values cannot be compared or hashed; compare the values `Shared.get` gives instead
 
 error: cannot use `<` on `holder`
-  --> test.hex:21:31
+  --> test.hex:22:31
    |
-21 | let inRecord = (a: holder) => a < a
+22 | let inRecord = (a: holder) => a < a
    |                               ^ `holder` does not implement `Ord`
    |                                 - `<` needs `Ord`
    |

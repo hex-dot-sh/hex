@@ -7,11 +7,8 @@
 /// The first line of a generated `native.hex`.
 pub const MARKER: &str = "// hex-native:";
 
-/// Whether `path` is the generated bindings file, not a module whose name
-/// merely ends with those letters.
-pub fn is_bindings(path: &str) -> bool {
-    path.rsplit(['/', '\\']).next() == Some("native.hex")
-}
+/// The name of the generated file, in `src/`.
+pub const FILE: &str = "native.hex";
 
 /// The sanitized Cargo package name on the marker line, if this text is a
 /// generated bindings file.
@@ -59,9 +56,6 @@ mod tests {
         assert_eq!(camel("slugify"), "slugify");
         assert_eq!(camel("decode_u8"), "decodeU8");
         assert_eq!(package_symbol("hex-ffi"), "hex_ffi");
-        assert!(is_bindings("src/native.hex"));
-        assert!(is_bindings("native.hex"));
-        assert!(!is_bindings("src/notnative.hex"));
         assert_eq!(
             package_of("// hex-native: native\npub let slugify: string => string\n"),
             Some("native")

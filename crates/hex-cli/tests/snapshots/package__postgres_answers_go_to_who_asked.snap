@@ -1,0 +1,74 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: ran
+---
+late
+a statement of this transaction was stopped before its answer came, so the transaction is rolled back
+Error("a statement of this transaction was stopped before its answer came, so the transaction is rolled back")
+its own, its own
+late, its own
+Ok(Ok(100))
+Error(Timeout)
+true
+true
+Error("the transaction was rolled back, not committed: a statement in it failed (25P02)")
+its own
+the statement left a transaction open, which was rolled back; use Sql.transaction (25001)
+the statement left a transaction open, which was rolled back; use Sql.transaction (25001)
+column "nothing" does not exist (42703)
+ok
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+rollback; begin
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+commit; start transaction
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+rollback /* a */ and
+chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+COMMIT WORK AND CHAIN
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+select nothing; select 1
+ok
+column "nothing" does not exist (42703)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+insert into left_open values (length('a -- b')); rollback and chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+select 'a /* b', $q$ -- $q$, E'\' /* '; abort transaction and chain
+ok
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+a statement ended the transaction, which Sql.transaction does itself (25P01)
+ok
+ok
+[[Int(2)], [Int(8)], [Int(9)]]
+COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
+COPY from stdin failed: hex/postgres sends no data for COPY FROM STDIN (57014)
+[[Int(65534)]]
+a statement takes at most 65535 arguments, not 65536 (54023)
+its own

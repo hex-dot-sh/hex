@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(&program(\"@hook((x: 'a) => `${x == x}`)\"))"
+---
+
+error: cannot use `==` on `'a`
+  --> test.hex:11:35
+   |
+11 | type t<'a> = {@hook((x: 'a) => `${x == x}`) n: 'a}
+   |                                   ^ `'a` might not implement `Eq`
+   |                                     -- `==` needs `Eq`
+   |
+   = help: a type asks nothing of its `'a`, so an attribute on it cannot need `Eq` of it: write the attribute on a type that says what `'a` is

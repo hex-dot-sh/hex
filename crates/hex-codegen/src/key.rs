@@ -208,6 +208,8 @@ impl Writer<'_> {
             entry_cleanup,
             // What is borrowed shows in the counts of the body.
             borrowed: _,
+            // For the check of the counts alone.
+            boxes: _,
             parts,
         } = function;
         self.byte(u8::from(export.is_some()));
@@ -322,12 +324,12 @@ impl Writer<'_> {
                 self.byte(19);
                 self.vars(vars);
             }
-            Stmt::Shape(var, tys) => {
+            Stmt::Shape(var, _, tys) => {
                 self.byte(20);
                 self.var(*var);
                 self.tys(tys);
             }
-            Stmt::Free(var) => {
+            Stmt::Free(var, _) => {
                 self.byte(21);
                 self.var(*var);
             }
@@ -351,6 +353,7 @@ impl Writer<'_> {
                 self.var(var);
             }
             Charge::Free => self.byte(2),
+            Charge::Look => self.byte(4),
             Charge::Chunks(Chunks {
                 counter,
                 end,
@@ -427,7 +430,7 @@ impl Writer<'_> {
                 self.byte(7);
                 self.var(*var);
             }
-            Value::Emptied(var) => {
+            Value::Emptied(var, _) => {
                 self.byte(8);
                 self.var(*var);
             }
@@ -505,6 +508,10 @@ impl Writer<'_> {
                 self.byte(20);
                 self.var(*var);
                 self.number(*slot);
+            }
+            Value::Unbox(var) => {
+                self.byte(27);
+                self.var(*var);
             }
             Value::Length(var) => {
                 self.byte(21);

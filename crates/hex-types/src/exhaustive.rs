@@ -112,7 +112,8 @@ impl Domain {
 
     /// Whether its bounds are short enough to show: 8 and 16-bit integers.
     fn narrow(self) -> bool {
-        self.kind == DomainKind::Int && self.max - self.min <= 0xFFFF
+        self.kind == DomainKind::Int
+            && (self.max.checked_sub(self.min)).is_some_and(|size| size <= 0xFFFF)
     }
 
     fn show(self, key: i128) -> String {
@@ -407,7 +408,15 @@ fn split_ranges(rows: &[Row], extra: Option<(i128, i128)>, domain: Domain) -> Ve
             Some(next) => next - 1,
             None => domain.max,
         };
-        pieces.push((*start, end));
+        // No `char` is a surrogate, so none has to be matched.
+        let (start, end) = match (domain.kind, *start, end) {
+            (DomainKind::Char, 0xD800, end) => (0xE000, end),
+            (DomainKind::Char, start, 0xDFFF) => (start, 0xD7FF),
+            (_, start, end) => (start, end),
+        };
+        if start <= end {
+            pieces.push((start, end));
+        }
     }
     pieces
 }

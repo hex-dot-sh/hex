@@ -14,7 +14,7 @@ Error(JsonBody(invalid JSON at line 1, column 13: unexpected end of input))
 Error(JsonBody(expected object at $, found array))
 {"customer":"Ana","rush":false,"items":[{"id":1,"kind":"Pen"}]}
 200 title=Some("One") files=[doc=a.txt/application/x-test/10/Ok(10)] temp=0 saved=-
-200 title=Some("Many") files=[docs=1.bin/application/x-test/1/Ok(1) docs=2.bin/application/x-test/2/Ok(2) big=big.bin/application/x-test/100000/Ok(100000)] temp=1 saved=Ok()
+200 title=Some("Many") files=[docs=1.bin/application/x-test/1/Ok(1) docs=2.bin/application/x-test/2/Ok(2) big=big.bin/application/x-test/100000/Ok(100000)] temp=0 saved=Ok()
 413 TooManyFiles(3)
 413 BodyTooLarge(300000)
 200 title=None files=[doc=/application/x-test/0/Ok(0)] temp=0 saved=-

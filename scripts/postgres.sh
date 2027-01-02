@@ -64,16 +64,12 @@ done
 
 cd "$root"
 export HEX_TEST_POSTGRES="postgres://postgres:secret@localhost:$port/postgres"
-cargo test -p hex-cli --test package postgres_driver -- --nocapture
-cargo test -p hex-cli --test package postgres_queries -- --nocapture
-# Conflicts a transaction gets, given by `Sql.transaction` and run again
-# with `~retries` (T247, D201).
-cargo test -p hex-cli --test package postgres_conflicts -- --nocapture
-# The same rows written on PostgreSQL and SQLite in one program (T182),
-# joined and built while the program runs (T181), written after
-# `sortBy`, `take` and `skip` (T240), and by another key than the primary
-# one (T241).
-cargo test -p hex-cli --test package postgres_and_sqlite -- --nocapture
+# Every test of the package that needs it, one after the other as they share
+# the database: the driver, queries against arrays (T180), conflicts that run
+# again (T247), answers read by the statement that asked for them, what the
+# attack rounds found (D480 to D485), and the same rows written on PostgreSQL
+# and SQLite (T181, T182, T240, T241).
+cargo test -p hex-cli --test package postgres_ -- --nocapture --test-threads=1
 # The migrations of `hex db` (T183): written, run twice, changed and
 # dropped with a cycle of references, and two schemas on one database;
 # and those a program runs with `Query.migrate` (T228), one database per

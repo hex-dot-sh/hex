@@ -49,7 +49,7 @@ in memory starts fresh. When the build fails, its errors are shown and
 
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex`, and `src/` is watched with the folders in it. A `[native]`
-crate is watched too, so a change to its Rust sources rebuilds the
+crate is watched too, so a change to its Rust or C sources rebuilds the
 program, and so are the files it reads with `Fs.embedText` and
 `Fs.embedBytes`.
 
@@ -82,7 +82,7 @@ pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
     snapshot_dev(roots, &[], &[], true)
 }
 
-/// `.hex` files under `roots`, plus Rust sources under `native_dirs`, and
+/// `.hex` files under `roots`, plus Rust and C sources under `native_dirs`, and
 /// the files of `embedded`, which the last build read with `Fs.embedText`
 /// and `Fs.embedBytes` (T447): one that is not there yet is a change when
 /// it comes. Without `below`, the roots are the folder of a file that is
@@ -187,11 +187,57 @@ fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
             || (code
                 && (name == "Cargo.toml"
                     || name == "Cargo.lock"
-                    || path.extension().is_some_and(|e| e == "rs")))
+                    || path.extension().is_some_and(is_native)))
         {
             files.insert(path, (meta.modified().ok(), meta.len()));
         }
     }
+}
+
+/// Whether a native crate is built from files with this ending: Rust, or what
+/// its `build.rs` hands to a compiler of C.
+fn is_native(extension: &std::ffi::OsStr) -> bool {
+    const ALL: [&str; 10] = ["rs", "c", "h", "cc", "hh", "cpp", "hpp", "cxx", "m", "mm"];
+    ALL.iter().any(|one| extension == *one)
+}
+
+/// What is in the sources of native crates, as a hash of each.
+type Contents = BTreeMap<PathBuf, u64>;
+
+/// The contents of those of `files` that a `build.rs` may write.
+fn contents(files: &Snapshot) -> Contents {
+    let native = files.keys().filter(|path| is_of_crate(path));
+    native
+        .filter_map(|path| Some((path.clone(), content(path)?)))
+        .collect()
+}
+
+fn is_of_crate(path: &Path) -> bool {
+    path.extension().is_some_and(is_native)
+}
+
+fn content(path: &Path) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    std::fs::read(path).ok()?.hash(&mut hash);
+    Some(hash.finish())
+}
+
+/// Whether `now` differs from `seen` only by sources of native crates that
+/// were written again with what was in them before the last build: a
+/// `build.rs` that makes a header does so at each build, and each was a
+/// change for the next one, without an end (D500).
+fn is_written_again(seen: &Snapshot, now: &Snapshot, before: &Contents) -> bool {
+    seen.keys().eq(now.keys())
+        && (now
+            .iter()
+            .filter(|(path, state)| seen.get(*path) != Some(state)))
+        .all(|(path, _)| {
+            is_of_crate(path)
+                && before
+                    .get(path)
+                    .is_some_and(|was| content(path) == Some(*was))
+        })
 }
 
 /// The event stream that tells pages to reload (T178, D196): a server on a
@@ -199,9 +245,10 @@ fn walk(dir: &Path, files: &mut Snapshot, code: bool, below: bool) {
 /// a page stays connected while the program is rebuilt and restarted.
 ///
 /// A page connects to `/events?build=N`, with the number of the program
-/// that sent it. When `N` is not the number of the program running now,
-/// the page is told to `reload` at once (it connected late); otherwise it
-/// is kept, and told so when the next program is started.
+/// that sent it. When a later program is running now, the page is told to
+/// `reload` at once (it connected late); otherwise it is kept, and told so
+/// when the next program is started. The page of a program that has just
+/// been started may be here before that is known.
 pub struct Reload {
     port: u16,
     state: Arc<Mutex<ReloadState>>,
@@ -211,8 +258,8 @@ pub struct Reload {
 struct ReloadState {
     /// The number of the program started last, 0 before the first.
     build: u64,
-    /// The pages waiting for the next program.
-    pages: Vec<TcpStream>,
+    /// The pages waiting for the next program, each with the number of its own.
+    pages: Vec<(u64, TcpStream)>,
 }
 
 /// What a connection to the event stream is answered with.
@@ -251,9 +298,8 @@ impl Reload {
     pub fn started(&self, build: u64) {
         let mut state = lock(&self.state);
         state.build = build;
-        state
-            .pages
-            .retain_mut(|page| page.write_all(b"data: reload\n\n").is_ok());
+        (state.pages)
+            .retain_mut(|(of, page)| *of >= build || page.write_all(b"data: reload\n\n").is_ok());
     }
 }
 
@@ -300,11 +346,24 @@ fn page_connected(mut stream: TcpStream, state: &Mutex<ReloadState>) {
     if stream.write_all(EVENTS_HEAD.as_bytes()).is_err() {
         return;
     }
-    if build != Some(state.build) {
+    let build = build.unwrap_or(0);
+    if build < state.build {
         let _ = stream.write_all(b"data: reload\n\n");
     }
     let _ = stream.set_read_timeout(None);
-    state.pages.push(stream);
+    // Each page that was left had its descriptor until the next change, and at
+    // some 250 of them the files could not be read any more (D510).
+    state.pages.retain(|(_, page)| is_open(page));
+    state.pages.push((build, stream));
+}
+
+/// Whether the browser still has the page of `stream`, which sends nothing after
+/// its request.
+fn is_open(stream: &TcpStream) -> bool {
+    let waits = |e: std::io::Error| e.kind() == std::io::ErrorKind::WouldBlock;
+    stream.set_nonblocking(true).is_ok()
+        && stream.peek(&mut [0]).map_or_else(waits, |n| n > 0)
+        && stream.set_nonblocking(false).is_ok()
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -397,6 +456,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
     loop {
         let start = SystemTime::now();
+        let before = contents(&seen);
         dev.restart();
         // The program may read other files than the one before it.
         let dropped = std::mem::replace(&mut embedded, crate::embeds::wanted());
@@ -406,8 +466,9 @@ pub fn run(args: &[String]) -> ExitCode {
             std::thread::sleep(POLL);
             dev.check_exit();
             let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
-            if now != seen {
-                seen = now;
+            let is_change = now != seen && !is_written_again(&seen, &now, &before);
+            seen = now;
+            if is_change {
                 break;
             }
         }
@@ -576,6 +637,85 @@ mod tests {
     }
 
     #[test]
+    fn a_page_of_the_program_that_starts_now_is_not_reloaded() {
+        // It may ask before `hex dev` knows that its program has started.
+        let reload = Reload::start().unwrap();
+        let page = |build: u64| {
+            let mut page = TcpStream::connect(("127.0.0.1", reload.port)).unwrap();
+            let ask = format!("GET /events?build={build} HTTP/1.1\r\nhost: x\r\n\r\n");
+            page.write_all(ask.as_bytes()).unwrap();
+            let mut head = vec![0; EVENTS_HEAD.len()];
+            page.read_exact(&mut head).unwrap();
+            assert_eq!(head, EVENTS_HEAD.as_bytes());
+            page
+        };
+        let told = |page: &mut TcpStream| {
+            let mut said = [0; 14];
+            page.read_exact(&mut said).unwrap();
+            assert_eq!(&said, b"data: reload\n\n");
+        };
+        reload.started(1);
+        let (mut before, mut early) = (page(1), page(2));
+        reload.started(2);
+        told(&mut before);
+        early.set_nonblocking(true).unwrap();
+        let none = early.read(&mut [0; 1]).unwrap_err();
+        assert_eq!(none.kind(), std::io::ErrorKind::WouldBlock);
+        early.set_nonblocking(false).unwrap();
+        reload.started(3);
+        told(&mut early);
+        told(&mut page(2));
+    }
+
+    #[test]
+    fn a_page_that_was_left_is_not_kept() {
+        // Attack round 50: each had its descriptor until the next change, and at
+        // some 250 of them no change was seen any more.
+        let reload = Reload::start().unwrap();
+        for _ in 0..50 {
+            let mut page = TcpStream::connect(("127.0.0.1", reload.port)).unwrap();
+            page.write_all(b"GET /events?build=1 HTTP/1.1\r\nhost: x\r\n\r\n")
+                .unwrap();
+            page.read_exact(&mut vec![0; EVENTS_HEAD.len()]).unwrap();
+        }
+        // The last ones may not be over yet.
+        let pages = lock(&reload.state).pages.len();
+        assert!(pages < 10, "{pages}");
+    }
+
+    #[test]
+    fn a_source_written_again_as_it_was_is_no_change() {
+        // Attack round 41: a `build.rs` that makes a header had `hex dev`
+        // build without an end.
+        let dir = std::env::temp_dir().join(format!("hex-dev-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(name);
+        for name in ["lib.rs", "made.h", "Native.hex"] {
+            std::fs::write(file(name), "1").unwrap();
+        }
+        let seen = || snapshot_dev(&[], std::slice::from_ref(&dir), &[], true);
+        let (first, before) = (seen(), contents(&seen()));
+        assert_eq!(before.len(), 2);
+        let again = |name: &str, text: &str| {
+            std::fs::write(file(name), text).unwrap();
+            let later = SystemTime::now() + Duration::from_secs(5);
+            let written = std::fs::File::options().append(true).open(file(name));
+            written.unwrap().set_modified(later).unwrap();
+            let now = seen();
+            assert_ne!(now, first);
+            is_written_again(&first, &now, &before)
+        };
+        assert!(again("made.h", "1"));
+        assert!(!again("made.h", "2"));
+        assert!(again("made.h", "1"));
+        assert!(!again("Native.hex", "1"));
+        std::fs::remove_file(file("lib.rs")).unwrap();
+        assert!(!is_written_again(&first, &seen(), &before));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_file_saved_during_a_build_is_a_change() {
         let time = |n: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(n);
         let files = |list: &[(&str, u64)]| -> Snapshot {
@@ -622,6 +762,26 @@ mod tests {
         let mut read = now.clone();
         read.extend(files(&[("old.txt", 1)]));
         assert_eq!(after(&read, &now, &dropped), now);
+    }
+
+    #[test]
+    fn a_native_crate_is_seen_with_its_c_files() {
+        // Attack round 40: an edit of a file that `build.rs` compiles was not
+        // noticed before the next one of a Rust file.
+        let dir = std::env::temp_dir().join(format!("hex-dev-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        let all = ["build.rs", "src/lib.rs", "src/c.c", "src/c.h"];
+        for name in all.into_iter().chain(["notes.md", "target/made.c"]) {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let mut seen = Snapshot::new();
+        walk(&dir, &mut seen, true, true);
+        let names = all.map(|name| dir.join(name));
+        assert!(names.iter().all(|name| seen.contains_key(name)), "{seen:?}");
+        assert_eq!(seen.len(), names.len(), "{seen:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
