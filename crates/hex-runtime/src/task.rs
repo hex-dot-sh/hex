@@ -434,12 +434,23 @@ const TRACES: usize = 16 << 10;
 #[cfg(unix)]
 unsafe fn went_deep(base: usize) -> bool {
     let low = (base + STACK_ALIGN - KEPT_TOP) as *mut u64;
+    // SAFETY: part of the region's stack; poisoned again below, as all of it
+    // is between two tasks.
+    #[cfg(feature = "asan")]
+    unsafe {
+        crate::asan::unpoison(low.cast(), TRACES)
+    };
     // SAFETY: part of the region's stack, aligned, on which no task runs.
     let traces = unsafe { std::slice::from_raw_parts_mut(low, TRACES / 8) };
     let deep = traces.iter().fold(0, |all, word| all | *word) != 0;
     if deep {
         traces.fill(0);
     }
+    // SAFETY: as above.
+    #[cfg(feature = "asan")]
+    unsafe {
+        crate::asan::poison(low.cast(), TRACES)
+    };
     deep
 }
 
