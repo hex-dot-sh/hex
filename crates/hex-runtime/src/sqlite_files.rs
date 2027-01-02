@@ -1122,6 +1122,39 @@ mod tests {
     }
 
     #[test]
+    fn connections_that_make_a_log_at_once_all_work() {
+        // Attack round 48: on macOS one of them got the answer that the log
+        // that both were making is not there.
+        let folders = Folders::new("first");
+        let path = folders.at("app/a.db");
+        drop(database(&path, "wal"));
+        let here = std::sync::Barrier::new(3);
+        for _ in 0..200 {
+            let log = path.with_extension("db-wal");
+            assert!(!log.exists());
+            let said = std::thread::scope(|scope| {
+                let uses = [0, 1, 2].map(|i| {
+                    let (here, path) = (&here, &path);
+                    scope.spawn(move || {
+                        let db = database_at(path);
+                        db.busy_timeout(std::time::Duration::from_secs(20)).unwrap();
+                        here.wait();
+                        let done = match i {
+                            0 => db.execute("insert into t values (2, null)", []).map(drop),
+                            _ => db.query_row("select count(*) from t", [], |_| Ok(())),
+                        };
+                        (done, db)
+                    })
+                });
+                // The last one that is closed takes the log away.
+                let uses = uses.map(|uses| uses.join().unwrap());
+                uses.map(|(done, _)| done)
+            });
+            assert_eq!(said, [Ok(()), Ok(()), Ok(())]);
+        }
+    }
+
+    #[test]
     fn a_file_that_may_only_be_read_is_opened_to_read() {
         use std::os::unix::fs::PermissionsExt;
         let folders = Folders::new("reads");

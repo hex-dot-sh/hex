@@ -434,10 +434,21 @@ pub(crate) mod unix {
         between();
         // SAFETY: a folder that is open, a name that ends with a NUL, and what
         // `open` takes.
-        let fd = unsafe {
+        let open = || unsafe {
             let mode = mode as libc::c_uint;
             libc::openat(folder.at(), folder.file.as_ptr(), flags, mode)
         };
+        let mut fd = open();
+        // When two make a file at once, macOS says to one of them that it is
+        // not there, for `openat` alone (D508).
+        let makes = flags & libc::O_CREAT != 0;
+        let is_lost = || std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT);
+        for _ in 0..10 {
+            if fd >= 0 || !makes || !is_lost() || !folder.has(database) {
+                break;
+            }
+            fd = open();
+        }
         if fd < 0 || folder.has(database) {
             return fd;
         }

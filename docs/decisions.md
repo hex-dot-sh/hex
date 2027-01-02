@@ -15912,3 +15912,17 @@ dijawab D377 (`0.1.0-pre.1`).
      Damaera.
 - **Status:** poin 1 sampai 4 dibuat, menunggu tinjauan Damaera; belum di
   `main`.
+
+## D508. Dua koneksi yang membuat log SQLite bersamaan di macOS
+
+- **Pertanyaan:** sejak D505 jurnal dan log dibuka dengan `openat` di folder
+  yang dipegang runtime. Kalau dua panggilan `openat` membuat file yang sama
+  pada saat yang sama, macOS menjawab salah satunya dengan `ENOENT` ("tidak
+  ada"); `open` dengan nama lengkap tidak begitu. Akibatnya, tugas-tugas yang
+  pertama kali memakai database `wal` bersamaan kadang mendapat error
+  (`SQLITE_CANTOPEN`), misalnya saat server mulai. Tidak ada data yang hilang,
+  dan percobaan kedua berhasil.
+- **Keputusan:** runtime mencoba lagi sendiri, paling banyak sepuluh kali, dan
+  hanya selama databasenya masih di folder itu. Satu kali sudah cukup di semua
+  percobaan (sampai 8 thread, 20.000 putaran).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
