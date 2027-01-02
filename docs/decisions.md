@@ -13524,7 +13524,8 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Harganya:** mengambil satu record utuh dari array membuat objek baru. Di
   build debug, closure tidak disalin, jadi `map` lalu `filter` sekitar 20%
   dan `sort` sekitar 35% lebih banyak instruksi daripada sebelumnya.
-- **Pertanyaan:** apakah harga di build debug itu diterima?
+- **Pertanyaan:** apakah harga di build debug itu diterima? Diterima
+  (Damaera, 2027-01-02).
 - **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
   Damaera
 
@@ -13561,5 +13562,7 @@ dijawab D377 (`0.1.0-pre.1`).
     setiap koneksi baru.
   - C. Biarkan.
   - **Usulan:** B, karena tidak perlu daftar setelan yang dikenal.
-- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
-  Damaera
+  - **Keputusan:** B (Damaera, 2027-01-02). `setup` dijalankan sesudah
+    `foreign_keys = on`; yang gagal di sana adalah error `connect`. Migrasi
+    mengembalikan `foreign_keys` ke keadaan sebelumnya, bukan selalu `on`.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu digabung

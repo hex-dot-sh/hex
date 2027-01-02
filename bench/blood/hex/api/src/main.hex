@@ -134,11 +134,11 @@ let test = (db: Sqlite.t, name: string, n: int): result<int, Sql.sqlError> => {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let arg = (i: int): string => args->Array.at(i)->Option.getOr("")
   let n = arg(1)->Int.parse->Option.getOr(0)
-  let db = try Sqlite.connect(`sqlite:${arg(2)}`)->Error.context("opening")
-  try db
-  ->Sql.executeMultiple(
-    `PRAGMA synchronous = ${Env.get("SYNC")->Option.getOr("NORMAL")}`,
-  )
+  let sync = Env.get("SYNC")->Option.getOr("NORMAL")
+  let db = try Sqlite.connect(
+    `sqlite:${arg(2)}`,
+    ~setup=`PRAGMA synchronous = ${sync}`,
+  )->Error.context("opening")
   if arg(0) == "serve" {
     try serve(db, n)
   } else {

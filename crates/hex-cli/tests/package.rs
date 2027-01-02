@@ -3269,8 +3269,11 @@ fn sqlite_calls_share_the_connections() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let memory = try Sqlite.connect("sqlite::memory:")
   Console.log(total(memory, 16, 200))
-  let file = try Sqlite.connect(args->Array.unsafeGet(0))
+  let url = args->Array.unsafeGet(0)
+  let file = try Sqlite.connect(url, ~setup="PRAGMA cache_size = 77")
   Console.log(total(file, 16, 200))
+  Console.log((try file->Sql.execute("PRAGMA cache_size", [])).rows)
+  Console.log(Sqlite.connect(url, ~setup="BEGIN")->Result.isError)
   // Closed while a transaction holds the only connection: the call that
   // waits for it is refused, and so is the next.
   let (tx, finish) = try memory.begin()
@@ -3313,7 +3316,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
-        "3200\n3200\n(Error(the database is closed), 0)\nError(the database is closed)\n"
+        "3200\n3200\n[[Int(77)]]\ntrue\n(Error(the database is closed), 0)\nError(the database is closed)\n"
     );
 }
 

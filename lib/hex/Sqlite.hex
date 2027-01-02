@@ -42,7 +42,7 @@ module Native = {
   pub let begin: database => result<transaction, failure>
   pub let beginMigration: database => result<transaction, failure>
   pub let close: database => i64
-  pub let openAt: string => result<database, failure>
+  pub let openAt: (string, string) => result<database, failure>
   pub let execute: (database, string, values, names, values) => found
   pub let executeMultiple: (database, string) => result<i64, failure>
   pub let finish: (transaction, i64) => result<i64, failure>
@@ -134,15 +134,18 @@ let database = (db: Native.database): t => {
 /**
 `connect(url)` opens the SQLite database at `url`, creating its file: `sqlite:app.db`, `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one in memory, as Turso's client takes them. Each connection checks foreign keys (`pragma foreign_keys = on`), so `references` and `on delete` hold as in Postgres (D181).
 
+A database in a file has several connections, opened as tasks need them, and a `PRAGMA` is a setting of one connection. `~setup` is SQL that runs on each of them as it opens, so that what it sets holds for every statement. An error in it is an error of `connect`.
+
 ## Examples
 
 ```hex
 Sqlite.connect("sqlite::memory:")->Result.isOk == true
 Sqlite.connect("/no/such/dir/app.db")->Result.isError == true
+Sqlite.connect("sqlite::memory:", ~setup="PRAGMA cache_size = -8000")->Result.isOk == true
 ```
 */
-pub let connect = (url: string): result<t, Sql.sqlError> =>
-  switch Native.openAt(url) {
+pub let connect = (url: string, ~setup: string=""): result<t, Sql.sqlError> =>
+  switch Native.openAt(url, setup) {
   | Ok(db) => Ok(database(db))
   | Error(f) => Error(failed(f))
   }

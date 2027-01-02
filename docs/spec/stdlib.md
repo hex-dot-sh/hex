@@ -590,6 +590,7 @@ let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any da
 ```
 
 - **`Sql.t<'d>`** is one type for every database, with the driver's dialect as `'d`: `Postgres.t` is `Sql.t<Postgres.dialect>`, and `Sqlite.t` is `Sql.t<Sqlite.dialect>`. `Sql` and `Query` take any of them; a function that belongs to one driver takes only its own.
+- **Settings of a SQLite connection.** `Sqlite.connect(url, ~setup="PRAGMA synchronous = NORMAL")` runs `setup` on every connection as it opens (D525). A database in a file has several, and a `PRAGMA` run with `Sql.execute` reaches only one of them. An error in `setup` is an error of `connect`.
 - **There is no `Sql.connect`.** A program that picks its database while it runs calls one generic function from two branches, or holds a variant such as `Pg(Postgres.t) | Lite(Sqlite.t)`.
 - **A driver is linked when the program names it.** A program that only names `Postgres` carries no SQLite.
 - **Conflicts.** `Sql.isConflict(e)` is `true` for a conflict between transactions that run at once: `SQLITE_BUSY_SNAPSHOT` in the package `turso`, a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. A transaction that ends in one gives it from `Sql.transaction` as its outer `Error`, whatever its function gave, and `Sql.transaction(db, f, ~retries=n)` then runs `f` again in a new transaction, up to `n` times, after a short sleep that grows each time; `f` may so run more than once, and what it does outside the database is not undone. Without `~retries` (0) nothing runs again.

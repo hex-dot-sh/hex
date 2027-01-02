@@ -220,6 +220,8 @@ thread_local! {
 struct Shared {
     path: String,
     flags: OpenFlags,
+    /// Statements the program gave to run on every connection it opens.
+    setup: String,
     /// As many as the connections it may open.
     slots: Vec<Slot>,
     closed: AtomicBool,
@@ -309,8 +311,10 @@ pub struct Transaction {
     connection: Mutex<Option<(usize, Connection)>>,
     /// Whether foreign keys are off on the connection while it runs, for
     /// a migration (`beginMigration`, T228): checked before it commits,
-    /// and on again once it ends.
+    /// and as `keys` says again once it ends.
     migration: bool,
+    /// Whether the connection checked foreign keys before the migration.
+    keys: bool,
 }
 
 impl Drop for Transaction {
@@ -319,7 +323,7 @@ impl Drop for Transaction {
         if let Ok(Some((slot, connection))) = taken {
             let _ = connection.execute_batch("ROLLBACK");
             if self.migration {
-                let _ = connection.execute_batch(KEYS_ON);
+                restore_keys(&connection, self.keys);
             }
             give_back(&self.shared, slot, connection);
             free_writer(&self.shared);
@@ -327,9 +331,11 @@ impl Drop for Transaction {
     }
 }
 
-/// Foreign keys on again after a migration; `foreign_keys` cannot change
-/// inside a transaction, so it is set after the transaction ends.
-const KEYS_ON: &str = "PRAGMA foreign_keys = ON";
+/// Foreign keys as they were before a migration; `foreign_keys` cannot
+/// change inside a transaction, so it is set after the transaction ends.
+fn restore_keys(connection: &Connection, keys: bool) {
+    let _ = connection.pragma_update(None, "foreign_keys", keys);
+}
 
 fn closed() -> Failure {
     Failure {
@@ -456,6 +462,15 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     // Enough for an ordinary program's statements. Past this, the least
     // recently used one is prepared again.
     connection.set_prepared_statement_cache_capacity(256);
+    if !shared.setup.is_empty() {
+        connection.execute_batch(&shared.setup).map_err(failure)?;
+        if !connection.is_autocommit() {
+            return Err(Failure {
+                code: "SQLITE_ERROR".to_string(),
+                message: "`setup` leaves a transaction open; end it with `COMMIT`".to_string(),
+            });
+        }
+    }
     Ok(connection)
 }
 
@@ -847,8 +862,9 @@ fn run_prepared(
 }
 
 /// Opens the database at `url` (`sqlite:` or `file:`), creating its file.
+/// Each connection runs `setup` as it opens.
 #[export(blocking)]
-pub fn sqlite_open(url: String) -> Result<Database, Failure> {
+pub fn sqlite_open(url: String, setup: String) -> Result<Database, Failure> {
     let path = path_of(&url)?;
     let memory = path == ":memory:";
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -866,6 +882,7 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
     let mut shared = Shared {
         path,
         flags,
+        setup,
         slots: (0..most)
             .map(|_| Slot {
                 taken: AtomicBool::new(false),
@@ -881,7 +898,8 @@ pub fn sqlite_open(url: String) -> Result<Database, Failure> {
         writers: AtomicUsize::new(0),
         by_hand: AtomicBool::new(false),
     };
-    // The first connection is opened now, so a bad path fails here.
+    // The first connection is opened now, so a bad path or `setup` fails
+    // here.
     let first = open_connection(&shared)?;
     *shared.slots[0].connection.get_mut() = Some(first);
     Ok(Database {
@@ -931,13 +949,18 @@ pub fn sqlite_begin_migration(db: &Database) -> Result<Transaction, Failure> {
 
 fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
     let (slot, connection) = lend_writer(&db.shared)?;
+    // On unless the program turned them off.
+    let keys = !migration
+        || connection
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap_or(true);
     let start = match migration {
         true => "PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE",
         false => "BEGIN IMMEDIATE",
     };
     if let Err(e) = connection.execute_batch(start) {
         if migration {
-            let _ = connection.execute_batch(KEYS_ON);
+            restore_keys(&connection, keys);
         }
         give_back(&db.shared, slot, connection);
         free_writer(&db.shared);
@@ -947,6 +970,7 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
         shared: db.shared.clone(),
         connection: Mutex::new(Some((slot, connection))),
         migration,
+        keys,
     })
 }
 
@@ -1040,7 +1064,7 @@ pub fn sqlite_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         let _ = connection.execute_batch("ROLLBACK");
     }
     if tx.migration {
-        let _ = connection.execute_batch(KEYS_ON);
+        restore_keys(&connection, tx.keys);
     }
     give_back(&tx.shared, slot, connection);
     free_writer(&tx.shared);
@@ -1095,7 +1119,8 @@ mod tests {
 
     #[test]
     fn a_statement_run_again_uses_the_new_arguments() {
-        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let db = sqlite_open("sqlite::memory:".into(), String::new())
+            .unwrap_or_else(|f| panic!("{}", f.message));
         let ran = |sql: &str, args: Vec<Value>| {
             sqlite_execute(&db, sql.into(), args, vec![], vec![])
                 .unwrap_or_else(|f| panic!("{}", f.message))
@@ -1117,7 +1142,8 @@ mod tests {
     fn foreign_keys_hold() {
         // D181: each connection turns them on, so `on delete cascade` and
         // a missing parent behave as in Postgres.
-        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let db = sqlite_open("sqlite::memory:".into(), String::new())
+            .unwrap_or_else(|f| panic!("{}", f.message));
         let ran = |sql: &str| sqlite_execute(&db, sql.into(), vec![], vec![], vec![]);
         let ok = |sql: &str| {
             ran(sql).unwrap_or_else(|f| panic!("{sql}: {}", f.message));
@@ -1139,7 +1165,8 @@ mod tests {
         // T228: with foreign keys off, dropping a referenced table deletes
         // nothing that references it; they are checked before commit, and
         // on again afterwards.
-        let db = sqlite_open("sqlite::memory:".into()).unwrap_or_else(|f| panic!("{}", f.message));
+        let db = sqlite_open("sqlite::memory:".into(), String::new())
+            .unwrap_or_else(|f| panic!("{}", f.message));
         let ran = |sql: &str| sqlite_execute(&db, sql.into(), vec![], vec![], vec![]);
         let ok = |sql: &str| {
             ran(sql).unwrap_or_else(|f| panic!("{sql}: {}", f.message));
@@ -1194,11 +1221,15 @@ mod tests {
     impl File {
         /// A database in a file of its own, with the table `t`.
         fn new(name: &str) -> File {
+            File::set_up(name, "")
+        }
+
+        fn set_up(name: &str, setup: &str) -> File {
             let at = std::env::temp_dir().join(format!("hex-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&at);
             std::fs::create_dir(&at).expect("a folder");
             let url = format!("sqlite:{}", at.join("a.db").display());
-            let db = sqlite_open(url).unwrap_or_else(|f| panic!("{}", f.message));
+            let db = sqlite_open(url, setup.into()).unwrap_or_else(|f| panic!("{}", f.message));
             let file = File(db, at);
             file.all("PRAGMA journal_mode = WAL; CREATE TABLE t (n INTEGER)");
             file
@@ -1287,5 +1318,55 @@ mod tests {
         });
         assert_eq!(db.ran("SELECT n FROM t"), Some(12 * 200 + 4 * 50));
         assert_eq!(db.0.shared.writers.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn every_connection_runs_the_setup() {
+        let db = File::set_up("setup", "PRAGMA synchronous = OFF; PRAGMA cache_size = 77");
+        let shared = &db.0.shared;
+        // All of them out at once, so that each is opened.
+        let all: Vec<_> = (0..shared.slots.len())
+            .map(|_| lend(shared).unwrap_or_else(|f| panic!("{}", f.message)))
+            .collect();
+        for (slot, connection) in all {
+            let of = |name: &str| -> i64 {
+                connection
+                    .pragma_query_value(None, name, |row| row.get(0))
+                    .expect("a pragma")
+            };
+            assert_eq!(
+                (of("synchronous"), of("cache_size"), of("foreign_keys")),
+                (0, 77, 1)
+            );
+            give_back(shared, slot, connection);
+        }
+    }
+
+    #[test]
+    fn a_setup_that_fails_fails_to_open() {
+        let open = |setup: &str| {
+            sqlite_open("sqlite::memory:".into(), setup.into())
+                .err()
+                .map(|f| (f.code, f.message))
+        };
+        assert_eq!(open("PRAGMA cache_size = 10;"), None);
+        let (_, message) = open("PRGMA cache_size = 10").expect("a failure");
+        assert!(message.contains("PRGMA"), "{message}");
+        let (_, message) = open("BEGIN").expect("a failure");
+        assert!(message.contains("transaction open"), "{message}");
+    }
+
+    #[test]
+    fn a_migration_leaves_foreign_keys_as_the_setup_says() {
+        for (setup, keys) in [("", 1), ("PRAGMA foreign_keys = OFF", 0)] {
+            let db = File::set_up("setup-keys", setup);
+            for commit in [1, 0] {
+                let tx = sqlite_begin_migration(&db.0).unwrap_or_else(|f| panic!("{}", f.message));
+                sqlite_finish(&tx, commit).unwrap_or_else(|f| panic!("{}", f.message));
+                assert_eq!(db.ran("PRAGMA foreign_keys"), Some(keys));
+            }
+            drop(sqlite_begin_migration(&db.0));
+            assert_eq!(db.ran("PRAGMA foreign_keys"), Some(keys));
+        }
     }
 }
