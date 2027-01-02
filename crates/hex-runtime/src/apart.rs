@@ -305,23 +305,27 @@ mod tests {
 
     #[test]
     fn a_socket_waits_for_one_child_and_not_for_all() {
-        let apart = Apart::new();
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (apart, started) = (Apart::new(), AtomicUsize::new(0));
         let one = Duration::from_millis(20);
         std::thread::scope(|scope| {
             for _ in 0..30 {
                 scope.spawn(|| {
                     let turn = apart.alone();
+                    started.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(one);
                     drop(turn);
                 });
             }
             std::thread::sleep(one * 3);
-            let start = now();
+            let before = started.load(Ordering::SeqCst);
             for _ in 0..3 {
                 drop(apart.together());
             }
-            // Two starts for each at most, and not the 25 that are left.
-            assert!(start.elapsed() < one * 15, "{:?}", start.elapsed());
+            // Two starts for each at most, and not all that are left. Not by
+            // the clock: on a busy machine each of them takes longer.
+            let meanwhile = started.load(Ordering::SeqCst) - before;
+            assert!(before < 15 && meanwhile < 12, "{before} {meanwhile}");
         });
     }
 }
