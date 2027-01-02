@@ -16053,6 +16053,12 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Dibatalkan saat digabung dengan `main`:** giliran paling sedikit 5 ms.
   `main` sudah mengatur giliran menurut waktu (D480 sampai D484), dan
   aturan itu yang dipakai.
+  Akibatnya seribu binary trees paralel kembali memakai sekitar
+  1 GB, seperti di `main`.
+- **Tambahan saat digabung:** task yang rondenya habis tetapi tidak ditunggu
+  task lain terus jalan, paling lama 10 ms, tanpa masuk antrean. Dulu setiap
+  sekitar 25 mikrodetik ia membangunkan worker yang menganggur, dan program
+  satu task memakai CPU 1,5 kali waktunya.
 - **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
   Damaera
 

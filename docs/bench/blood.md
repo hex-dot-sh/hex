@@ -53,6 +53,38 @@ sampai 17; rasio adalah instruksi dibagi instruksi Blood.
 - **Memori** lain hampir tidak berubah, kecuali binary trees (67 → 56 MB). JSON
   ke record antara 19 dan 43 MB di beberapa pengukuran.
 
+**Sesudah digabung dengan `main` yang baru** (PR #8, 2027-01-02). Tabel di
+atas dari sebelum penggabungan. Diukur lagi bergantian dengan program lama,
+load 14 sampai 28:
+
+| Yang diukur | Sebelum digabung | Sesudah | Blood |
+| --- | ---: | ---: | ---: |
+| Array record: isi, instruksi | 7,3 miliar | 5,4 miliar | 3,1 miliar |
+| Array record: map lalu filter, instruksi | 6,3 miliar | 4,6 miliar | 2,7 miliar |
+| Array record: sort, instruksi | 7,8 miliar | 6,7 miliar | 3,3 miliar |
+| Array record: ubah, instruksi | 3,5 miliar | 4,1 miliar | 2,0 miliar |
+| 1 juta task kecil, waktu jam | 2,9 s | 1,1 s | 0,8 s |
+| 1000 binary trees paralel, waktu jam | 0,30–0,41 s | 0,43–0,50 s | 0,43–0,45 s |
+| 1000 binary trees paralel, memori | 84–104 MB | **961–985 MB** | 46–48 MB |
+
+- Program lain, SQLite dan HTTP tetap dalam beberapa persen, paling jauh 6%.
+- **Memori trees paralel kembali seperti `main`.** Hematnya datang dari
+  giliran paling sedikit 5 ms, yang bertentangan dengan giliran pendek di
+  `main` (D484): yang dibangunkan tidak boleh lama menunggu. Yang dipakai
+  aturan `main`.
+- **Latensi terburuk.** Satu task tidur 1 ms seribu kali, di samping task
+  lain yang terus berhitung, 11 worker, satu kali jalan (milidetik, termasuk
+  tidurnya):
+
+| Task yang berhitung | Median | p99 | Terburuk |
+| ---: | ---: | ---: | ---: |
+| 0 | 1 | 8 | 13 |
+| 11 | 1 | 5 | 59 |
+| 100 | 1 | 4 | 11 |
+| 1000 | 1 | 5 | 22 |
+
+  Yang terburuk didominasi mesin yang sibuk: tanpa task lain pun 13 ms.
+
 **HTTP.** Permintaan per detik terlalu berderau untuk dibandingkan. Instruksi
 per permintaan stabil: `/plaintext` 64 → 53 ribu, `/json` 63 → 51 ribu,
 `/update` 89 → 67 ribu (Blood: 29 ribu untuk dua yang pertama). CPU per
