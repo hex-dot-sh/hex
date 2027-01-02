@@ -260,40 +260,76 @@ pub fn fs_remove(path: &str, recursive: i64) -> Result<i64, Failure> {
 /// Removes the folder `dir` with what is in it: through open folders, as a
 /// symlink that someone puts in the place of a folder meanwhile would lead
 /// out of the tree (CVE-2022-21658 in Rust's own).
+///
+/// What someone else removes first is removed: a cleaner of old files may
+/// be at work in the same tree, and macOS takes `._name` away with `name`
+/// on a disk that has no place for what it keeps there.
 #[cfg(unix)]
 fn remove_tree(dir: &Path) -> Result<(), Failed> {
+    // From the top again when the way back to it is lost.
+    while !remove_below(dir)? {}
+    past_links(|| or_gone(std::fs::remove_dir(dir))).map_err(at(dir))
+}
+
+/// `done`, or nothing to do as what it is about is not there any more.
+fn or_gone<T: Default>(done: std::io::Result<T>) -> std::io::Result<T> {
+    match done {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(T::default()),
+        done => done,
+    }
+}
+
+/// Removes what is in the folder `dir`; `false` when someone else removed
+/// the folder it was in, and there may be more elsewhere.
+#[cfg(unix)]
+fn remove_below(dir: &Path) -> Result<bool, Failed> {
     let mut path = dir.to_path_buf();
-    let mut tree = past_links(|| Descent::new(dir)).map_err(at(dir))?;
+    let opened = past_links(|| or_gone(Descent::new(dir).map(Some)));
+    let Some(mut tree) = opened.map_err(at(dir))? else {
+        return Ok(true);
+    };
     // No call for each level either, so that a tree may be as deep as it
     // likes.
     while let Some(name) = tree.next_name() {
         path.push(&name);
         let folder = tree.folder();
-        match Folder::open(Some(folder), &name) {
-            Ok(inner) => tree.enter(inner, name).map_err(at(&path))?,
+        let inside = match or_gone(Folder::open(Some(folder), &name).map(Some)) {
+            Ok(Some(inner)) => {
+                or_gone(tree.enter(inner, name).map(|()| true)).map_err(at(&path))?
+            }
+            Ok(None) => false,
             // A file or a symlink; and what may not be opened may be an
             // empty folder that can still be removed.
             Err(error) => {
-                match folder.remove(&name, false) {
+                match or_gone(folder.remove(&name, false)) {
                     Ok(()) => {}
                     Err(_) if error.kind() == ErrorKind::PermissionDenied => {
-                        folder.remove(&name, true).map_err(|_| at(&path)(error))?;
+                        or_gone(folder.remove(&name, true)).map_err(|_| at(&path)(error))?;
                     }
                     Err(_) if matches!(error.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
                         return Err(at(&path)(error))
                     }
                     Err(error) => return Err(at(&path)(error)),
                 }
-                path.pop();
+                false
             }
-        }
-        // Up from each folder that has nothing left.
-        while let Some(name) = tree.leave().map_err(at(&path))? {
-            tree.folder().remove(&name, true).map_err(at(&path))?;
+        };
+        if !inside {
             path.pop();
         }
+        // Up from each folder that has nothing left.
+        loop {
+            match or_gone(tree.leave().map(Some)).map_err(at(&path))? {
+                Some(Some(name)) => {
+                    or_gone(tree.folder().remove(&name, true)).map_err(at(&path))?;
+                    path.pop();
+                }
+                Some(None) => break,
+                None => return Ok(false),
+            }
+        }
     }
-    past_links(|| std::fs::remove_dir(dir)).map_err(at(dir))
+    Ok(true)
 }
 
 /// How many of the folders down to where a [`Descent`] is stay open.
@@ -390,16 +426,19 @@ impl Descent {
 
 #[cfg(windows)]
 fn remove_tree(dir: &Path) -> Result<(), Failed> {
-    for entry in std::fs::read_dir(dir).map_err(at(dir))? {
+    let Some(entries) = or_gone(std::fs::read_dir(dir).map(Some)).map_err(at(dir))? else {
+        return Ok(());
+    };
+    for entry in entries {
         let entry = entry.map_err(at(dir))?;
         let path = entry.path();
         if entry.file_type().map_err(at(&path))?.is_dir() {
             remove_tree(&path)?;
         } else {
-            std::fs::remove_file(&path).map_err(at(&path))?;
+            or_gone(std::fs::remove_file(&path)).map_err(at(&path))?;
         }
     }
-    std::fs::remove_dir(dir).map_err(at(dir))
+    or_gone(std::fs::remove_dir(dir)).map_err(at(dir))
 }
 
 /// Copies the file, symlink or folder at `source` to `destination`, as
@@ -912,6 +951,33 @@ mod tests {
             assert_eq!(failed, None);
         });
         remove_tree(&root).unwrap();
+    }
+
+    /// Attack round 43 (D502): `Fs.remove` of a folder failed by a file
+    /// that someone else had just removed, and left the rest.
+    #[test]
+    fn a_tree_that_another_removes_too_is_gone() {
+        let root = std::env::temp_dir().join(format!("hex-dir-both-{}", std::process::id()));
+        let _ = remove_tree(&root);
+        for round in 0..20 {
+            for folder in 0..10 {
+                let folder = root.join(format!("s{folder}"));
+                std::fs::create_dir_all(&folder).unwrap();
+                for file in 0..30 {
+                    std::fs::write(folder.join(format!("f{file}")), "x").unwrap();
+                }
+            }
+            #[cfg(unix)]
+            deep(&root.join("deep"), 2 * OPEN_FOLDERS);
+            std::thread::scope(|s| {
+                let all = [(); 3].map(|()| s.spawn(|| remove_tree(&root)));
+                for done in all {
+                    let done = done.join().unwrap();
+                    assert!(done.is_ok(), "{round}: {done:?}");
+                }
+            });
+            assert!(!root.exists(), "{round}");
+        }
     }
 
     #[test]

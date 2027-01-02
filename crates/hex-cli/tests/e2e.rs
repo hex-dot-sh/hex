@@ -14645,6 +14645,8 @@ let answer = (asked: bytes, stream: bool): bytes => {
   | 28 => ["20010db8000000000000000000000001"]
   | 15 if first == "short" => ["00", "000a026d78c00c"]
   | 15 if first == "odd" => ["000a03612e0700"]
+  | 15 if first == "most" => [`000a${String.repeat(`3c${String.repeat("61", 60)}`, 4)}c00c`]
+  | 15 if first == "long" => [`000a${String.repeat(`3d${String.repeat("61", 61)}`, 4)}c00c`]
   | 15 => ["000a026d78c00c", "0014036d7832c00c"]
   | 16 if first == "short" => ["206162"]
   | 16 => ["04763d6162026364", "0178"]
@@ -14657,10 +14659,11 @@ let answer = (asked: bytes, stream: bool): bytes => {
   | "big" if !stream => (0, 0)
   | _ => (0, Array.length(rows))
   }
+  let said = if first == "fewer" { count + 1 } else { count }
   let flags = if first == "big" && !stream { 0x87 } else { 0x85 }
   let mut out = Bytes.concat([
     Bytes.slice(asked, 0, 2),
-    bytesOf([flags, 0x80 + code, 0, 1, 0, count, 0, 0, 0, 0]),
+    bytesOf([flags, 0x80 + code, 0, 1, 0, said, 0, 0, 0, 0]),
     Bytes.slice(asked, 12, end + 5),
   ])
   for i in 0 to count - 1 {
@@ -14724,6 +14727,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     Console.log(Dns.resolveMx("short.test", ~servers)->shown)
     Console.log(Dns.resolveTxt("short.test", ~servers)->shown)
     Console.log(Dns.resolveMx("odd.test", ~servers)->shown)
+    // Attack round 43 (D502): a name has at most 255 bytes, and what cannot
+    // be read is not asked for again until the time is over.
+    let most = Dns.resolveMx("most.test", ~servers)->Result.getOr([])
+    Console.log(most->Array.map(mx => String.length(mx.exchange)))
+    Console.log(Dns.resolveMx("long.test", ~servers)->shown)
+    Console.log(Dns.resolve4("fewer.test", ~servers)->shown)
     Console.log(Dns.resolve6("mapped.test", ~servers)->shown)
     for ip in ["::ffff:192.0.2.1", "fe80::1%en0", "1:::2", "1:2:3:4:5:6:7::8", "01.2.3.4"] {
       Console.log(Dns.reverse(ip, ~servers)->shown)
@@ -14754,6 +14763,9 @@ queryA EBADRESP short.test
 queryMx EBADRESP short.test
 queryTxt EBADRESP short.test
 [{exchange: \"a\\\\.\\\\007\", priority: 10}]
+[253]
+queryMx EBADRESP long.test
+queryA EBADRESP fewer.test
 [\"::ffff:192.0.2.1\"]
 [\"host.test\"]
 [\"host.test\"]

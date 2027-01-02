@@ -225,12 +225,15 @@ let labelText = (label: bytes): string => {
 
 // The name at `start` of `msg` and where the bytes after it begin, or
 // `None` when it is malformed. A name may end in a pointer to an earlier
-// one (RFC 1035, 4.1.4).
+// one (RFC 1035, 4.1.4), and has at most 255 bytes with the length before
+// each label and the 0 at its end (2.3.4): without that limit, an answer where
+// each record leads to one endless name took seconds to read (D502).
 let nameAt = (msg: bytes, start: int): option<(string, int)> => {
   let mut labels = []
   let mut at = start
   let mut after = -1
   let mut jumps = 0
+  let mut size = 1
   while true {
     let length = msg->Bytes.get(at) ?? return None
     if length == 0 {
@@ -246,6 +249,8 @@ let nameAt = (msg: bytes, start: int): option<(string, int)> => {
     } else if length > 63 || at + 1 + length > Bytes.length(msg) {
       return None
     } else {
+      size = size + 1 + length
+      if size > 255 { return None }
       labels->Array.push(labelText(msg->Bytes.slice(at + 1, at + 1 + length)))
       at = at + 1 + length
     }
@@ -322,18 +327,18 @@ let readAnswer = (
   | 5 => return Some(Refusal("EREFUSED"))
   | _ => return Some(Failure("EBADRESP"))
   }
+  // It answers the question, so no better one comes after it.
+  let malformed = Some(Failure("EBADRESP"))
   let mut found = []
   for _ in 1 to answers {
-    let (_, after) = nameAt(msg, at) ?? return None
-    let itsKind = msg->Bytes.readUInt16BE(after) ?? return None
-    let size = msg->Bytes.readUInt16BE(after + 8) ?? return None
+    let (_, after) = nameAt(msg, at) ?? return malformed
+    let itsKind = msg->Bytes.readUInt16BE(after) ?? return malformed
+    let size = msg->Bytes.readUInt16BE(after + 8) ?? return malformed
     let start = after + 10
-    if start + size > Bytes.length(msg) { return None }
+    if start + size > Bytes.length(msg) { return malformed }
     // An alias (CNAME) comes before the records of the name it stands for.
     if itsKind == kind {
-      if !isWhole(msg, kind, start, start + size) {
-        return Some(Failure("EBADRESP"))
-      }
+      if !isWhole(msg, kind, start, start + size) { return malformed }
       found->Array.push((start, start + size))
     }
     at = start + size

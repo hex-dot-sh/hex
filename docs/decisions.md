@@ -15674,3 +15674,44 @@ dijawab D377 (`0.1.0-pre.1`).
   program membuka database pertamanya, dan disk jaringan yang tidak punya kunci
   sendiri, tempat SQLite mengunci lewat nama (`.lock`).
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D502. Putaran serangan 43: file SQLite dikenal dari koneksinya
+
+- **Pertanyaan:** jurnal dan log yang baru ditutup SQLite diingat per thread
+  (D501), dan file dikenali dari nomornya. Putaran 43 menemukan empat kasus
+  yang lolos: koneksi baru atas nama yang sama mengosongkan log koneksi lama;
+  koneksi crate di `thread_local!` meninggalkan jurnalnya untuk database
+  berikutnya; file system buatan crate menyalin nama file SQLite; dan di disk
+  FAT, `Fs.readText` memberi isi file lain.
+- **Keputusan:**
+  1. Jurnal, log dan memori bersama dikenali dari koneksi yang memilikinya.
+     SQLite menamainya dari tempat memori yang sama selama koneksi itu
+     terbuka. Tidak ada lagi yang diingat per thread.
+  2. Nama yang disalin crate dicocokkan dari teksnya. Kalau dua koneksi
+     membuka nama yang sama, jurnalnya ditolak hanya kalau file keduanya sudah
+     berpindah.
+  3. Di FAT dan exFAT, macOS memberi file nomor dari tempat isinya, dan nomor
+     itu dipakai lagi oleh file lain. Di disk itu saja, database selalu
+     berisi paling sedikit satu byte selama terbuka (SQLite membacanya sebagai
+     kosong, dan melakukan hal yang sama saat membuka database baru), dan
+     nomor file lain dibaca ulang setiap kali. File yang dipakai ulang dicek
+     lagi sebelum diberikan. Di disk lain tidak ada tambahan kerja.
+  4. `Fs.remove(~recursive=true)` tidak berhenti di file yang sudah dihapus
+     pihak lain, seperti `fs.rm` di Node.
+  5. Beberapa task boleh `Dgram.send` di satu socket bersamaan, seperti di
+     Node. Dulu sebagian mendapat `EBUSY`.
+  6. `Process.read` dari `Process.withMock` memberi paling banyak 64 KiB
+     sekali baca, seperti proses asli.
+  7. Nama di jawaban name server paling panjang 255 byte (RFC 1035). Jawaban
+     dengan nama yang lebih panjang, atau yang tidak bisa dibaca sampai habis,
+     langsung `EBADRESP`, seperti di Node. Dulu satu jawaban jahat bisa memakan
+     satu core selama belasan detik.
+- **Di luar jaminan:** file system SQLite buatan crate yang memberi salinan
+  nama jurnal, bukan nama dari SQLite sendiri. Sesudah file-nya berpindah,
+  koneksinya mendapat error dan jurnalnya tertinggal di nama lama. Tidak ada
+  crate yang diketahui berbuat begitu.
+- **Terbuka:** beberapa task yang menulis ke satu koneksi TCP atau TLS, atau ke
+  stdin satu proses, tetap mendapat `EBUSY` (keputusan M5), dan itu sekarang
+  tertulis di dokumentasinya. Node mengantrekannya. Usulan: antre seperti
+  Node, dikerjakan bersama bagian server web sesudah merge.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

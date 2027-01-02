@@ -39,7 +39,7 @@
 //! The functions are written with `hex-ffi`, like `file.rs`:
 //! `process_spawn` is the symbol `hex_export_hex_runtime_processSpawn`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use hex_ffi::{export, opaque, record, Bytes};
@@ -166,8 +166,8 @@ struct MockChild {
     call: usize,
     /// Whether its stdin is closed, which a write after that is told.
     ended: AtomicBool,
-    stdout: Mutex<Vec<u8>>,
-    stderr: Mutex<Vec<u8>>,
+    stdout: Mutex<VecDeque<u8>>,
+    stderr: Mutex<VecDeque<u8>>,
     status: Option<i64>,
     signal: Option<String>,
 }
@@ -234,8 +234,8 @@ fn spawn_mock(
             mocks,
             call,
             ended: AtomicBool::new(false),
-            stdout: Mutex::new(answer.stdout.into_bytes()),
-            stderr: Mutex::new(answer.stderr.into_bytes()),
+            stdout: Mutex::new(answer.stdout.into_bytes().into()),
+            stderr: Mutex::new(answer.stderr.into_bytes().into()),
             status: answer.status,
             signal: answer.signal,
         }),
@@ -307,7 +307,10 @@ pub fn process_read(child: &ChildProcess, which: i64) -> Result<Option<Bytes>, F
             if rest.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(Bytes::from(std::mem::take(&mut *rest))))
+            // As much at once as a pipe gives, so that what takes a piece for
+            // all of it is found in a test.
+            let some = rest.len().min(64 * 1024);
+            Ok(Some(Bytes::from(rest.drain(..some).collect::<Vec<u8>>())))
         }
     }
 }
@@ -346,8 +349,9 @@ pub fn process_wait(child: &ChildProcess, input: &[u8]) -> Result<Finished, Fail
         Kind::Mock(mock) => {
             mock.log_stdin(input);
             mock.ended.store(true, Ordering::Release);
-            let take = |m: &Mutex<Vec<u8>>| {
-                String::from_utf8_lossy(&std::mem::take(&mut *lock(m))).into_owned()
+            let take = |m: &Mutex<VecDeque<u8>>| {
+                let rest = Vec::from(std::mem::take(&mut *lock(m)));
+                String::from_utf8_lossy(&rest).into_owned()
             };
             Ok(Finished {
                 stdout: take(&mock.stdout),
@@ -438,6 +442,31 @@ mod tests {
         assert_eq!(done.stdout, "out\n");
         assert_eq!(done.stderr, "err\n");
         assert_eq!(done.status, Some(3));
+    }
+
+    /// Attack round 43 (D502): a mock gave all at once, so that a program
+    /// that takes the first piece for everything passed its test.
+    #[test]
+    fn a_mock_gives_as_much_at_once_as_a_pipe() {
+        let mocks = Arc::new(Mocks::default());
+        let answer = Finished {
+            stdout: "x".repeat(200_000),
+            stderr: "e".repeat(10),
+            status: Some(0),
+            signal: None,
+        };
+        lock(&mocks.answers).insert("made".to_string(), answer);
+        let child = spawn_mock("made", Vec::new(), mocks).unwrap();
+        let mut pieces = Vec::new();
+        for _ in 0..2 {
+            pieces.push(process_read(&child, 1).unwrap().unwrap().as_slice().len());
+        }
+        assert_eq!(pieces, [64 * 1024; 2]);
+        // And the rest.
+        let done = process_wait(&child, b"").unwrap();
+        assert_eq!(done.stdout.len(), 200_000 - 2 * 64 * 1024);
+        assert_eq!(done.stderr.len(), 10);
+        assert_eq!(process_read(&child, 1).unwrap(), None);
     }
 
     #[test]

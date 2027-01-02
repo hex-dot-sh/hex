@@ -5799,15 +5799,20 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
     create table renamed (id bigint primary key, kind text collate "C" not null, n bigint not null);
     insert into renamed select i, 'a', 0 from generate_series(1, 50) as i`)
   let add = renamed->Query.filter(r => r.kind == "a")->Query.update(r => {...r, n: r.n + 1})
+  let added = Shared.make("")
   Task.scope(s => {
     let held = db->Sql.transaction(tx => {
       let _ = try tx->Sql.execute("update renamed set id = id + 1000 where id <= 20", [])
-      s->Task.spawn(() => Console.log(db->Query.run(add)))
+      s->Task.spawn(() => {
+        let all = `${db->Query.run(add)}`
+        let _ = added->Shared.update(_ => all)
+      })
       Task.sleep(~ms=300)
       Ok()
     })
     Console.log(held)
   })
+  Console.log(added->Shared.get)
   let sums = try db->Sql.execute("select n, count(*) from renamed group by n order by n", [])
   Console.log(sums.rows)
   db->Sql.executeMultiple("drop table renamed")

@@ -288,7 +288,7 @@ pub module Socket = {
   }
 
   /**
-  `write(s, data)` sends all of `data`, encrypted.
+  `write(s, data)` sends all of `data`, encrypted. One task at a time may write, as with `Net.Socket.write`.
 
   ## Examples
 

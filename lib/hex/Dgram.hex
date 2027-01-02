@@ -90,7 +90,7 @@ pub let bind = (
 }
 
 /**
-`send(s, msg, ~port, ~address=?)` sends `msg` as one datagram to `address` (the loopback address without it) and `port`.
+`send(s, msg, ~port, ~address=?)` sends `msg` as one datagram to `address` (the loopback address without it) and `port`. Many tasks may send on one socket at once; one at a time receives.
 
 ## Examples
 

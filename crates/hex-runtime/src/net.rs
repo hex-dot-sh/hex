@@ -972,7 +972,9 @@ pub struct Datagram {
     v6: bool,
     bound: OnceLock<(UdpSocket, Registration)>,
     receiving: AtomicBool,
-    sending: AtomicBool,
+    /// Held by the task that waits for room to send. Without a wait, tasks
+    /// send at the same time: the system takes each message whole.
+    sending: Gate,
 }
 
 impl Datagram {
@@ -1040,7 +1042,7 @@ pub fn hex_dgram_create(v6: bool) -> Own<Holding<Datagram>> {
         v6,
         bound: OnceLock::new(),
         receiving: AtomicBool::new(false),
-        sending: AtomicBool::new(false),
+        sending: Gate::default(),
     }))
 }
 
@@ -1085,12 +1087,11 @@ pub fn hex_dgram_send(socket: &Arc<Datagram>, data: &[u8], host: &str, port: i64
             None => return,
         },
     };
-    let Some(_busy) = Busy::take(&socket.sending, "send") else {
-        return;
-    };
-    let message = data;
+    // Attack round 43 (D502): a server that answers each message in a task of
+    // its own was told `EBUSY` by some of its sends, and lost the answer.
+    let mut waits = None;
     loop {
-        let sent = pair.0.send_to(message, target);
+        let sent = pair.0.send_to(data, target);
         charge_io(*sent.as_ref().unwrap_or(&0));
         match sent {
             Ok(_) => {
@@ -1098,7 +1099,14 @@ pub fn hex_dgram_send(socket: &Arc<Datagram>, data: &[u8], host: &str, port: i64
                 return;
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                match wait_for(&pair.1, false, forever()) {
+                if waits.is_none() {
+                    waits = socket.sending.enter();
+                }
+                let wait = match waits {
+                    Some(_) => wait_for(&pair.1, false, forever()),
+                    None => Wait::Cancelled,
+                };
+                match wait {
                     Wait::Ready => {}
                     wait => {
                         record_wait("send", wait, &shown(&target));
@@ -1300,7 +1308,7 @@ mod tests {
                     v6: false,
                     bound: OnceLock::new(),
                     receiving: AtomicBool::new(false),
-                    sending: AtomicBool::new(false),
+                    sending: Gate::default(),
                 });
                 for sends in [false, false, true] {
                     let (socket, said) = (socket.clone(), said.clone());
@@ -1325,6 +1333,38 @@ mod tests {
         assert_eq!((refused + bound, sent), (2 * ROUNDS, ROUNDS));
         // At most one of each round, and none where the send came first.
         assert!(bound <= ROUNDS, "{bound}");
+    }
+
+    #[test]
+    fn tasks_send_on_one_datagram_socket_at_once() {
+        // Attack round 43 (D502): a server that answers each message in a
+        // task of its own was told `EBUSY` by some of its sends.
+        let _lock = crate::object::test_lock();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let all = sent.clone();
+        const TASKS: usize = 8;
+        const MESSAGES: usize = 2_000;
+        crate::sched::run(4, move || {
+            let socket = Arc::new(Datagram {
+                v6: false,
+                bound: OnceLock::new(),
+                receiving: AtomicBool::new(false),
+                sending: Gate::default(),
+            });
+            for _ in 0..TASKS {
+                let (socket, all) = (socket.clone(), all.clone());
+                crate::sched::spawn(move || {
+                    for _ in 0..MESSAGES {
+                        hex_dgram_send(&socket, b"here", "127.0.0.1", 9);
+                        assert_eq!(last(), (OK, String::new()));
+                        all.fetch_add(1, Ordering::AcqRel);
+                    }
+                })
+                .unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(sent.load(Ordering::Acquire), TASKS * MESSAGES);
     }
 
     #[test]

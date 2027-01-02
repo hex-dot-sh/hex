@@ -584,7 +584,8 @@ fn a_client_of_http_1_0_always_hears_that_an_answer_was_cut() {
             // Attack round 36 (D494): one that asks for nothing more says so,
             // and was taken for one that is gone.
             if i % 2 == 1 {
-                client.shutdown(std::net::Shutdown::Write).unwrap();
+                // It may have been cut already, which is fine too.
+                let _ = client.shutdown(std::net::Shutdown::Write);
             }
             let mut got = Vec::new();
             let cut = client.read_to_end(&mut got).unwrap_err();
