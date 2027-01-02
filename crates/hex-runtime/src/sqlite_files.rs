@@ -62,8 +62,8 @@ const SYSTEMS: [&CStr; 6] = [
 /// Those that are taken away, so that `?vfs=unix-dotfile` is an error. Two
 /// lock by the name of the database, which is that of another one when its
 /// folder was replaced: the lock of that one was taken off. SQLite crashes
-/// with the third when it is asked for by this name; what it does is there by
-/// `pragma lock_proxy_file` of macOS.
+/// with the third when it is asked for by this name. What it does is there by
+/// `pragma lock_proxy_file` of macOS too, which [`control`] refuses.
 const TAKEN_AWAY: [&CStr; 3] = [c"unix-dotfile", c"unix-afp", c"unix-proxy"];
 
 /// Has SQLite open, close and delete its files where the runtime sees it;
@@ -151,7 +151,7 @@ struct Main {
 struct Place {
     /// Its name as SQLite opened it.
     name: Arc<CStr>,
-    /// The file that had the name then, if it is one.
+    /// The file that it opened, or that it had open already.
     file: Option<held::Mark>,
 }
 
@@ -287,7 +287,7 @@ unsafe extern "C" fn open_beside(
     // What has a name that nobody takes away again is not remembered.
     let what = what.filter(|what| *what != What::Log || is_known(name));
     // SAFETY: SQLite's own arguments, for its own function.
-    let (code, mark) = held::opening(what, || unsafe {
+    let code = held::opening(what, || unsafe {
         (theirs().open)(system, name, file, flags, opened)
     });
     if code == ffi::SQLITE_OK && what == Some(What::Database) && !name.is_null() {
@@ -308,9 +308,7 @@ unsafe extern "C" fn open_beside(
                     .filter(|(at, (end, _))| is_beside(*at, &name, end))
                     .map(|(at, (_, log))| (at.addr(), log));
                 let beside: Vec<(usize, bool)> = beside.collect();
-                // SQLite takes one that it has open already if that has the
-                // name now.
-                let file_then = mark.or_else(|| held::Mark::of(&name));
+                let opened = held::Mark::open_as(fd);
                 let mut all = all();
                 for (at, log) in &beside {
                     let new = || Beside {
@@ -321,10 +319,7 @@ unsafe extern "C" fn open_beside(
                 }
                 let main = Main {
                     theirs,
-                    at: Place {
-                        name,
-                        file: file_then,
-                    },
+                    at: Place { name, file: opened },
                     shares: false,
                     beside: beside.into_iter().map(|(at, _)| at).collect(),
                 };
@@ -426,21 +421,10 @@ unsafe extern "C" fn control(file: *mut sqlite3_file, asks: c_int, with: *mut c_
                 with.cast::<c_int>().write(c_int::from(at.has_moved()));
                 ffi::SQLITE_OK
             }
-            // `pragma lock_proxy_file` of macOS: SQLite gives the file other
-            // functions, and it was no longer seen here when it was closed.
-            ffi::SQLITE_FCNTL_SET_LOCKPROXYFILE => {
-                (*file).pMethods = theirs;
-                let code = control(file, asks, with);
-                if let Some(theirs) = (*file).pMethods.as_ref() {
-                    let fd = descriptor(file);
-                    let mut all = all();
-                    if let Some(main) = fd.and_then(|fd| all.files.get_mut(&fd)) {
-                        main.theirs = theirs;
-                    }
-                    (*file).pMethods = all.table_for(theirs);
-                }
-                code
-            }
+            // `pragma lock_proxy_file` of macOS: with its first lock SQLite
+            // closes the file then and opens what has the name now, which may
+            // be another database, and the runtime no longer knows it (D504).
+            ffi::SQLITE_FCNTL_SET_LOCKPROXYFILE => ffi::SQLITE_ERROR,
             _ => control(file, asks, with),
         }
     }
@@ -474,7 +458,7 @@ unsafe extern "C" fn share(
             // that it may not write, also when the file is back.
             return ffi::SQLITE_CANTOPEN;
         }
-        let (code, _) = held::opening(Some(What::Shared), || map(file, region, size, extend, at));
+        let code = held::opening(Some(What::Shared), || map(file, region, size, extend, at));
         if first.is_some() && code == ffi::SQLITE_OK {
             has_shared(file, true);
         }
@@ -725,26 +709,23 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "macos")]
-    fn a_database_with_another_way_to_lock_is_still_seen() {
+    fn a_database_gets_no_other_file_to_lock_by() {
+        // Attack round 45: with `pragma lock_proxy_file` SQLite closed the file
+        // and opened it again, and the runtime took it for another one.
         let folders = Folders::new("proxy");
-        let path = folders.at("app/a.db");
-        drop(database(&path, "delete"));
-        let db = database_at(&path);
-        let proxy = folders.at("app/locks");
-        let asked = format!("pragma lock_proxy_file = '{}'", proxy.display());
-        db.execute_batch(&asked).unwrap();
+        let db = database(&folders.at("app/a.db"), "delete");
+        let asked = format!(
+            "pragma lock_proxy_file = '{}'",
+            folders.at("app/locks").display()
+        );
+        let refused = db.execute_batch(&asked).unwrap_err().to_string();
+        assert!(
+            refused.contains("failed to set lock proxy file"),
+            "{refused}"
+        );
         assert_eq!(rows(&db, "t"), Ok(1));
-        let mut file: *mut sqlite3_file = std::ptr::null_mut();
-        // SAFETY: an open connection; SQLite writes one pointer.
-        let functions = unsafe {
-            let asks = ffi::SQLITE_FCNTL_FILE_POINTER;
-            let to = (&raw mut file).cast();
-            ffi::sqlite3_file_control(db.handle(), c"main".as_ptr(), asks, to);
-            (*file).pMethods
-        };
-        let is_ours = |table: &&sqlite3_io_methods| std::ptr::eq(*table, functions);
-        assert!(all().tables.iter().any(|(_, ours)| is_ours(ours)));
         db.execute_batch("insert into t values (2, null)").unwrap();
+        assert_eq!(rows(&db, "t"), Ok(2));
     }
 
     #[test]

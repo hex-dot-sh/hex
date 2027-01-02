@@ -15753,3 +15753,30 @@ dijawab D377 (`0.1.0-pre.1`).
   waktunya kalau name server tidak berjalan; Node langsung memberi
   `ECONNREFUSED`.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D504. Putaran serangan 45: nomor file yang tidak dimiliki file mana pun
+
+- **Pertanyaan:** sejak D503, SQLite diberi nomor buatan runtime untuk file
+  yang dibukanya di disk FAT dan exFAT, dihitung dari 1. File yang belum
+  terbuka tetap ditanyakan dengan nomor aslinya, yang di disk itu juga kecil.
+  Kalau keduanya sama, SQLite memakai ulang descriptor database yang salah:
+  baris terbaca dari dan tertulis ke database lain, tanpa error. Kedua penyerang
+  menemukannya. Selain itu, dengan `pragma lock_proxy_file` SQLite menutup dan
+  membuka ulang file-nya, dan runtime kehilangan jejak database itu.
+- **Keputusan:**
+  1. Nomor buatan dimulai dari 2^62. Nomor asli di FAT dan exFAT adalah nomor
+     blok (32 bit), dan nomor sementara file kosong dihitung turun dari 2^64,
+     jadi tidak ada file yang bisa memilikinya.
+  2. Setiap kali dua nomor dicocokkan di disk itu, yang pertama dibaca ulang
+     sesudah yang kedua, karena program lain bisa mengubahnya di antaranya.
+  3. File mana yang dibuka sebuah koneksi diambil dari descriptor-nya, tidak
+     dari namanya sesudah itu, yang saat itu bisa sudah milik file lain.
+  4. `pragma lock_proxy_file` (hanya macOS) menjadi error, seperti
+     `vfs=unix-proxy` di D501. Poin 3 D501, yang menyebutnya sebagai ganti,
+     tidak berlaku lagi.
+- **Di luar jaminan:** disk FAT16 yang penuh dan berulang kali kosong lagi:
+  dua dari sekitar 140 percobaan meninggalkan satu database yang rusak, berisi
+  potongan file program lain. Tidak ada panggilan sistem yang bisa memberi
+  sebuah program blok milik file program lain, jadi ini dianggap cacat driver
+  FAT di macOS (belum terbukti).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

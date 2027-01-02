@@ -177,9 +177,16 @@ pub(crate) mod unix {
         spare: usize,
         /// How many of `open` are on FAT.
         on_fat: usize,
-        /// The last number that SQLite was told for one.
+        /// How many numbers SQLite was told for one.
         told: u64,
     }
+
+    /// The numbers that SQLite is told are above this one, where no file has
+    /// its own: on FAT that is a block of the disk, which has 32 bits, and that
+    /// of an empty file is made up, from the largest one down. SQLite is told
+    /// the own one of a file that it does not have open, and would take that
+    /// for the file that it was told the same for (D504).
+    const TOLD: u64 = 1 << 62;
 
     struct Opened {
         id: Id,
@@ -206,8 +213,6 @@ pub(crate) mod unix {
     thread_local! {
         /// What the file is that SQLite opens now on this thread.
         static OPENS: Cell<Option<What>> = const { Cell::new(None) };
-        /// The file that it opened last.
-        static OPENED: Cell<Option<Mark>> = const { Cell::new(None) };
         /// The descriptor that it looked at last.
         static LOOKED: Cell<Option<c_int>> = const { Cell::new(None) };
     }
@@ -237,16 +242,21 @@ pub(crate) mod unix {
             Some(Mark { id, told })
         }
 
+        /// That of the file that SQLite has open as `fd`.
+        pub(crate) fn open_as(fd: c_int) -> Option<Mark> {
+            let all = all();
+            let Opened { id, told, .. } = *all.open.get(&fd)?;
+            Some(Mark { id, told })
+        }
+
         /// Whether `name` is that of the file now.
         pub(crate) fn has(self, name: &CStr) -> bool {
             // Another program may change the number between two looks.
             for _ in 0..10 {
                 let id = self.now();
-                if id_at(name) == Some(id) {
-                    return true;
-                }
+                let has = id_at(name) == Some(id);
                 if self.now() == id {
-                    return false;
+                    return has;
                 }
             }
             false
@@ -263,14 +273,12 @@ pub(crate) mod unix {
         }
     }
 
-    /// `call`, in which SQLite opens a file that is `what`. Also gives which
-    /// one it opened, if it opened one and did not take one that it had.
-    pub(crate) fn opening<T>(what: Option<What>, call: impl FnOnce() -> T) -> (T, Option<Mark>) {
+    /// `call`, in which SQLite opens a file that is `what`.
+    pub(crate) fn opening<T>(what: Option<What>, call: impl FnOnce() -> T) -> T {
         let before = OPENS.replace(what);
-        OPENED.set(None);
         let done = call();
         OPENS.set(before);
-        (done, OPENED.take())
+        done
     }
 
     /// A file that SQLite has open.
@@ -323,15 +331,16 @@ pub(crate) mod unix {
             // Another program may change the number between two looks.
             for _ in 0..10 {
                 let id = look(fd);
-                if let Some(told) = id.and_then(|id| self.told_for(id)) {
-                    return told;
-                }
+                let told = id.and_then(|id| self.told_for(id));
                 if look(fd) == id {
+                    if let Some(told) = told {
+                        return told;
+                    }
                     break;
                 }
             }
             self.told += 1;
-            self.told
+            TOLD + self.told
         }
 
         /// Keeps `file` if SQLite has the same one open, or closes it.
@@ -558,7 +567,6 @@ pub(crate) mod unix {
             all.on_fat += 1;
             id = look(fd).unwrap_or(id);
         }
-        OPENED.set(Some(Mark { id, told }));
         let opened = Opened {
             id,
             told,
@@ -599,12 +607,24 @@ pub(crate) mod unix {
     pub(crate) unsafe extern "C" fn stat(path: *const c_char, to: *mut libc::stat) -> c_int {
         // SAFETY: as in `fstat`.
         unsafe {
-            let code = libc::stat(path, to);
-            if code == 0 && SEEN_FAT.load(Ordering::Acquire) {
-                let id = ((*to).st_dev as u64, (*to).st_ino);
-                if let Some(told) = all().told_for(id) {
-                    (*to).st_ino = told;
+            let mut code = libc::stat(path, to);
+            if !SEEN_FAT.load(Ordering::Acquire) {
+                return code;
+            }
+            // Another program may change the number between two looks.
+            for _ in 0..10 {
+                if code != 0 {
+                    break;
                 }
+                let id = ((*to).st_dev as u64, (*to).st_ino);
+                let Some(told) = all().told_for(id) else {
+                    break;
+                };
+                if id_at(CStr::from_ptr(path)) == Some(id) {
+                    (*to).st_ino = told;
+                    break;
+                }
+                code = libc::stat(path, to);
             }
             code
         }
@@ -692,6 +712,13 @@ pub(crate) mod unix {
     #[cfg(test)]
     pub(super) fn not_yet_watched() {
         WATCHED.store(false, Ordering::SeqCst);
+    }
+
+    /// As if SQLite had been told one number less than the file at `path` has.
+    #[cfg(all(test, target_vendor = "apple"))]
+    pub(super) fn told_up_to(path: &Path) {
+        let id = id(&std::fs::metadata(path).unwrap()).unwrap();
+        all().told = id.1 - 1;
     }
 
     /// As if the file at `path`, which SQLite has open, were on FAT and had got
@@ -872,7 +899,7 @@ mod tests {
     #[test]
     #[cfg(target_vendor = "apple")]
     fn a_file_on_fat_is_known_whatever_its_number() {
-        // Attack rounds 42, 43 and 44: macOS gives an empty file another
+        // Attack rounds 42 to 45: macOS gives an empty file another
         // number with its first byte, and its old one to the next file.
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         crate::sqlite_lock::install();
@@ -937,6 +964,27 @@ mod tests {
             is("locked after it", others_may_write(&path) != Some(true));
             is("kept after it", db.execute_batch("commit").is_ok());
             drop(db);
+
+            // Attack round 45: the number that SQLite was told for a file was
+            // the own one of another. It had a descriptor to spare of the
+            // first, as a connection was closed while another one had a lock,
+            // and took that for the second.
+            let second = at.join("second.db");
+            let made = Connection::open(&second).unwrap();
+            made.execute_batch("create table second (n integer)")
+                .unwrap();
+            drop(made);
+            super::unix::told_up_to(&second);
+            let db = Connection::open(&path).unwrap();
+            let other = Connection::open(&path).unwrap();
+            let done = db.execute_batch("begin immediate; insert into t values (0)");
+            is("a transaction", done.is_ok());
+            drop(other);
+            let made = Connection::open(&second).unwrap();
+            let done = made.execute_batch("insert into second values (1)");
+            is("another database", done.is_ok());
+            is("kept beside it", db.execute_batch("commit").is_ok());
+            drop((db, made));
 
             // A log that is emptied now and then, beside other files that the
             // program reads and writes.

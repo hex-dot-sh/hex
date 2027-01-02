@@ -173,7 +173,7 @@ let database = (db: Native.database): t => {
 
 Close the database before its file is moved or replaced by another one. After that a call is an error (`SQLITE_READONLY_DBMOVED`) when it has to look for a file beside the database, and goes on in what it has open otherwise (D500).
 
-Options after a `?` are SQLite's own, as in `file:app.db?mode=ro`. With `vfs=` a database can have another way to lock its file; those that lock by its name (`unix-dotfile`, `unix-afp`, `unix-proxy`) are not there (D501).
+Options after a `?` are SQLite's own, as in `file:app.db?mode=ro`. With `vfs=` a database can have another way to lock its file; those that lock by its name (`unix-dotfile`, `unix-afp`, `unix-proxy`) are not there (D501), nor is `pragma lock_proxy_file` of macOS (D504).
 
 ## Examples
 
