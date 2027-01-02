@@ -1633,7 +1633,7 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
 }
 
 /**
-`serve(app, ~port, ~tls=?, ~compress=?)` serves `app` on `port` on every address, until SIGTERM or SIGINT. With `~compress=true`, an answer of text, JSON, JavaScript, XML, SVG or wasm (a body known in full of 1 KB at least, or a page) is sent in brotli or gzip when the client's `accept-encoding` takes it, with `vary: Accept-Encoding`; a page is flushed part by part as it renders. `Http.test` does not compress.
+`serve(app, ~port, ~tls=?, ~compress=?)` serves `app` on `port` on every address, until SIGTERM or SIGINT. It then answers the requests that it has and returns, after 10 s at most: what still runs then, as a stream without an end, is cut. With `~compress=true`, an answer of text, JSON, JavaScript, XML, SVG or wasm (a body known in full of 1 KB at least, or a page) is sent in brotli or gzip when the client's `accept-encoding` takes it, with `vary: Accept-Encoding`; a page is flushed part by part as it renders. `Http.test` does not compress.
 
 ## Examples
 
