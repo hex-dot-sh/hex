@@ -22,6 +22,11 @@ use hex_types::{DeclBody, DefId, TyCon, Type};
 use super::{slots, Builder, Lowerer};
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
+const I64: Ty = Ty::Int {
+    bits: 64,
+    signed: true,
+};
+
 const I32: Ty = Ty::Int {
     bits: 32,
     signed: true,
@@ -314,14 +319,15 @@ impl Builder<'_, '_> {
             return;
         };
         let mut values = Vec::new();
-        for field in &fields {
+        for (place, field) in fields.iter().enumerate() {
             let stored = self.cx.ty(&field.ty, at);
             let name = config
                 .iter()
                 .find(|c| c.name == field.name)
                 .map_or(field.name.clone(), |c| c.column.clone());
             let column = self.text_const(&name);
-            let cell = self.sql_call("cell", &[columns, row, column], at);
+            let place = self.let_(I64, Value::Const(Const::Int(place as i128)));
+            let cell = self.sql_call("cell", &[columns, row, column, place], at);
             let cell = self.ok_or_return(cell, Ty::Obj);
             let reader = self.cx.sql_codec(Role::Read, &field.ty, at);
             let read = self.let_(Ty::Obj, Value::Call(reader, vec![cell, column]));

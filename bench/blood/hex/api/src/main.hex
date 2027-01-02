@@ -42,10 +42,7 @@ let serve = (db: Sqlite.t, port: int): result<unit, Error.t> => {
     Http.router()
     ->Http.get("/list", _ => Ok(Http.json(kept)))
     ->Http.post("/sum", req => {
-      let given: array<item> =
-        try (try req->Http.Request.json)
-        ->Json.fromJson
-        ->Result.mapError(e => Http.InvalidJson(`${e}`))
+      let given: array<item> = try req->Http.Request.jsonAs
       let total = given->Array.reduce(0, (n, i) => n + i.qty)
       Ok(Http.json({count: given->Array.length, total}))
     })
@@ -63,10 +60,7 @@ let serve = (db: Sqlite.t, port: int): result<unit, Error.t> => {
       Ok(Http.json(found))
     })
     ->Http.post("/db/items", req => {
-      let given: draft =
-        try (try req->Http.Request.json)
-        ->Json.fromJson
-        ->Result.mapError(e => Http.InvalidJson(`${e}`))
+      let given: draft = try req->Http.Request.jsonAs
       let made = try items(db, add, added(given))->Result.mapError(failed)
       switch made->Array.at(0) {
       | Some(item) => Ok(Http.json(item))

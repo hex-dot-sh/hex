@@ -3155,6 +3155,85 @@ fn sqlite_driver_runs_statements() {
 }
 
 #[test]
+fn sqlite_gives_every_value_to_the_field_of_its_column() {
+    // The runtime writes the rows as `Sql.value`s itself, and a field is
+    // looked for at its own place first: with the columns in another
+    // order, a name twice (the first one counts), values of each kind,
+    // texts that fit in a word and not, text that is not UTF-8, and the
+    // error for a missing column, which lists only the real ones. In a
+    // debug and a release build, without a leak.
+    runtime();
+    let root = TempDir::new("sqlite-values");
+    let app = root.path().join("app");
+    let source = r#"@deriving(Sql)
+type kinds = {n: int, f: float, s: string, b: bool, raw: bytes, gone: option<string>}
+
+@deriving(Sql)
+type pair = {a: int, id: int}
+
+let kinds = (db: Sqlite.t, sql: string): result<array<kinds>, Sql.sqlError> =>
+  (try db->Sql.execute(sql, []))->Sql.rows
+
+let pairs = (db: Sqlite.t, sql: string): result<array<pair>, Sql.sqlError> =>
+  (try db->Sql.execute(sql, []))->Sql.rows
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let db = try Sqlite.connect("sqlite::memory:")
+  try db->Sql.executeMultiple("create table t (n, f, s, b, raw, gone)")
+  let add = "insert into t values (?, ?, ?, ?, ?, ?)"
+  let long = "a text too long for a word, \u{e9}"
+  for (i, s) in [(1, ""), (2, "short"), (3, long)] {
+    let raw = Bytes.fromString(s)
+    let gone = if i == 2 { Sql.Null } else { Sql.Text(s) }
+    let args = [Sql.Int(-i), Sql.Float(0.5), Sql.Text(s), Sql.Bool(i == 2), Sql.Blob(raw), gone]
+    let _ = try db->Sql.execute(add, args)
+  }
+  for k in try kinds(db, "select * from t") { Console.log(k) }
+  for k in try kinds(db, "select gone, raw, b, s, f, n from t") { Console.log(k.s) }
+  let bad = "select 1 n, 2 f, cast(x'61ff62' as text) s, 0 b, x'' raw, null gone"
+  Console.log(try kinds(db, `${bad} union all ${bad}`))
+  let twice = "select 1 as id, 2 as id, 3 as a"
+  Console.log(try pairs(db, twice))
+  Console.log(try pairs(db, `${twice} union all ${twice}`))
+  Console.log(pairs(db, "select 1 as id union all select 2"))
+  Console.log(try pairs(db, "select 1 as id, 2 as a where false"))
+  Ok()
+}
+"#;
+    write_pkg(&app, "app", "", &[("src/main.hex", source)]);
+    let wanted = "\
+{n: -1, f: 0.5, s: \"\", b: false, raw: , gone: Some(\"\")}
+{n: -2, f: 0.5, s: \"short\", b: true, raw: 73686f7274, gone: None}
+{n: -3, f: 0.5, s: \"a text too long for a word, é\", b: false, raw: 61207465787420746f6f206c6f6e6720666f72206120776f72642c20c3a9, gone: Some(\"a text too long for a word, é\")}
+
+short
+a text too long for a word, é
+[{n: 1, f: 2.0, s: \"a\u{fffd}b\", b: false, raw: , gone: None}, {n: 1, f: 2.0, s: \"a\u{fffd}b\", b: false, raw: , gone: None}]
+[{a: 3, id: 1}]
+[{a: 3, id: 1}, {a: 3, id: 1}]
+Error(the result has no column a; its columns are id)
+[]
+";
+    for more in [&[][..], &["--release"]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(more)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&built.stderr);
+        assert!(built.status.success(), "{errors}");
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{errors}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{more:?}");
+    }
+}
+
+#[test]
 fn sqlite_calls_share_the_connections() {
     // The driver's connections sit in slots a call takes without a lock.
     // A database in memory has one: sixteen tasks take turns on it, each

@@ -23,11 +23,12 @@ pub opaque type dialect = Dialect
 pub type t = Sql.t<dialect>
 
 // What the runtime gives, as `hex-ffi` writes it for a `[native]` crate.
+// `Value` there has the constructors of `Sql.value`, in the same order, so
+// neither the arguments nor the rows are turned into other values here.
 module Native = {
-  pub type value = Null | Int(i64) | Float(float) | Text(string) | Blob(bytes)
   pub type answer = {
     columns: array<string>,
-    rows: array<array<value>>,
+    rows: array<array<Sql.value>>,
     changed: i64,
     inserted: option<i64>,
   }
@@ -35,7 +36,7 @@ module Native = {
   pub opaque type database = {handle: int}
   pub opaque type transaction = {handle: int}
   // Short names, so that each declaration fits a line.
-  pub type values = array<value>
+  pub type values = array<Sql.value>
   pub type names = array<string>
   pub type found = result<answer, failure>
   pub let begin: database => result<transaction, failure>
@@ -48,25 +49,6 @@ module Native = {
   pub let txExecute: (transaction, string, values, names, values) => found
   pub let txExecuteMultiple: (transaction, string) => result<i64, failure>
 }
-
-let toNative = (v: Sql.value): Native.value =>
-  switch v {
-  | Sql.Null => Native.Null
-  | Sql.Int(n) => Native.Int(I64.fromInt(n))
-  | Sql.Float(f) => Native.Float(f)
-  | Sql.Text(s) => Native.Text(s)
-  | Sql.Blob(b) => Native.Blob(b)
-  | Sql.Bool(b) => Native.Int(if b { 1i64 } else { 0i64 })
-  }
-
-let fromNative = (v: Native.value): Sql.value =>
-  switch v {
-  | Native.Null => Sql.Null
-  | Native.Int(n) => Sql.Int(I64.toInt(n))
-  | Native.Float(f) => Sql.Float(f)
-  | Native.Text(s) => Sql.Text(s)
-  | Native.Blob(b) => Sql.Blob(b)
-  }
 
 // A failure with no code is one of reaching the database.
 let failed = (f: Native.failure): Sql.sqlError =>
@@ -84,7 +66,7 @@ let answered = (
     Ok(
       {
         columns: a.columns,
-        rows: a.rows->Array.map(row => row->Array.map(fromNative)),
+        rows: a.rows,
         rowsAffected: I64.toInt(a.changed),
         lastInsertRowid: a.inserted->Option.map(I64.toInt),
       },
@@ -98,22 +80,17 @@ let done = (r: result<i64, Native.failure>): result<unit, Sql.sqlError> =>
   | Error(f) => Error(failed(f))
   }
 
-let args = (values: array<Sql.value>): array<Native.value> =>
-  values->Array.map(toNative)
-
 let names = (named: array<(string, Sql.value)>): array<string> =>
   named->Array.map(((name, _)) => name)
 
-let values = (named: array<(string, Sql.value)>): array<Native.value> =>
-  named->Array.map(((_, v)) => toNative(v))
+let values = (named: array<(string, Sql.value)>): array<Sql.value> =>
+  named->Array.map(((_, v)) => v)
 
 // The database of one transaction's connection.
 let inTransaction = (tx: Native.transaction): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
-    answered(
-      Native.txExecute(tx, sql, args(given), names(named), values(named)),
-    ),
+    answered(Native.txExecute(tx, sql, given, names(named), values(named))),
   executeMultiple: sql => done(Native.txExecuteMultiple(tx, sql)),
   begin: () =>
     Error(
@@ -143,7 +120,7 @@ let begun = (
 let database = (db: Native.database): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
-    answered(Native.execute(db, sql, args(given), names(named), values(named))),
+    answered(Native.execute(db, sql, given, names(named), values(named))),
   executeMultiple: sql => done(Native.executeMultiple(db, sql)),
   begin: () => begun(Native.begin(db)),
   // Foreign keys off on the transaction's connection, and checked before

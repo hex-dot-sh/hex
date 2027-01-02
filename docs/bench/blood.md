@@ -172,50 +172,52 @@ Program yang sama di kedua bahasa (`bench/blood/hex/api` dan
 sampai 19.
 
 **SQLite tanpa HTTP**, satu task, WAL dengan `synchronous = NORMAL`, median
-lima putaran, waktu CPU (instruksi):
+lima putaran, waktu CPU (miliar instruksi). "Sebelum" adalah branch ini
+sebelum perbaikan SQLite (D525); di sini `main` hampir sama dengannya.
 
-| Test | `main` | Branch | Blood |
+| Test | Sebelum | Branch | Blood |
 | --- | ---: | ---: | ---: |
-| 100 ribu kali cari satu baris | 260 ms (3,4 M) | 260 ms (3,2 M) | 580 ms (6,5 M) |
-| 5000 kali baca 100 baris | 230 ms (3,9 M) | 220 ms (3,7 M) | 150 ms (2,5 M) |
-| 200 kali pindai 10 ribu baris | 80 ms (1,7 M) | 80 ms (1,7 M) | 30 ms (0,9 M) |
-| Tulis 100 ribu baris, satu transaksi | 110 ms (1,8 M) | 110 ms (1,7 M) | 210 ms (3,2 M) |
-| Tulis 5000 baris, satu per transaksi | 30 ms (0,57 M) | 30 ms (0,57 M) | 70 ms (0,76 M) |
+| 100 ribu kali cari satu baris | 250 ms (3,2) | **240 ms** (3,0) | 550 ms (6,4) |
+| 5000 kali baca 100 baris | 210 ms (3,6) | 130 ms (2,4) | 130 ms (2,5) |
+| 200 kali pindai 10 ribu baris | 90 ms (1,7) | 90 ms (1,7) | **30 ms** (0,9) |
+| Tulis 100 ribu baris, satu transaksi | 110 ms (1,7) | **110 ms** (1,5) | 210 ms (3,2) |
+| Tulis 5000 baris, satu per transaksi | 40 ms (0,58) | **40 ms** (0,56) | 70 ms (0,78) |
 
-Instruksi dalam miliar (M). Waktu jam untuk tulis satu per transaksi
-tidak dibandingkan: di macOS Blood memakai `F_BARRIERFSYNC`, SQLite di Hex
-`fsync` biasa, yang menjanjikan lebih sedikit.
+Waktu jam untuk tulis satu per transaksi tidak dibandingkan: di macOS Blood
+memakai `F_BARRIERFSYNC`, SQLite di Hex `fsync` biasa, yang menjanjikan
+lebih sedikit.
 
-**API lewat HTTP**, 64 koneksi, tiga putaran dua detik. Dua angka berarti
-dua rangkaian:
+**API lewat HTTP**, 64 koneksi, tiga putaran dua detik. Angka `main` dari
+rangkaian lain di hari yang sama:
 
 | Rute | Server | Request/detik | CPU per request | Memori |
 | --- | --- | ---: | ---: | ---: |
 | 100 record dari memori | Hex `main` | 59 ribu | 101 µs | 20 MB |
-| | Hex branch | 106–110 ribu | 37–38 µs | 15 MB |
-| | Hex branch, 1 worker | 50 ribu | 22 µs | 11 MB |
-| | Blood, 1 thread | 68–75 ribu | 12–13 µs | 6 MB |
+| | Hex branch | **120 ribu** | 34 µs | 16 MB |
+| | Hex branch, 1 worker | 49 ribu | 23 µs | 12 MB |
+| | Blood, 1 thread | 62 ribu | 14 µs | 5 MB |
 | Terima 100 record | Hex `main` | 61 ribu | 87 µs | 40 MB |
-| | Hex branch | 82–83 ribu | 59–61 µs | 16 MB |
-| | Hex branch, 1 worker | 25 ribu | 40 µs | 12 MB |
+| | Hex branch | **85 ribu** | 52 µs | 16 MB |
+| | Hex branch, 1 worker | 28 ribu | 39 µs | 12 MB |
 | | Blood, 1 thread | 69 ribu | 13 µs | 6 MB |
 | SQLite, satu baris | Hex `main` | 115 ribu | 30 µs | 20 MB |
-| | Hex branch | 133–136 ribu | 28 µs | 23 MB |
-| | Hex branch, 1 worker | 99 ribu | 13 µs | 11 MB |
-| | Blood, 1 thread | 72–79 ribu | 12–13 µs | 6 MB |
+| | Hex branch | **143 ribu** | 25 µs | 19 MB |
+| | Hex branch, 1 worker | 88 ribu | 14 µs | 12 MB |
+| | Blood, 1 thread | 76 ribu | 12 µs | 6 MB |
 | SQLite, 100 baris | Hex `main` | 43 ribu | 156 µs | 96 MB |
-| | Hex branch | 55–63 ribu | 104–114 µs | 84 MB |
-| | Hex branch, 1 worker | 15 ribu | 66 µs | 12 MB |
-| | Blood, 1 thread | 22 ribu | 43 µs | 6 MB |
-| SQLite, tulis satu baris | Hex `main` | 15 ribu | 42 µs | 24 MB |
-| | Hex branch | 26–28 ribu | 41–46 µs | 34 MB |
-| | Hex branch, 1 worker | 50 ribu | 22 µs | 14 MB |
-| | Blood, 1 thread | 20–28 ribu | 19–20 µs | 16 MB |
+| | Hex branch | **72 ribu** | 78 µs | 75 MB |
+| | Hex branch, 1 worker | 19 ribu | 55 µs | 12 MB |
+| | Blood, 1 thread | 21 ribu | 46 µs | 6 MB |
+| SQLite, tulis satu baris | Hex `main` | 15 ribu (a) | 42 µs | 24 MB |
+| | Hex branch | **48 ribu** | 32 µs | 19 MB |
+| | Hex branch, 1 worker | 49 ribu | 23 µs | 14 MB |
+| | Blood, 1 thread | 32 ribu | 20 µs | 12 MB |
 
+- **(a)** Di `main`, `PRAGMA synchronous = NORMAL` hanya sampai ke satu dari
+  delapan koneksi; tulis di koneksi lain tetap `FULL`. Dengan `FULL` di
+  semuanya, branch mencapai 19 ribu.
 - Hex menang request per detik karena memakai semua core; `http.serve` Blood
-  satu thread. Per core Blood lebih hemat, kecuali baca satu baris (seri).
-- Tulis di Hex lebih cepat dengan satu worker (50 ribu) daripada sebelas (28
-  ribu): penulis antre bergantian. Penyebab pastinya belum dilacak.
+  satu thread. Per core Blood lebih hemat, paling jauh di menerima JSON.
 
 ## Hasil ukur: build
 

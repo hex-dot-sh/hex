@@ -1138,7 +1138,7 @@ pub unsafe extern "C" fn hex_http_answer_body(answer: *const Header) -> *mut Hea
 /// `data` must be live bytes.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_lossy(data: *const Header) -> *mut Header {
-    text(&String::from_utf8_lossy(crate::bytes::bytes(data)))
+    text(&crate::string::lossy(crate::bytes::bytes(data)))
 }
 
 /// A mock with no answers.

@@ -84,6 +84,16 @@ impl Value for *mut Header {
     }
 }
 
+/// `bytes` as text, each part that is not UTF-8 as U+FFFD. As
+/// `String::from_utf8_lossy`, which looks at one byte after another; this
+/// looks at whole words while the text is ASCII.
+pub(crate) fn lossy(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.into(),
+        Err(_) => String::from_utf8_lossy(bytes),
+    }
+}
+
 /// A new string with a copy of `len` bytes at `bytes`, which must be UTF-8.
 ///
 /// # Safety

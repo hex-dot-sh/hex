@@ -295,8 +295,20 @@ fn a_damaged_function_is_compiled_again() {
     // a kind that does not exist.
     let mut bytes = std::fs::read(&path).unwrap();
     let whole = bytes.clone();
+    // Which one is last depends on where this test is, and it may be short:
+    // the file is a mark, the header, the count, and for each function its
+    // key and its blob.
+    let number = |at: usize| u32::from_le_bytes(whole[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 12 + number(8);
+    let count = number(at);
+    at += 4;
+    for _ in 1..count {
+        at += 36 + number(at + 32);
+    }
+    let blob = at + 36;
     let end = bytes.len();
-    bytes[end - 64..].fill(0xff);
+    assert_eq!(blob + number(at + 32), end);
+    bytes[blob.max(end - 64)..].fill(0xff);
     std::fs::write(&path, &bytes).unwrap();
     let mut second = Cache::load(&path);
     assert_eq!(object_cached(&program, "main", &mut second).unwrap(), plain);

@@ -6,7 +6,8 @@ Every program is bench/blood/hex/api or bench/blood/api, and must print the
 same checksums and give the same answers (compared as JSON). They take
 turns. CPU time is the program's own (user and system), instructions come
 from `/usr/bin/time -l` (macOS). SYNC=FULL flushes the log on each commit.
-A name that ends in `-1` runs with HEX_WORKERS=1.
+A name that ends in `-1` runs with HEX_WORKERS=1. ONLY="100 rows" runs the
+tests of that name alone.
 """
 
 import json
@@ -24,6 +25,7 @@ programs = dict(p.split("=", 1) for p in sys.argv[4:])
 rounds = int(os.environ.get("ROUNDS", "3"))
 seconds = int(os.environ.get("SECONDS_EACH", "2"))
 TESTS = {"point": 100000, "page": 5000, "scan": 200, "insert_tx": 100000, "insert_each": 5000}
+ONLY = os.environ.get("ONLY", "")
 DRAFT = {"name": "widget", "qty": 3, "price": 9.75, "note": "kept as it arrived"}
 
 
@@ -53,6 +55,8 @@ def sql():
     print("| test | program | wall ms | CPU ms | M instructions | MB |")
     print("| --- | --- | ---: | ---: | ---: | ---: |")
     for test, n in TESTS.items():
+        if ONLY not in ("", test):
+            continue
         rows, answers = {name: [] for name in programs}, {}
         for _ in range(rounds):
             for name, program in programs.items():
@@ -98,6 +102,8 @@ def http():
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
     port = 18800 + os.getpid() % 500
     for test, (route, body, want) in tests.items():
+        if ONLY not in ("", test):
+            continue
         running, rows = {}, {name: [] for name in programs}
         try:
             for name, program in programs.items():

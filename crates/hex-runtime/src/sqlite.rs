@@ -27,12 +27,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use hex_ffi::{export, opaque, record, variant, Bytes};
+use hex_ffi::{export, opaque, record, variant, Bytes, Header, HexValue};
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{ffi, Connection, OpenFlags};
 
-/// A value of a column or an argument. `Sql.Bool` is sent as `Int`, since
-/// SQLite stores booleans as 0 and 1.
+use crate::array::{hex_array_new, DATA};
+use crate::object::{hex_alloc_fields, HEADER_SIZE};
+use crate::string::{hex_string_new, lossy};
+
+/// An argument: `Sql.value`, whose constructors are these, in this order.
+/// SQLite stores a `Bool` as 0 or 1.
 #[variant]
 pub enum Value {
     Null,
@@ -40,6 +44,140 @@ pub enum Value {
     Float(f64),
     Text(String),
     Blob(Bytes),
+    Bool(u8),
+}
+
+/// The rows of an answer, `array<array<Sql.value>>` in Hex. The call that
+/// reads them runs off the task, so they wait here in two buffers; the
+/// Hex values are then made at once, with no value of Rust between.
+#[derive(Default)]
+pub struct Rows {
+    /// Cells in a row.
+    width: usize,
+    /// As many as `cells` holds: a statement without columns has none.
+    count: usize,
+    cells: Vec<Part>,
+    /// The bytes of the texts and blobs, one after another.
+    bytes: Vec<u8>,
+}
+
+enum Part {
+    Null,
+    Int(i64),
+    Float(f64),
+    /// How many of the bytes that follow, UTF-8 for a text.
+    Text(usize),
+    Blob(usize),
+}
+
+impl Rows {
+    fn add(&mut self, value: ValueRef<'_>) {
+        let cell = match value {
+            ValueRef::Null => Part::Null,
+            ValueRef::Integer(n) => Part::Int(n),
+            ValueRef::Real(f) => Part::Float(f),
+            ValueRef::Text(t) => {
+                let text = lossy(t);
+                self.bytes.extend_from_slice(text.as_bytes());
+                Part::Text(text.len())
+            }
+            ValueRef::Blob(b) => {
+                self.bytes.extend_from_slice(b);
+                Part::Blob(b.len())
+            }
+        };
+        self.cells.push(cell);
+    }
+
+    /// The cells a row at a time, each with its row, its column, and the
+    /// bytes of a text or blob.
+    fn each(&self, mut f: impl FnMut(usize, usize, &Part, &[u8])) {
+        let mut at = 0;
+        for (i, cell) in self.cells.iter().enumerate() {
+            let len = match cell {
+                Part::Text(len) | Part::Blob(len) => *len,
+                _ => 0,
+            };
+            f(
+                i / self.width,
+                i % self.width,
+                cell,
+                &self.bytes[at..at + len],
+            );
+            at += len;
+        }
+    }
+}
+
+/// A constructor of `Sql.value` with one field, which is `word`.
+///
+/// # Safety
+///
+/// `word` must be what the constructor of `tag` holds.
+unsafe fn holding(tag: u64, word: u64) -> *mut Header {
+    // Only a text has something to release. The two `DropFn`s are one type,
+    // as `hex-ffi` and the runtime each write the header down.
+    let drop = Value::HEX_DROP
+        .filter(|_| tag == 3)
+        .map(|f| std::mem::transmute::<hex_ffi::DropFn, crate::object::DropFn>(f));
+    let object = hex_alloc_fields(HEADER_SIZE as u64 + 16, drop);
+    let fields = object.cast::<u8>().add(HEADER_SIZE).cast::<u64>();
+    fields.write(tag);
+    fields.add(1).write(word);
+    object.cast()
+}
+
+impl HexValue for Rows {
+    type Abi = *mut Header;
+    const OBJECT: bool = true;
+    const ELEM: u64 = 8;
+    const SLOT: u64 = 8;
+
+    unsafe fn from_abi(_: *mut Header) -> Self {
+        unreachable!("rows only go from SQLite to Hex")
+    }
+
+    fn into_abi(self) -> *mut Header {
+        // An array of `count` objects, and where they are.
+        let array = |count: usize| {
+            let object: *mut Header = hex_array_new(count as u64, 8, true).cast();
+            // SAFETY: an array holds the address of its elements there.
+            let at = unsafe { *object.cast::<u8>().add(DATA).cast::<*mut *mut Header>() };
+            (object, at)
+        };
+        let (rows, at) = array(self.count);
+        let mut row = std::ptr::null_mut();
+        self.each(|i, column, cell, bytes| {
+            // SAFETY: `i` and `column` are inside the arrays made here, the
+            // tags are those of `Value`, and `add` took a text from a `str`.
+            unsafe {
+                if column == 0 {
+                    let (object, cells) = array(self.width);
+                    at.add(i).write(object);
+                    row = cells;
+                }
+                let value = match cell {
+                    Part::Null => Value::Null.into_abi(),
+                    Part::Int(n) => holding(1, *n as u64),
+                    Part::Float(f) => holding(2, f.to_bits()),
+                    Part::Text(_) => {
+                        holding(3, hex_string_new(bytes.as_ptr(), bytes.len() as u64) as u64)
+                    }
+                    Part::Blob(_) => Value::Blob(Bytes::from(bytes.to_vec())).into_abi(),
+                };
+                row.add(column).write(value);
+            }
+        });
+        rows
+    }
+
+    unsafe fn read_elem(_: *const u8) -> Self {
+        unreachable!("rows only go from SQLite to Hex")
+    }
+
+    unsafe fn write_elem(ptr: *mut u8, value: Self) {
+        ptr.cast::<*mut Header>().write_unaligned(value.into_abi());
+    }
 }
 
 /// What a statement gives: `changed` rows, and the rowid `inserted` by an
@@ -47,7 +185,7 @@ pub enum Value {
 #[record]
 pub struct Answer {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<Value>>,
+    pub rows: Rows,
     pub changed: i64,
     pub inserted: Option<i64>,
 }
@@ -479,17 +617,8 @@ fn stored(value: &Value) -> ToSqlOutput<'_> {
         Value::Float(f) => ValueRef::Real(*f),
         Value::Text(s) => ValueRef::Text(s.as_bytes()),
         Value::Blob(b) => ValueRef::Blob(b.as_slice()),
+        Value::Bool(b) => ValueRef::Integer(i64::from(*b != 0)),
     })
-}
-
-fn read(value: ValueRef<'_>) -> Value {
-    match value {
-        ValueRef::Null => Value::Null,
-        ValueRef::Integer(n) => Value::Int(n),
-        ValueRef::Real(f) => Value::Float(f),
-        ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into_owned()),
-        ValueRef::Blob(b) => Value::Blob(Bytes::from(b.to_vec())),
-    }
 }
 
 /// Whether `sql` starts with `INSERT` or `REPLACE`, after spaces and
@@ -690,15 +819,17 @@ fn run_prepared(
     }
     let columns: Vec<String> = statement.column_names().map(String::from).collect();
     let width = columns.len();
-    let mut rows = Vec::new();
+    let mut rows = Rows {
+        width,
+        ..Rows::default()
+    };
     {
         let mut found = statement.raw_query();
         while let Some(row) = found.next().map_err(failure)? {
-            let mut values = Vec::with_capacity(width);
             for i in 0..width {
-                values.push(read(row.get_ref(i).map_err(failure)?));
+                rows.add(row.get_ref(i).map_err(failure)?);
             }
-            rows.push(values);
+            rows.count += 1;
         }
     }
     let changed = if statement.readonly() {
@@ -931,6 +1062,22 @@ pub fn sqlite_close(db: &Database) -> i64 {
 mod tests {
     use super::*;
 
+    impl Rows {
+        fn list(&self) -> Vec<Vec<Value>> {
+            let mut rows: Vec<Vec<Value>> = (0..self.count).map(|_| Vec::new()).collect();
+            self.each(|i, _, cell, bytes| {
+                rows[i].push(match cell {
+                    Part::Null => Value::Null,
+                    Part::Int(n) => Value::Int(*n),
+                    Part::Float(f) => Value::Float(*f),
+                    Part::Text(_) => Value::Text(lossy(bytes).into_owned()),
+                    Part::Blob(_) => Value::Blob(Bytes::from(bytes.to_vec())),
+                })
+            });
+            rows
+        }
+    }
+
     fn path(url: &str) -> String {
         path_of(url).unwrap_or_else(|f| panic!("{}", f.message))
     }
@@ -960,7 +1107,7 @@ mod tests {
             ran(insert, vec![Value::Int(id), Value::Int(n)]);
         }
         // The second run must not keep the first run's bound id.
-        let rows = |id: i64| ran(select, vec![Value::Int(id)]).rows;
+        let rows = |id: i64| ran(select, vec![Value::Int(id)]).rows.list();
         assert!(matches!(rows(1).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(10)])));
         assert!(matches!(rows(2).as_slice(), [row] if matches!(row.as_slice(), [Value::Int(20)])));
         assert!(rows(3).is_empty());
@@ -984,7 +1131,7 @@ mod tests {
         assert_eq!(missing.as_deref(), Some("SQLITE_CONSTRAINT_FOREIGNKEY"));
         ok("delete from a where id = 1");
         let left = ran("select count(*) from b").unwrap_or_else(|f| panic!("{}", f.message));
-        assert!(matches!(left.rows[0].as_slice(), [Value::Int(0)]));
+        assert!(matches!(left.rows.list()[0].as_slice(), [Value::Int(0)]));
     }
 
     #[test]
@@ -1009,7 +1156,7 @@ mod tests {
         sqlite_tx_execute_multiple(&tx, rebuild.into()).unwrap_or_else(|f| panic!("{}", f.message));
         sqlite_finish(&tx, 1).unwrap_or_else(|f| panic!("{}", f.message));
         let left = ran("select count(*) from b").unwrap_or_else(|f| panic!("{}", f.message));
-        assert!(matches!(left.rows[0].as_slice(), [Value::Int(1)]));
+        assert!(matches!(left.rows.list()[0].as_slice(), [Value::Int(1)]));
         // A reference left without its row: nothing is kept.
         let tx = sqlite_begin_migration(&db).unwrap_or_else(|f| panic!("{}", f.message));
         sqlite_tx_execute_multiple(&tx, "delete from a".into())
@@ -1023,7 +1170,7 @@ mod tests {
             ))
         );
         let kept = ran("select count(*) from a").unwrap_or_else(|f| panic!("{}", f.message));
-        assert!(matches!(kept.rows[0].as_slice(), [Value::Int(1)]));
+        assert!(matches!(kept.rows.list()[0].as_slice(), [Value::Int(1)]));
         // On again for the next statement on that connection.
         let missing = ran("insert into b values (2, 9)").err().map(|f| f.code);
         assert_eq!(missing.as_deref(), Some("SQLITE_CONSTRAINT_FOREIGNKEY"));
@@ -1066,7 +1213,7 @@ mod tests {
         fn ran(&self, sql: &str) -> Option<i64> {
             let answer = sqlite_execute(&self.0, sql.into(), vec![], vec![], vec![])
                 .unwrap_or_else(|f| panic!("{sql}: {} {}", f.code, f.message));
-            match answer.rows.first().map(|row| row.as_slice()) {
+            match answer.rows.list().first().map(|row| row.as_slice()) {
                 Some([Value::Int(n)]) => Some(*n),
                 _ => None,
             }

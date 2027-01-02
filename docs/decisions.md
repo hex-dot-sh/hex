@@ -215,6 +215,7 @@ Masih di sini (2026-11-14):
 | D522 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | `hex check`: cek tipe tanpa build, yang memeriksa ulang hanya file yang berubah |
 | D523 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | array record datar untuk record berisi skalar (melaksanakan D364, mengganti D280) |
 | D524 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | server HTTP: satu panggilan baca per permintaan |
+| D525 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | SQLite: semua tulis lewat satu koneksi, dan baris langsung menjadi nilai Hex |
 
 ---
 
@@ -13537,5 +13538,28 @@ dijawab D377 (`0.1.0-pre.1`).
   tanpa TLS, dan tidak di Windows. Header `date` ditulis sekali per detik.
 - **Belum:** io\_uring dan satu reactor per core, yang ada di rencana
   performa. Itu perombakan scheduler.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera
+
+## [2027-01-02] D525. SQLite: semua tulis lewat satu koneksi
+- **Konteks:** tulis sudah bergiliran, tetapi masing-masing di koneksi yang
+  terakhir dipakai thread-nya. Akibatnya cache halaman koneksi lain selalu
+  terbuang, dan `PRAGMA` yang dijalankan program hanya berlaku untuk satu
+  dari delapan koneksi. Membaca baris membuat setiap nilai dua kali.
+- **Yang dibuat:** tulis mengambil giliran dulu, baru koneksi, dan memakai
+  koneksi pertama selama koneksi itu bebas. Bacaan menghindarinya selama ada
+  yang menulis. Kalau sebuah bacaan lama sedang memakainya, tulis berjalan di
+  koneksi lain. Transaksi yang dimulai sendiri dengan `BEGIN` tetap di
+  koneksinya. Baris ditulis runtime langsung sebagai `Sql.value`, dan kolom
+  dicari di urutan field-nya dulu.
+- **Pertanyaan:** perlukah cara resmi mengatur `PRAGMA` untuk semua koneksi?
+  Sekarang `PRAGMA synchronous` sampai ke hampir semua tulis, tetapi tidak
+  dijamin, dan `PRAGMA` untuk bacaan (seperti `cache_size`) hanya sampai ke
+  satu koneksi.
+  - A. Parameter di URL: `sqlite:app.db?synchronous=normal`.
+  - B. Argumen `Sqlite.connect(url, ~setup="PRAGMA ...")`, dijalankan di
+    setiap koneksi baru.
+  - C. Biarkan.
+  - **Usulan:** B, karena tidak perlu daftar setelan yang dikenal.
 - **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
   Damaera

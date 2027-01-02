@@ -590,14 +590,36 @@ switch named {
 */
 pub let rows: resultSet => result<array<'a>, sqlError>
 
+// Ends the columns `rowsWith` hands a reader when no two have the same
+// name, so that a name found where it is expected is the right one. No
+// column of a database has this name.
+let allDistinct = "\u{0}"
+
+let distinct = (columns: array<string>): bool => {
+  for i in 1 to Array.length(columns) - 1 {
+    for j in 0 to i - 1 {
+      if columns->Array.unsafeGet(i) == columns->Array.unsafeGet(j) {
+        return false
+      }
+    }
+  }
+  true
+}
+
 // What `@deriving(Sql)` compiles to (T132): `Sql.rows` hands each row to
 // the type's reader.
 pub(package) let rowsWith = (
   rs: resultSet,
   read: (array<string>, array<value>) => result<'a, sqlError>,
 ): result<array<'a>, sqlError> => {
+  // For one row, looking for the names costs as much as comparing them.
+  let columns = if Array.length(rs.rows) > 1 && distinct(rs.columns) {
+    rs.columns->Array.concat([allDistinct])
+  } else {
+    rs.columns
+  }
   let mut out = []
-  for row in rs.rows { out->Array.push(try read(rs.columns, row)) }
+  for row in rs.rows { out->Array.push(try read(columns, row)) }
   Ok(out)
 }
 
@@ -638,24 +660,37 @@ let mismatch = (column: string, wanted: string, got: value): sqlError => {
   Decode(`column ${column} holds ${kindOf(got)}, not ${wanted}${hint}`)
 }
 
+//
+// A statement mostly names its columns in the order of the fields, so the
+// field's own place is looked at first. `rowsWith` has made sure that no
+// earlier column has the name.
 pub(package) let cell = (
   columns: array<string>,
   row: array<value>,
   column: string,
-): result<value, sqlError> =>
+  place: int,
+): result<value, sqlError> => {
+  let last = Array.length(columns) - 1
+  if place < last
+    && place < Array.length(row)
+    && columns->Array.unsafeGet(last) == allDistinct
+    && columns->Array.unsafeGet(place) == column {
+    return Ok(row->Array.unsafeGet(place))
+  }
   switch columns->Array.indexOf(column) {
   | Some(i) =>
     switch row->Array.at(i) {
     | Some(v) => Ok(v)
     | None => Error(Decode(`the row has no value for column ${column}`))
     }
-  | None =>
+  | None => {
+    let named = columns->Array.filter(c => c != allDistinct)->Array.join(", ")
     Error(
-      Decode(
-        `the result has no column ${column}; its columns are ${columns->Array.join(", ")}`,
-      ),
+      Decode(`the result has no column ${column}; its columns are ${named}`),
     )
   }
+  }
+}
 
 pub(package) let intAt = (v: value, column: string): result<int, sqlError> =>
   switch v {
