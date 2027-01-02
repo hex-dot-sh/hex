@@ -210,6 +210,11 @@ Masih di sini (2026-11-14):
 | D404 | diputuskan dan dibuat | Damaera 2026-12-27: attestation GitHub menyertai SHA-256 arsip rilis, hanya untuk tag; workflow-nya sudah dibuat (REL9) |
 | D407 | diputuskan dan dibuat | Damaera 2026-12-28: runtime Windows ikut di setiap arsip rilis (REL14); target lain belum diputuskan |
 | D408 | diputuskan; skripnya dibuat, belum terbit | Damaera 2026-12-28: penerbit ekstensi VS Code `hex-dot-sh`; id `hex-dot-sh.hex-lang`, nama tampilan "Hex Language" (REL21) |
+| D520 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | JSON langsung antara teks dan record, dengan parser sendiri (mengganti D76) |
+| D521 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | alokator objek kecil sendiri, dan giliran task 5 ms |
+| D522 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | `hex check`: cek tipe tanpa build, yang memeriksa ulang hanya file yang berubah |
+| D523 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | array record datar untuk record berisi skalar (melaksanakan D364, mengganti D280) |
+| D524 | dibuat di branch `damaera/banding-blood`, menunggu persetujuan | server HTTP: satu panggilan baca per permintaan |
 
 ---
 
@@ -13437,3 +13442,100 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Yang perlu diingat:** kalau `ring` diganti `aws-lc-rs`, dukungan RSA 1024
   bit perlu dicek; `rsa_verifies_a_key_of_1024_bits` menjaganya.
 - **Status:** dibuat; digabung ke `main` lokal 2026-12-31, belum di-push.
+
+## [2027-01-02] D520. JSON langsung antara teks dan record (mengganti D76)
+- **Konteks:** perbandingan dengan Blood (`docs/bench/blood.md`): JSON ke
+  record dan kembali memakai 3,6 kali instruksi Blood. Setiap `decode`
+  membangun pohon `Json.t` dulu, dan setiap `encode` membuat teks untuk tiap
+  bagian lalu menyambungnya. Damaera meminta semua usulan dicoba
+  (2027-01-02).
+- **Opsi:** (a) tetap lewat pohon; (b) decoder turunan membaca teks langsung.
+- **Usulan dan yang dibuat:** (b).
+  - Runtime membaca teks menjadi rekaman datar, dengan parser sendiri; yang
+    diterima dan ditolak tetap sama, juga pesan errornya. Derive membaca
+    dari rekaman itu, dan pohon dibuat hanya kalau program memintanya.
+  - `encode` menulis ke satu teks.
+  - `sonic-rs` tinggal dipakai fuzzing (`hex test -fuzz`) dan test yang
+    membandingkan kedua parser. `zmij`, yang sudah ikut lewat `sonic-rs`,
+    menjadi dependency langsung.
+- **Nomor:** D503–D519 dikosongkan, karena branch lain sudah sampai D502.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera
+
+## [2027-01-02] D521. Alokator objek kecil sendiri, dan giliran task 5 ms
+- **Konteks:** seribu binary trees paralel memakai sekitar 800 MB, karena
+  semua task yang siap maju sedikit demi sedikit bersama dan semuanya
+  memegang pohonnya. Alokasi objek kecil lewat mimalloc adalah bagian
+  terbesar dari program berpohon.
+- **Yang dibuat:**
+  - Objek kecil Hex diambil dari petak per ukuran milik thread. Alokasi besar
+    dan alokasi Rust tetap lewat mimalloc.
+  - Task memegang worker paling sedikit 5 ms sebelum bergiliran; dulu
+    setiap 20 ribu langkah. Bahasa tidak menjanjikan angkanya.
+  - Fungsi yang tidak memanggil apa pun tidak lagi ikut menghitung giliran;
+    pemanggilnya dan loop-nya tetap menghitung.
+  - Satu worker mencari kerja 20 mikrodetik sebelum tidur. Selama ada yang
+    mencari, task baru tidak membangunkan worker lain lewat kernel; yang
+    menemukan task membangunkan worker berikutnya kalau masih ada antrean,
+    seperti Go dan tokio.
+  - Stack task yang selesai dikembalikan ke sistem hanya kalau task-nya
+    memakai lebih dari 64 KB teratas. Satu juta task kecil: CPU turun sekitar
+    tiga kali.
+- **Risiko:** task yang menghitung lama menahan task lain di worker yang sama
+  sekitar 5 ms.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera
+
+## [2027-01-02] D522. `hex check`
+- **Konteks:** Hex tidak punya perintah untuk memeriksa tanpa build. Blood
+  punya, dan selesai 0,04 detik sesudah satu baris berubah di proyek 127
+  ribu baris.
+- **Yang dibuat:** `hex check [-p <member>] [<file.hex>]`. Ia memeriksa semua
+  modul di `src/`, juga yang tidak dicapai `main`, dan paket pustaka. File
+  yang lolos dicatat di `target/cache/<paket>.check` sebagai hash isinya dan
+  hash bentuk luar program yang dilihatnya; pemeriksaan berikutnya hanya
+  melihat isi file yang berubah. File yang menanam file lain tidak pernah
+  dicatat lolos.
+- **Dicek dengan:** test di `crates/hex-cli/tests/check.rs`, dan lebih dari
+  900 perubahan acak pada contoh di repo yang hasilnya sama dengan
+  pemeriksaan penuh (skrip sementara, tidak disimpan).
+- **Belum:** `hex build` masih memeriksa semuanya, karena penurunan ke IR
+  membaca tipe semua ekspresi (D411 (b)). Menyamai Blood di sana berarti
+  merombak cara tipe disimpan.
+- **Pertanyaan:** apakah file test ikut diperiksa? Sekarang tidak; `hex test`
+  yang memeriksanya.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera
+
+## [2027-01-02] D523. Array record datar (melaksanakan D364, mengganti D280)
+- **Konteks:** D364 sudah menyetujui array datar untuk record berisi skalar
+  sesudah v0.1. Ini dikerjakan lebih awal untuk perbandingan dengan Blood.
+- **Yang dibuat:** record dengan satu sampai empat field yang semuanya angka,
+  `bool` atau `char` disimpan di dalam array. Record dari stdlib dan record
+  di jembatan Rust tetap berupa pointer. Program tidak melihat bedanya.
+  Di build release, isi closure disalin ke salinan fungsi yang dibuat
+  untuknya, supaya `sort` dan `map` tidak membuat objek per elemen.
+- **Ikut dibuat, untuk semua array:** LLVM diberi tahu bahwa menulis elemen
+  tidak mengubah panjang atau alamat data array (`!tbaa`), jadi keduanya
+  tidak dibaca ulang. Kapasitas dan pemilik bertukar tempat di objek array;
+  panjang dan alamat data tetap, karena `hex-ffi` yang sudah terbit
+  membacanya. Buffer yang akan langsung ditulis tidak diisi nol dulu.
+- **Harganya:** mengambil satu record utuh dari array membuat objek baru. Di
+  build debug, closure tidak disalin, jadi `map` lalu `filter` sekitar 20%
+  dan `sort` sekitar 35% lebih banyak instruksi daripada sebelumnya.
+- **Pertanyaan:** apakah harga di build debug itu diterima?
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera
+
+## [2027-01-02] D524. Server HTTP: satu panggilan baca per permintaan
+- **Konteks:** sekitar dua pertiga waktu satu permintaan ada di kernel. Setiap
+  permintaan membaca soket dua kali: sekali untuk isinya, sekali hanya untuk
+  tahu belum ada lagi.
+- **Yang dibuat:** sesudah satu baca yang tidak memenuhi buffer, server
+  menunggu kabar dari epoll atau kqueue dulu, seperti tokio. Penutupan yang
+  datang bersama data diingat, supaya tidak ditunggu. Hanya untuk HTTP/1.1
+  tanpa TLS, dan tidak di Windows. Header `date` ditulis sekali per detik.
+- **Belum:** io\_uring dan satu reactor per core, yang ada di rencana
+  performa. Itu perombakan scheduler.
+- **Status:** dibuat di branch `damaera/banding-blood`, menunggu persetujuan
+  Damaera

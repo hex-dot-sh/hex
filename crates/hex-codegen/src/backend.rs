@@ -1308,7 +1308,9 @@ impl Backend {
         if !runtime_called && function.checks_stack() {
             emit.stack_check(&mut b);
         }
-        if function.conv == Conv::Hex {
+        // One that calls nothing ends soon: what calls it, or its own
+        // loops, count for it.
+        if function.conv == Conv::Hex && function.checks_stack() {
             // The function owns the objects passed to it.
             let held: Vec<ClifValue> = function
                 .entry_cleanup

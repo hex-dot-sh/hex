@@ -715,6 +715,11 @@ struct Conn {
     registration: Registration,
     /// Bytes read and not used yet.
     buf: Vec<u8>,
+    /// Whether the last read took all there was, so more is there only
+    /// after the reactor says so: most requests come whole in one read,
+    /// and another before each wait is a system call for nothing. Not for
+    /// TLS, which reads in its own pieces.
+    drained: bool,
     /// The TLS connection over `stream`, for HTTPS.
     tls: Option<Box<rustls::Connection>>,
     /// A WebSocket owns `stream`'s descriptor now (T214): it must not be
@@ -793,13 +798,20 @@ impl Conn {
             }
         }
         loop {
-            let read = with_read_buffer(|chunk| {
-                let read = (&*stream).read(chunk);
-                if let Ok(n) = read {
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-                read
-            });
+            let read = if std::mem::take(&mut self.drained) && !self.registration.closed() {
+                Err(io::ErrorKind::WouldBlock.into())
+            } else {
+                with_read_buffer(|chunk| {
+                    let read = (&*stream).read(chunk);
+                    if let Ok(n) = read {
+                        buf.extend_from_slice(&chunk[..n]);
+                        // Windows reports a socket by another mechanism,
+                        // which promises nothing after a short read.
+                        self.drained = n < chunk.len() && cfg!(not(windows));
+                    }
+                    read
+                })
+            };
             match read {
                 Ok(0) => return Err(Stop::Closed),
                 Ok(n) => return Ok(n),
@@ -943,6 +955,7 @@ fn connection(
         stream,
         registration,
         buf: Vec::new(),
+        drained: false,
         tls,
         taken: false,
     };
@@ -988,6 +1001,7 @@ fn connection(
                 buf,
                 tls,
                 taken: _,
+                drained: _,
             } = conn;
             if let Some(tls) = tls {
                 h2::serve(stream, registration, *tls, buf, state, limits, handler);
@@ -1179,20 +1193,29 @@ fn head_of(
     if !valid {
         return None;
     }
-    let mut out = format!("HTTP/1.1 {} {}\r\n", status, reason(status));
+    let mut out = String::with_capacity(256);
+    let mut put = |parts: &[&str]| parts.iter().for_each(|part| out.push_str(part));
+    let digits = [
+        b'0' + (status / 100) as u8,
+        b'0' + (status / 10 % 10) as u8,
+        b'0' + (status % 10) as u8,
+    ];
+    let code = std::str::from_utf8(&digits).expect("digits");
+    put(&["HTTP/1.1 ", code, " ", reason(status), "\r\n"]);
     for (name, value) in headers {
-        if !OWN.contains(&name.to_ascii_lowercase().as_str()) {
-            out.push_str(&format!("{name}: {value}\r\n"));
+        if !OWN.iter().any(|own| name.eq_ignore_ascii_case(own)) {
+            put(&[name, ": ", value, "\r\n"]);
         }
     }
-    out.push_str(&format!(
-        "date: {}\r\n",
-        crate::clock::http_date(crate::clock::hex_time_wall())
-    ));
+    crate::clock::with_http_date(crate::clock::hex_time_wall(), |date| {
+        put(&["date: ", date, "\r\n"])
+    });
     // RFC 9110 §8.6: no length on a 204 or 304, which have no body.
     if !bodiless(status) {
         match length {
-            Some(n) => out.push_str(&format!("content-length: {n}\r\n")),
+            Some(n) => {
+                put(&["content-length: ", &n.to_string(), "\r\n"]);
+            }
             None => out.push_str("transfer-encoding: chunked\r\n"),
         }
     }

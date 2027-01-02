@@ -12,6 +12,7 @@ use std::process::ExitCode;
 mod add;
 mod api;
 mod build;
+mod check;
 mod cli;
 mod db;
 mod dev;
@@ -45,6 +46,8 @@ Usage:
   hex add <host>/<path>[@<ref>]      Add a dependency from a git repository
   hex build [-p <member>] [--release] [--target t] [<file.hex>]
                                      Build a binary
+  hex check [-p <member>] [<file.hex>]
+                                     Find the errors without building
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex run [-p <member>] [<script>] [-- args...]
                                      Run a script of hex.toml, or list them
@@ -116,6 +119,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("init") => new::run_init(&args[1..]),
         Some("add") => add::run(&args[1..]),
         Some("build") => build::run(&args[1..]),
+        Some("check") => check::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some(dev::guard::COMMAND) => {
@@ -139,6 +143,7 @@ fn run(args: &[String]) -> ExitCode {
             Some("init") => cli::help(new::INIT_HELP),
             Some("add") => cli::help(add::HELP),
             Some("build") => cli::help(build::HELP),
+            Some("check") => cli::help(check::HELP),
             Some("dev") => cli::help(dev::HELP),
             Some("run") => cli::help(run::HELP),
             Some("test") => cli::help(test::HELP),

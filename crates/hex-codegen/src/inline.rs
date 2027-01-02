@@ -159,9 +159,9 @@ impl Specs {
     }
 
     /// Adds the copies to the program, in the order of their ids.
-    fn add(self, program: &mut Program) {
-        for spec in self.made {
-            let function = match spec {
+    fn add(self, program: &mut Program) -> Vec<Spec> {
+        for spec in &self.made {
+            let function = match *spec {
                 Spec::Code(code) => {
                     let mut copy = program.functions[code.0 as usize].clone();
                     copy.name = format!("{} (called by name)", copy.name);
@@ -183,6 +183,7 @@ impl Specs {
             };
             program.functions.push(function);
         }
+        self.made
     }
 }
 
@@ -260,51 +261,110 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         if function.conv != Conv::Hex || uncounted.contains(&id) {
             continue;
         }
-        let mut cx = Cx {
-            program: &*program,
-            facts: &facts,
-            modes: &modes,
+        inline_in(
+            program,
+            &mut facts,
+            &modes,
             uncounted,
-            recursive: &recursive,
-            vars: function.vars.clone(),
-            labels: facts[id.0 as usize].labels,
-            sets: Vec::new(),
-            addrs: HashMap::new(),
-            known: HashMap::new(),
-            log: Vec::new(),
-            copied: HashMap::new(),
-            gone: HashSet::new(),
-            captured: HashMap::new(),
-            chain: vec![id],
-            room: GROWTH + facts[id.0 as usize].size,
-            grown: 0,
-            changed: false,
-            specs: &mut specs,
-        };
-        cx.sets = vec![0; cx.vars.len()];
-        for param in &function.params {
-            cx.sets[param.0 as usize] += 1;
-        }
-        each_stmt(&function.body, &mut |stmt| {
-            if let Stmt::Let(v, _) | Stmt::Assign(v, _) = stmt {
-                cx.sets[v.0 as usize] += 1;
-            }
-        });
-        let mut body = cx.block(function.body.clone());
-        if !cx.changed {
-            continue;
-        }
-        let (mut vars, gone) = (cx.vars, cx.gone);
-        sweep(&mut body, &function.params, vars.len(), &gone);
-        unbox(&mut body, &mut vars);
-        let function = &mut program.functions[id.0 as usize];
-        function.vars = vars;
-        function.body = body;
-        let called = std::mem::take(&mut facts[id.0 as usize].called);
-        facts[id.0 as usize] = Facts::of(id, function);
-        facts[id.0 as usize].called = called;
+            &recursive,
+            Some(&mut specs),
+            id,
+            None,
+        );
     }
-    specs.add(program);
+    // The code of a closure is put in the copies made for it too, when it
+    // is small: a comparison of `toSorted` is most of what it does.
+    let mut recursive = recursive;
+    let first = program.functions.len();
+    let made = specs.add(program);
+    let mut modes = modes;
+    for (i, spec) in made.iter().enumerate() {
+        let of = match spec {
+            Spec::Code(of) | Spec::Caller { function: of, .. } => *of,
+        };
+        let id = FuncId((first + i) as u32);
+        facts.push(Facts::of(id, &program.functions[id.0 as usize]));
+        recursive.push(recursive[of.0 as usize]);
+        modes.copy(of);
+    }
+    for (i, spec) in made.iter().enumerate() {
+        if let Spec::Caller { code, .. } = spec {
+            let id = FuncId((first + i) as u32);
+            if facts[id.0 as usize].own_frame {
+                continue;
+            }
+            inline_in(
+                program,
+                &mut facts,
+                &modes,
+                uncounted,
+                &recursive,
+                None,
+                id,
+                Some(*code),
+            );
+        }
+    }
+}
+
+/// Replaces calls in the function `id` (see [`inline`]): with `named`, only
+/// those of that function, the code of a closure.
+#[allow(clippy::too_many_arguments)]
+fn inline_in(
+    program: &mut Program,
+    facts: &mut [Facts],
+    modes: &Modes,
+    uncounted: &HashSet<FuncId>,
+    recursive: &[bool],
+    specs: Option<&mut Specs>,
+    id: FuncId,
+    named: Option<FuncId>,
+) {
+    let function = &program.functions[id.0 as usize];
+    let mut cx = Cx {
+        program: &*program,
+        facts: &*facts,
+        modes,
+        uncounted,
+        recursive,
+        vars: function.vars.clone(),
+        labels: facts[id.0 as usize].labels,
+        sets: Vec::new(),
+        addrs: HashMap::new(),
+        known: HashMap::new(),
+        log: Vec::new(),
+        copied: HashMap::new(),
+        gone: HashSet::new(),
+        captured: HashMap::new(),
+        chain: vec![id],
+        room: GROWTH + facts[id.0 as usize].size,
+        grown: 0,
+        changed: false,
+        specs,
+        named,
+    };
+    cx.sets = vec![0; cx.vars.len()];
+    for param in &function.params {
+        cx.sets[param.0 as usize] += 1;
+    }
+    each_stmt(&function.body, &mut |stmt| {
+        if let Stmt::Let(v, _) | Stmt::Assign(v, _) = stmt {
+            cx.sets[v.0 as usize] += 1;
+        }
+    });
+    let mut body = cx.block(function.body.clone());
+    if !cx.changed {
+        return;
+    }
+    let (mut vars, gone) = (cx.vars, cx.gone);
+    sweep(&mut body, &function.params, vars.len(), &gone);
+    unbox(&mut body, &mut vars);
+    let function = &mut program.functions[id.0 as usize];
+    function.vars = vars;
+    function.body = body;
+    let called = std::mem::take(&mut facts[id.0 as usize].called);
+    facts[id.0 as usize] = Facts::of(id, function);
+    facts[id.0 as usize].called = called;
 }
 
 /// What the pass knows of a function before it looks at a call to it.
@@ -547,7 +607,10 @@ struct Cx<'a> {
     grown: usize,
     changed: bool,
     /// The copies of functions made for the closures given to them.
-    specs: &'a mut Specs,
+    /// `None` in one of them, where nothing but `named` is looked at.
+    specs: Option<&'a mut Specs>,
+    /// The only function whose calls are replaced, if any.
+    named: Option<FuncId>,
 }
 
 impl Cx<'_> {
@@ -758,8 +821,9 @@ impl Cx<'_> {
                 && calls_closure(&function.body, function.params[i]);
             wanted.then_some((i, known.code))
         })?;
+        let specs = self.specs.as_mut()?;
         self.changed = true;
-        Some(self.specs.caller(callee, index, code))
+        Some(specs.caller(callee, index, code))
     }
 
     /// Whether a call to `callee` with `args` is to be replaced.
@@ -770,6 +834,9 @@ impl Cx<'_> {
         let facts = &self.facts[callee.0 as usize];
         if self.recursive[callee.0 as usize] || facts.calls_itself || facts.own_frame {
             return false;
+        }
+        if let Some(named) = self.named {
+            return callee == named && self.fits(callee, CODE);
         }
         let given = (args.iter().zip(&facts.called))
             .any(|(arg, called)| *called && self.known.contains_key(arg));
@@ -807,7 +874,10 @@ impl Cx<'_> {
             let is_obj = function.vars[param.0 as usize] == Ty::Obj;
             // An object the body never reads is bound all the same: the
             // call was a use of it, and it is released here, not before.
-            let lent = !is_obj || (facts.read[i] && !self.modes.owns(callee, i));
+            // The closure of a copy made for it, which the copy itself was
+            // given, is there for as long as the copy runs.
+            let closure = i == 0 && self.named == Some(callee);
+            let lent = !is_obj || closure || (facts.read[i] && !self.modes.owns(callee, i));
             if lent && !facts.assigned[i] {
                 // Only read: the caller's variable itself.
                 map[param.0 as usize] = *arg;

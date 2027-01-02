@@ -587,7 +587,7 @@ fn compile_file(
 /// The folder whose `target/` holds the cache of the program at `path`:
 /// the package's directory, as its program is `src/main.hex` there, or the
 /// file's; the workspace's root for a member of one (T188).
-fn cache_root(path: &Path, name: Option<&str>) -> PathBuf {
+pub(crate) fn cache_root(path: &Path, name: Option<&str>) -> PathBuf {
     if let (Some(shared), Some(_)) = (shared_root(), name) {
         return shared;
     }

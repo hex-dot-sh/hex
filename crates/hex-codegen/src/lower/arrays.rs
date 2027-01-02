@@ -3,7 +3,7 @@
 //! other functions that change an array in place).
 //!
 //! An array is an object pointing to its elements, each stored at its
-//! natural size; `[x, ...rest]` takes `rest` as a slice of the same buffer
+//! natural size (see [`super::flat`]); `[x, ...rest]` takes `rest` as a slice of the same buffer
 //! (see `hex-runtime`'s `array` module). Changing an array goes through a
 //! place (see `Builder::assign`), which copies it first unless it owns its
 //! buffer and nothing else refers to it.
@@ -13,6 +13,7 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{TyCon, Type};
 
+use super::flat::Element;
 use super::{Builder, Lowerer};
 use crate::backend::element_size;
 use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Table, TableId, Ty, Value, VarId};
@@ -46,7 +47,8 @@ impl Builder<'_, '_> {
     pub(super) fn array(&mut self, expr: &Expr, elements: &[Expr]) -> VarId {
         let ty = self.type_at(expr.span);
         let element = self.cx.element_type(&ty).unwrap_or(Type::Error);
-        let stored = self.cx.ty(&element, expr.span);
+        let kept = self.cx.element(&element, expr.span);
+        let stored = kept.stored;
         // A long literal does not make all its elements before the array,
         // which would keep as many variables live at once, each statement
         // of it as long as the literal to count, and each that can panic
@@ -56,25 +58,21 @@ impl Builder<'_, '_> {
                 return array;
             }
             return if elements.iter().all(is_constant) {
-                self.array_of_constants(elements, stored)
+                self.array_of_constants(elements, &kept)
             } else {
-                self.array_one_by_one(elements, stored)
+                self.array_one_by_one(elements, &kept)
             };
         }
         let values: Vec<VarId> = elements.iter().map(|e| self.expr(e)).collect();
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
-        let size = element_size(stored);
-        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
-        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let (size, objects) = self.element_layout(&kept);
         let array = self.let_(
             Ty::Obj,
             Value::Runtime("hex_array_new", vec![len, size, objects]),
         );
-        if stored != Ty::Unit {
-            for (i, value) in values.into_iter().enumerate() {
-                let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
-                self.push(Stmt::StoreElement(array, index, value));
-            }
+        for (i, value) in values.into_iter().enumerate() {
+            let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
+            self.store_element(array, index, &kept, value);
         }
         array
     }
@@ -133,11 +131,9 @@ impl Builder<'_, '_> {
     /// element made where it is stored. They change nothing and read
     /// nothing, so when each is made cannot be seen; see
     /// [`Builder::array`].
-    fn array_of_constants(&mut self, elements: &[Expr], stored: Ty) -> VarId {
+    fn array_of_constants(&mut self, elements: &[Expr], kept: &Element) -> VarId {
         let len = self.let_(U64, Value::Const(Const::Int(elements.len() as i128)));
-        let size = element_size(stored);
-        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
-        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let (size, objects) = self.element_layout(kept);
         let array = self.let_(
             Ty::Obj,
             Value::Runtime("hex_array_new", vec![len, size, objects]),
@@ -145,7 +141,7 @@ impl Builder<'_, '_> {
         for (i, element) in elements.iter().enumerate() {
             let value = self.expr(element);
             let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
-            self.push(Stmt::StoreElement(array, index, value));
+            self.store_element(array, index, kept, value);
         }
         array
     }
@@ -154,11 +150,9 @@ impl Builder<'_, '_> {
     /// the array first, empty with room for all, then each element pushed
     /// as soon as it is made. If one panics, the array that is half made
     /// is released with the elements it has; see [`Builder::array`].
-    fn array_one_by_one(&mut self, elements: &[Expr], stored: Ty) -> VarId {
+    fn array_one_by_one(&mut self, elements: &[Expr], kept: &Element) -> VarId {
         let cap = self.let_(I64, Value::Const(Const::Int(elements.len() as i128)));
-        let size = element_size(stored);
-        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
-        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let (size, objects) = self.element_layout(kept);
         let array = self.let_(
             Ty::Obj,
             Value::Runtime("hex_array_with_capacity", vec![cap, size, objects]),
@@ -166,7 +160,7 @@ impl Builder<'_, '_> {
         for element in elements {
             let value = self.expr(element);
             let slot = self.let_(I64, Value::Runtime("hex_array_push_slot", vec![array]));
-            self.push(Stmt::StoreElement(array, slot, value));
+            self.store_element(array, slot, kept, value);
         }
         array
     }
@@ -198,7 +192,7 @@ impl Builder<'_, '_> {
         let stored = self.ty_at(expr.span);
         let array_ty = self.type_at(value.span);
         let element_ty = self.cx.element_type(&array_ty).unwrap_or(Type::Error);
-        let element_stored = self.cx.ty(&element_ty, expr.span);
+        let kept = self.cx.element(&element_ty, expr.span);
         let len = self.let_(U64, Value::Length(array));
         // A negative index is a large unsigned one, so one test covers both
         // ends. Outside, the result is `None` and the element is not read.
@@ -206,7 +200,7 @@ impl Builder<'_, '_> {
         let inside = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, unsigned, len));
         let result = self.var(stored);
         let (then, _) = self.nested(|s| {
-            let element = s.let_(element_stored, Value::Element(array, index));
+            let element = s.element(array, index, &kept);
             let some = s.some_of(&option, element, expr.span);
             s.push(Stmt::Assign(result, some));
         });
@@ -285,7 +279,7 @@ impl Builder<'_, '_> {
         let i = self.var(I64);
         let zero = self.let_(I64, Value::Const(Const::Int(0)));
         self.push(Stmt::Assign(i, zero));
-        let stored = self.cx.ty(&element, items.span);
+        let kept = self.cx.element(&element, items.span);
         let at = self.cx.loc(pattern.span);
         // The indexes from 0 to the last, when there is one.
         let any = self.let_(Ty::Bool, Value::Compare(CmpOp::Gt, len, zero));
@@ -293,7 +287,7 @@ impl Builder<'_, '_> {
             let one = s.let_(I64, Value::Const(Const::Int(1)));
             let last = s.let_(I64, Value::Arith(ArithOp::WrappingSub, len, one, at));
             s.rounds(i, last, false, at, |s| {
-                let item = s.let_(stored, Value::Element(array, i));
+                let item = s.element(array, i, &kept);
                 s.bind_pattern(pattern, item, &element);
                 s.expr(body);
             });
@@ -384,13 +378,12 @@ impl Builder<'_, '_> {
     /// one more element (D9).
     pub(super) fn push_element(&mut self, place: &Expr, value: &Expr) -> VarId {
         let site = self.place(place);
+        let kept = self.element_of(place);
         let value = self.expr(value);
         self.modify(place, site, &mut |s, array, _| {
             s.make_array_unique(array);
             let index = s.let_(I64, Value::Runtime("hex_array_push_slot", vec![array]));
-            if s.vars[value.0 as usize] != Ty::Unit {
-                s.push(Stmt::StoreElement(array, index, value));
-            }
+            s.store_element(array, index, &kept, value);
         });
         self.unit()
     }
@@ -410,14 +403,13 @@ impl Builder<'_, '_> {
             ("shift", [place]) => self.take_element(place, false, ret, span),
             ("unshift", [place, value]) => {
                 let site = self.place(place);
+                let kept = self.element_of(place);
                 let value = self.expr(value);
                 self.modify(place, site, &mut |s, array, _| {
                     s.make_array_unique(array);
                     let slot = Value::Runtime("hex_array_unshift_slot", vec![array]);
                     let index = s.let_(I64, slot);
-                    if s.vars[value.0 as usize] != Ty::Unit {
-                        s.push(Stmt::StoreElement(array, index, value));
-                    }
+                    s.store_element(array, index, &kept, value);
                 });
                 self.unit()
             }

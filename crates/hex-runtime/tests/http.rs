@@ -141,6 +141,39 @@ fn keep_alive_and_pipelining() {
     });
 }
 
+/// After a read that took all there was, the server waits for the reactor
+/// before it reads again: what comes with that read, right after it or in
+/// pieces must still be seen, and so must the end.
+#[test]
+fn no_byte_and_no_end_is_missed_after_a_short_read() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    serve(Limits::default(), echo(seen), |port| {
+        let started = Instant::now();
+        for round in 0..300 {
+            let mut stream = connect(port);
+            stream.write_all(GET).unwrap();
+            if round % 2 == 0 {
+                // The end comes with the request, or just after it.
+                stream.shutdown(Half::Write).unwrap();
+            }
+            assert_eq!(answer(&mut stream).1, "GET /a");
+            if round % 2 == 1 {
+                let cut = 1 + round % (GET.len() - 1);
+                stream.write_all(&GET[..cut]).unwrap();
+                if round % 3 == 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                stream.write_all(&GET[cut..]).unwrap();
+                assert_eq!(answer(&mut stream).1, "GET /a");
+                stream.shutdown(Half::Write).unwrap();
+            }
+            assert!(closed(&mut stream));
+        }
+        // A missed end would wait for the idle time, 60 seconds each.
+        assert!(started.elapsed() < Duration::from_secs(30));
+    });
+}
+
 #[test]
 fn bodies_by_length_chunked_and_after_100_continue() {
     let seen = Arc::new(AtomicUsize::new(0));

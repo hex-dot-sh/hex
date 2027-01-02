@@ -37,6 +37,7 @@ mod derive;
 mod errors;
 mod fields;
 mod flags;
+mod flat;
 mod fuzz;
 mod intrinsics;
 mod json;
@@ -211,6 +212,7 @@ impl Lowerer<'_> {
             counting: plan.counting(),
         });
         if self.inline {
+            crate::json::write_through(&mut program, &self.uncounted);
             if program.cover.is_none() {
                 crate::once::hoist(&mut program, &self.uncounted);
             }
@@ -925,7 +927,7 @@ enum Step {
     Field(Option<u32>, Ty),
     /// An element of an array: the index, where the indexing is written,
     /// and how the element is stored.
-    Index(VarId, Span, Ty),
+    Index(VarId, Span, flat::Element),
 }
 
 /// What a slot holds while its object is taken out to be changed: the
@@ -1576,6 +1578,20 @@ impl<'a, 'b> Builder<'a, 'b> {
             return self.push(Stmt::Assign(root, value));
         };
         self.check_place(root, &steps, Some(&last));
+        // `xs[i].f = v` of a record stored flat writes the field where it
+        // is.
+        if let (Step::Field(Some(slot), _), Some((Step::Index(index, _, element), _))) =
+            (&last, steps.last())
+        {
+            if element.flat.is_some() {
+                let (slot, index, element) = (*slot, *index, element.clone());
+                let (_, array_ty) = steps.pop().expect("an index");
+                let (array, taken) = self.take_all(root, steps);
+                self.make_unique(array, &array_ty);
+                self.store_part(array, index, &element, slot, value);
+                return self.put_back(array, taken);
+            }
+        }
         let (object, taken) = self.take_all(root, steps);
         self.make_unique(object, &ty);
         match last {
@@ -1587,13 +1603,11 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.push(Stmt::Store(object, slot, value));
             }
             Step::Field(None, _) => {}
-            Step::Index(index, _, stored) => {
-                if stored == Ty::Obj {
+            Step::Index(index, _, element) => {
+                if element.is_object() {
                     self.push(Stmt::DecElement(object, index));
                 }
-                if stored != Ty::Unit {
-                    self.push(Stmt::StoreElement(object, index, value));
-                }
+                self.store_element(object, index, &element, value);
             }
         }
         self.put_back(object, taken);
@@ -1624,10 +1638,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     object = self.let_(*stored, Value::Field(object, *slot));
                 }
                 Step::Field(None, _) => return,
-                Step::Index(index, span, stored) => {
+                Step::Index(index, span, element) => {
                     self.check_bounds(object, *index, *span);
+                    // No array is under a record stored flat.
+                    if element.flat.is_some() {
+                        return;
+                    }
                     if more {
-                        object = self.let_(*stored, Value::Element(object, *index));
+                        object = self.element(object, *index, element);
                     }
                 }
             }
@@ -1691,8 +1709,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 ExprKind::Index { value, index } => {
                     let ty = self.type_at(value.span);
                     let index = self.expr(index);
-                    let stored = self.ty_at(part.span);
-                    (Step::Index(index, part.span, stored), ty)
+                    let element = self.type_at(part.span);
+                    let element = self.cx.element(&element, part.span);
+                    (Step::Index(index, part.span, element), ty)
                 }
                 _ => unreachable!("only fields and indexes are collected"),
             };
@@ -1729,10 +1748,14 @@ impl<'a, 'b> Builder<'a, 'b> {
                     part
                 }
                 Step::Field(None, _) => self.unit(),
-                Step::Index(index, _, stored) => {
-                    let part = self.let_(stored, Value::Element(object, index));
-                    self.push(Stmt::DecElement(object, index));
-                    if stored == Ty::Obj {
+                Step::Index(index, _, ref element) => {
+                    let part = self.element(object, index, element);
+                    // A record stored flat is made here, so `object` holds
+                    // nothing of it.
+                    if element.flat.is_none() {
+                        self.push(Stmt::DecElement(object, index));
+                    }
+                    if element.is_object() {
                         let hole = self.let_(arrays::U64, Value::Const(Const::Int(HOLE)));
                         self.push(Stmt::StoreElement(object, index, hole));
                     }
@@ -1771,7 +1794,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                     self.push(Stmt::Store(parent, slot, object));
                 }
                 Step::Field(None, _) => {}
-                Step::Index(index, _, _) => self.push(Stmt::StoreElement(parent, index, object)),
+                Step::Index(index, _, element) => {
+                    self.store_element(parent, index, &element, object);
+                }
             }
             object = parent;
         }

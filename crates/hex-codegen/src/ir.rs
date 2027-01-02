@@ -168,6 +168,9 @@ impl Function {
     /// releasing an object, a panic) is the runtime's own, which the room
     /// a check leaves is for. Its frame is small when it has at most
     /// [`LEAF_VARS`] variables and keeps no object in it (T86).
+    ///
+    /// Such a function does not count against the task's budget as it
+    /// starts either.
     pub fn checks_stack(&self) -> bool {
         if self.conv != Conv::Hex || self.vars.len() > LEAF_VARS {
             return true;
@@ -591,6 +594,14 @@ pub const TAKES_OVER_FIRST: &[&str] = &[
     "hex_string_append_f32",
     "hex_string_append_bool",
     "hex_string_append_char",
+    "hex_json_append_key",
+    "hex_json_append_value",
+    "hex_json_append_int",
+    "hex_json_append_float",
+    "hex_json_append_bool",
+    "hex_json_append_string",
+    "hex_json_append_begin",
+    "hex_json_append_close",
 ];
 
 /// For a runtime function that borrows a string and gives a new one that

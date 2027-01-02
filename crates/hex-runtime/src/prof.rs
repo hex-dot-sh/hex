@@ -177,6 +177,8 @@ struct Weight {
 
 /// Starts profiling into `path`, from `HEX_PROF`.
 pub fn start(path: String) {
+    // Every allocation is a candidate for a sample.
+    crate::pool::make_plain();
     crate::unwind::load_code();
     let hz = hz_of(std::env::var("HEX_PROF_HZ").ok().as_deref());
     let profile = Profile {

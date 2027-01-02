@@ -263,6 +263,129 @@ pub(crate) unsafe fn append_bytes(a: *mut Header, text: &[u8]) -> *mut Header {
     object
 }
 
+/// Writes at the end of a string, in place where [`with_room`] allows:
+/// for what is written in many small pieces, such as JSON.
+pub(crate) struct Writer {
+    object: *mut Header,
+    len: usize,
+    /// The bytes of text its memory has room for.
+    room: usize,
+}
+
+impl Writer {
+    /// Goes on after the text of `a`.
+    ///
+    /// # Safety
+    ///
+    /// `a` must be a live string, handed over.
+    #[inline]
+    pub(crate) unsafe fn of(a: *mut Header) -> Writer {
+        if !is_inline(a) && count_word(a).load(Ordering::Acquire) == 1 {
+            return Writer {
+                object: a,
+                len: ((a as *const u8).add(HEADER_SIZE) as *const u64).read() as usize,
+                room: (size_of_object(a) as usize).max(STRING_DATA) - STRING_DATA,
+            };
+        }
+        let object = with_room(a, 32);
+        Writer {
+            object,
+            len: bytes(&object).len(),
+            room: size_of_object(object) as usize - STRING_DATA,
+        }
+    }
+
+    /// The last byte of the text.
+    #[inline]
+    pub(crate) fn last(&self) -> Option<u8> {
+        // SAFETY: the writer owns the string, which has `len` bytes.
+        (self.len > 0).then(|| unsafe {
+            (self.object as *const u8)
+                .add(STRING_DATA + self.len - 1)
+                .read()
+        })
+    }
+
+    #[inline]
+    pub(crate) fn write(&mut self, text: &[u8]) {
+        // SAFETY: the writer owns the string, and there is room.
+        unsafe {
+            if text.len() > self.room - self.len {
+                self.grow(text.len());
+            }
+            let at = (self.object as *mut u8).add(STRING_DATA + self.len);
+            copy_short(text, at);
+        }
+        self.len += text.len();
+    }
+
+    /// Writes `text` between quotes, with a `:` after it when it is a key.
+    /// Nothing in it may need escaping.
+    #[inline]
+    pub(crate) fn write_quoted(&mut self, text: &[u8], key: bool) {
+        // SAFETY: as in `write`.
+        unsafe {
+            if text.len() + 3 > self.room - self.len {
+                self.grow(text.len() + 3);
+            }
+            let at = (self.object as *mut u8).add(STRING_DATA + self.len);
+            at.write(b'"');
+            copy_short(text, at.add(1));
+            at.add(text.len() + 1).write(b'"');
+            at.add(text.len() + 2).write(b':');
+        }
+        self.len += text.len() + 2 + usize::from(key);
+    }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn grow(&mut self, extra: usize) {
+        self.end();
+        self.object = with_room(self.object, extra);
+        self.room = size_of_object(self.object) as usize - STRING_DATA;
+    }
+
+    unsafe fn end(&mut self) {
+        ((self.object as *mut u8).add(HEADER_SIZE) as *mut u64).write(self.len as u64);
+    }
+
+    /// The string, which the caller owns.
+    pub(crate) fn done(mut self) -> *mut Header {
+        // SAFETY: as above.
+        unsafe { self.end() };
+        self.object
+    }
+}
+
+/// Copies `text` to `to`; for a few bytes without a call.
+///
+/// # Safety
+///
+/// `to` must have room for them, outside `text`.
+#[inline(always)]
+unsafe fn copy_short(text: &[u8], to: *mut u8) {
+    let (from, n) = (text.as_ptr(), text.len());
+    // Two parts of one size, which overlap when `n` is less than both.
+    unsafe fn ends<T>(from: *const u8, to: *mut u8, n: usize) {
+        let last = n - size_of::<T>();
+        let (a, b) = (
+            (from as *const T).read_unaligned(),
+            (from.add(last) as *const T).read_unaligned(),
+        );
+        (to as *mut T).write_unaligned(a);
+        (to.add(last) as *mut T).write_unaligned(b);
+    }
+    match n {
+        0 => {}
+        1 => to.write(*from),
+        2..4 => ends::<u16>(from, to, n),
+        4..8 => ends::<u32>(from, to, n),
+        8..16 => ends::<u64>(from, to, n),
+        16..=32 => ends::<u128>(from, to, n),
+        _ => std::ptr::copy_nonoverlapping(from, to, n),
+    }
+}
+
 /// `a`, handed over, followed by the strings `parts`, which are borrowed
 /// and none of which is `a`.
 unsafe fn appended(a: *mut Header, parts: &[*const Header]) -> *mut Header {
@@ -379,16 +502,32 @@ pub unsafe extern "C" fn hex_string_reserve(a: *mut Header, room: u64) -> *mut H
     with_room(a, usize::try_from(room).unwrap_or(usize::MAX))
 }
 
+/// The numbers below 100, in two digits each.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut pairs = [[0; 2]; 100];
+    let mut i = 0;
+    while i < 100 {
+        pairs[i] = [b'0' + (i / 10) as u8, b'0' + (i % 10) as u8];
+        i += 1;
+    }
+    pairs
+};
+
 /// The decimal digits of `n`, with a `-` before them if `negative`.
 pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8] {
     let mut at = buffer.len();
-    loop {
+    while n >= 100 {
+        let pair = (n % 100) as usize;
+        n /= 100;
+        at -= 2;
+        buffer[at..at + 2].copy_from_slice(&PAIRS[pair]);
+    }
+    if n >= 10 {
+        at -= 2;
+        buffer[at..at + 2].copy_from_slice(&PAIRS[n as usize]);
+    } else {
         at -= 1;
-        buffer[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
+        buffer[at] = b'0' + n as u8;
     }
     if negative {
         at -= 1;
@@ -399,7 +538,34 @@ pub(crate) fn digits(mut n: u64, negative: bool, buffer: &mut [u8; 20]) -> &[u8]
 
 /// The text of a float as `Show` writes it (D6), without a string on the
 /// way for the usual lengths.
-pub(crate) fn with_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
+pub(crate) fn with_float_text<F, R>(x: F, then: impl FnOnce(&[u8]) -> R) -> R
+where
+    F: zmij::Float + std::fmt::Debug + Into<f64> + Copy,
+{
+    // Where `Debug` writes no exponent, `zmij` writes the same digits, and
+    // several times faster (`short_floats_are_written_as_debug_does`).
+    // It writes one for a large `f32` sooner.
+    let end = if size_of::<F>() == 4 { 1e7 } else { 1e16 };
+    let value: f64 = x.into();
+    if (1e-4..end).contains(&value.abs()) {
+        let mut buffer = zmij::Buffer::new();
+        let text = buffer.format_finite(x).as_bytes();
+        // A number just between two such texts, as 1138699350921950.25 is:
+        // `zmij` takes the even one, `Debug` the larger. Its last bit
+        // stands for one decimal more than the text has.
+        let bits = value.to_bits();
+        let mantissa = bits & ((1 << 52) - 1) | 1 << 52;
+        let last_bit = (bits >> 52 & 0x7FF) as i32 - 1075 + mantissa.trailing_zeros() as i32;
+        let point = text.iter().rposition(|&b| b == b'.').unwrap_or(text.len());
+        if -last_bit != (text.len() - point) as i32 {
+            return then(text);
+        }
+    }
+    long_float_text(x, then)
+}
+
+#[cold]
+fn long_float_text<R>(x: impl std::fmt::Debug, then: impl FnOnce(&[u8]) -> R) -> R {
     use std::fmt::Write;
     struct Short([u8; 40], usize);
     impl Write for Short {
@@ -914,6 +1080,46 @@ mod tests {
         let to = to.max(from);
         (text.is_char_boundary(from) && text.is_char_boundary(to))
             .then(|| text[from..to].to_string())
+    }
+
+    #[test]
+    fn short_floats_are_written_as_debug_does() {
+        let text = |x: f64| with_float_text(x, |t| String::from_utf8(t.to_vec()).unwrap());
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        for i in 0..1_000_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let x = match i % 5 {
+                // Any bits; a magnitude where no exponent is written; few
+                // decimals; few bits after the point, where two texts may be
+                // as near; and a whole number.
+                0 => f64::from_bits(seed),
+                1 => f64::from_bits(seed % (70 << 52) + (1005 << 52)),
+                2 => (seed % 1_000_000) as f64 / 1000.0,
+                3 => (seed >> 11) as f64 / (1_u64 << (seed % 60)) as f64,
+                _ => (seed >> (seed % 64)) as f64,
+            };
+            if x.is_finite() {
+                assert_eq!(text(x), format!("{x:?}"));
+                assert_eq!(text(-x), format!("{:?}", -x));
+            }
+            let x = f32::from_bits(seed as u32);
+            if x.is_finite() {
+                let short = with_float_text(x, |t| String::from_utf8(t.to_vec()).unwrap());
+                assert_eq!(short, format!("{x:?}"));
+            }
+        }
+        for x in [
+            0.0,
+            -0.0,
+            1e-4,
+            9.999999999999999e-5,
+            1e16,
+            9999999999999998.0,
+        ] {
+            assert_eq!(text(x), format!("{x:?}"));
+        }
     }
 
     #[test]

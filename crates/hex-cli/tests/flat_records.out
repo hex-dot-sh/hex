@@ -1,0 +1,39 @@
+[{id: 0, x: 0.0, ok: true, c: 'a'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 2, x: 1.0, ok: false, c: 'a'}, {id: 3, x: 1.5, ok: true, c: 'z'}, {id: 4, x: 2.0, ok: false, c: 'a'}, {id: 5, x: 2.5, ok: false, c: 'z'}, {id: 6, x: 3.0, ok: true, c: 'a'}, {id: 7, x: 3.5, ok: false, c: 'z'}, {id: 8, x: 4.0, ok: false, c: 'a'}, {id: 9, x: 4.5, ok: true, c: 'z'}]
+Some({id: 2, x: 1.0, ok: true, c: 'a'})
+Some({id: 2, x: 1.0, ok: false, c: 'a'})
+None
+false
+1
+true
+true
+37.5
+Some({id: 3, x: 1.5, ok: true, c: 'z'})
+Some({id: 9, x: 4.5, ok: true, c: 'z'})
+Some({id: 0, x: 0.0, ok: true, c: 'a'})
+[{id: 8, x: 4.0, ok: false, c: 'a'}, {id: 7, x: 3.5, ok: false, c: 'z'}, {id: 6, x: 3.0, ok: true, c: 'a'}, {id: 5, x: 2.5, ok: false, c: 'z'}, {id: 4, x: 2.0, ok: false, c: 'a'}, {id: 33, x: 16.5, ok: true, c: 'z'}, {id: 2, x: 1.0, ok: true, c: 'a'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 77, x: 38.5, ok: false, c: 'z'}]
+[{id: 77, x: 38.5, ok: false, c: 'z'}, {id: 33, x: 16.5, ok: true, c: 'z'}, {id: 8, x: 4.0, ok: false, c: 'a'}, {id: 7, x: 3.5, ok: false, c: 'z'}, {id: 6, x: 3.0, ok: true, c: 'a'}, {id: 5, x: 2.5, ok: false, c: 'z'}, {id: 4, x: 2.0, ok: false, c: 'a'}, {id: 2, x: 1.0, ok: true, c: 'a'}, {id: 1, x: 0.5, ok: false, c: 'z'}]
+[{id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}, {id: 1, x: 0.5, ok: false, c: 'z'}]
+[{id: 2, x: 1.0, ok: false, c: 'a'}, {id: 3, x: 1.5, ok: true, c: 'z'}, {id: 4, x: 2.0, ok: false, c: 'a'}]
+19
+{id: 0, x: 0.0, ok: true, c: 'a'} {id: 1, x: 0.5, ok: false, c: 'z'} [{id: 2, x: 1.0, ok: false, c: 'a'}, {id: 3, x: 1.5, ok: true, c: 'z'}, {id: 4, x: 2.0, ok: false, c: 'a'}, {id: 5, x: 2.5, ok: false, c: 'z'}, {id: 6, x: 3.0, ok: true, c: 'a'}, {id: 7, x: 3.5, ok: false, c: 'z'}, {id: 8, x: 4.0, ok: false, c: 'a'}, {id: 9, x: 4.5, ok: true, c: 'z'}]
+a
+z
+a
+z
+[{a: 1, b: 9, f: 3.5}, {a: 127, b: 65535, f: -0.25}]
+true
+true
+{name: "h", items: [{id: 1, x: 0.5, ok: false, c: 'z'}, {id: 2, x: 1.0, ok: true, c: 'a'}, {id: 5, x: 2.5, ok: false, c: 'z'}], ps: [{l: 1, r: 50}]}
+{name: "h", items: [{id: 1, x: 0.5, ok: false, c: 'z'}, {id: 2, x: 1.0, ok: false, c: 'a'}], ps: [{l: 1, r: 2}]}
+[[{id: 1, x: 0.5, ok: false, c: 'z'}, {id: 2, x: 1.0, ok: false, c: 'a'}, {id: 8, x: 4.0, ok: false, c: 'a'}], [{id: 3, x: 1.5, ok: false, c: 'z'}]]
+[[{id: 1, x: 0.5, ok: false, c: 'z'}, {id: 2, x: 1.0, ok: false, c: 'a'}], [{id: 3, x: 1.5, ok: true, c: 'z'}]]
+true
+false
+Map.fromEntries([({h: 1, m: 1}, {l: 1.0, r: 9.0}), ({h: 2, m: 2}, {l: 2.0, r: 0.5}), ({h: 3, m: 0}, {l: 3.0, r: 0.5}), ({h: 4, m: 1}, {l: 4.0, r: 0.5}), ({h: 5, m: 2}, {l: 5.0, r: 0.5}), ({h: 6, m: 0}, {l: 6.0, r: 0.5}), ({h: 0, m: 1}, {l: 7.0, r: 0.5}), ({h: 1, m: 2}, {l: 8.0, r: 0.5}), ({h: 2, m: 0}, {l: 9.0, r: 0.5}), ({h: 3, m: 1}, {l: 10.0, r: 0.5}), ({h: 4, m: 2}, {l: 11.0, r: 0.5}), ({h: 5, m: 0}, {l: 12.0, r: 0.5}), ({h: 6, m: 1}, {l: 13.0, r: 0.5}), ({h: 0, m: 2}, {l: 14.0, r: 0.5}), ({h: 1, m: 0}, {l: 15.0, r: 0.5}), ({h: 2, m: 1}, {l: 16.0, r: 0.5}), ({h: 3, m: 2}, {l: 17.0, r: 0.5}), ({h: 4, m: 0}, {l: 18.0, r: 0.5}), ({h: 5, m: 1}, {l: 19.0, r: 0.5}), ({h: 6, m: 2}, {l: 20.0, r: 0.5})])
+Some({l: 1.0, r: 9.0})
+Set.fromArray([{h: 1, m: 2}, {h: 2, m: 2}])
+544
+270
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+Some((1, {id: 1, x: 0.5, ok: false, c: 'z'}))
+false

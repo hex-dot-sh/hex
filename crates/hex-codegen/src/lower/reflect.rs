@@ -23,7 +23,6 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::{I64, U64};
 use super::{slots, Builder, Lowerer};
-use crate::backend::element_size;
 use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 
 const I32: Ty = Ty::Int {
@@ -224,19 +223,16 @@ impl Builder<'_, '_> {
 
     /// A new array of `element`s holding `values`.
     pub(super) fn array_of(&mut self, element: &Type, values: Vec<VarId>, at: Span) -> VarId {
-        let stored = self.cx.ty(element, at);
+        let kept = self.cx.element(element, at);
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
-        let size = self.let_(U64, Value::Const(Const::Int(element_size(stored).into())));
-        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let (size, objects) = self.element_layout(&kept);
         let array = self.let_(
             Ty::Obj,
             Value::Runtime("hex_array_new", vec![len, size, objects]),
         );
-        if stored != Ty::Unit {
-            for (i, value) in values.into_iter().enumerate() {
-                let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
-                self.push(Stmt::StoreElement(array, index, value));
-            }
+        for (i, value) in values.into_iter().enumerate() {
+            let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
+            self.store_element(array, index, &kept, value);
         }
         array
     }

@@ -33,6 +33,23 @@ type rec node =
   // the reader of `t` gives it as `Text`, so the runtime's printer never
   // sees it.
   | Unread(string)
+  // The text `toJson` wrote, from which `viewed` reads the value again. A
+  // `float` with no JSON form is one of the bytes 1 to 3 in it, so that
+  // it is read back as it was; `print` writes `null` for it.
+  | Written(string)
+  // An array or an object of a text that `parse` read: where it is in the
+  // document. Its items become nodes only when something asks for them.
+  | Read(document, int)
+
+// What `parse` read: a tape of two words for each value, and for each key
+// before its value, in the order of the text. The first word is the kind
+// of the value, as the constructors of `node` are numbered, and above the
+// lowest 4 bits the length of a string or the count of a container. The
+// second is the number, where the string starts in `text`, or where in the
+// tape the container ends. The strings that had an escape (bit 3 of the
+// kind) are behind the last value. The runtime writes it
+// (`crates/hex-runtime/src/json.rs`).
+and document = {tape: array<int>, text: string}
 
 /** A JSON value. Make one with `null`, `bool`, `int`, `float`, `string`, `array` and `object`, or read one with `parse`. */
 pub opaque type t = node
@@ -148,6 +165,10 @@ type problem = (int, string)
 
 let deepest = 128
 
+// The depth a `Written` starts at, which has no limit and may hold a
+// `float` with no JSON form.
+let trusted = -1000000000
+
 let isSpace = (c: char): bool => c == ' ' || c == '\n' || c == '\t' || codeOf(c) == 13
 
 let isDigit = (c: char): bool => c >= '0' && c <= '9'
@@ -164,7 +185,7 @@ let fromChars: (array<char>, int, int) => string
 
 let piece = (cs: array<char>, start: int, end: int): string => fromChars(cs, start, end)
 
-let ended = (cs: array<char>): problem => (Array.length(cs), "unexpected end of input")
+let cut = (cs: array<char>): problem => (Array.length(cs), "unexpected end of input")
 
 // `word` at `at`, giving `value`.
 let literal = (
@@ -183,7 +204,7 @@ let literal = (
 
 let digits = (cs: array<char>, at: int): result<int, problem> => {
   let n = Array.length(cs)
-  if at >= n { return Error(ended(cs)) }
+  if at >= n { return Error(cut(cs)) }
   if !isDigit(cs->Array.unsafeGet(at)) { return Error((at, "expected a digit")) }
   let mut i = at
   while i < n && isDigit(cs->Array.unsafeGet(i)) { i = i + 1 }
@@ -197,7 +218,7 @@ let number = (cs: array<char>, at: int): result<(node, int), problem> => {
   let n = Array.length(cs)
   let mut i = at
   if cs->Array.unsafeGet(i) == '-' { i = i + 1 }
-  if i >= n { return Error(ended(cs)) }
+  if i >= n { return Error(cut(cs)) }
   if cs->Array.unsafeGet(i) == '0' {
     i = i + 1
   } else {
@@ -243,7 +264,7 @@ let hexValue = (c: char): int => {
 
 // The four hex digits at `at`.
 let hex4 = (cs: array<char>, at: int): result<int, problem> => {
-  if at + 4 > Array.length(cs) { return Error(ended(cs)) }
+  if at + 4 > Array.length(cs) { return Error(cut(cs)) }
   let mut value = 0
   let mut i = at
   while i < at + 4 {
@@ -287,7 +308,7 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
       i = i + 1
       continue
     }
-    if i + 1 >= n { return Error(ended(cs)) }
+    if i + 1 >= n { return Error(cut(cs)) }
     let escape = cs->Array.unsafeGet(i + 1)
     if escape == 'u' {
       let (decoded, after) = try unicode(cs, i)
@@ -309,12 +330,12 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
     text->Array.push(plain)
     i = i + 2
   }
-  Error(ended(cs))
+  Error(cut(cs))
 }
 
 let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
   let i = skip(cs, at)
-  if i >= Array.length(cs) { return Error(ended(cs)) }
+  if i >= Array.length(cs) { return Error(cut(cs)) }
   let c = cs->Array.unsafeGet(i)
   if c == '{' || c == '[' {
     if depth >= deepest { return Error((i, "nested more than 128 levels deep")) }
@@ -330,6 +351,15 @@ let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), prob
     literal(cs, i, "null", Null)
   } else if c == '-' || isDigit(c) {
     number(cs, i)
+  } else if depth < 0 && codeOf(c) >= 1 && codeOf(c) <= 3 {
+    let x = if codeOf(c) == 1 {
+      Float.nan
+    } else if codeOf(c) == 2 {
+      Float.infinity
+    } else {
+      -Float.infinity
+    }
+    Ok((Number(x), i + 1))
   } else {
     Error((i, "expected value"))
   }
@@ -343,12 +373,12 @@ and list = (cs: array<char>, at: int, depth: int): result<(node, int), problem> 
     let (item, after) = try value(cs, i, depth)
     items->Array.push(item)
     i = skip(cs, after)
-    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if i >= Array.length(cs) { return Error(cut(cs)) }
     if cs->Array.unsafeGet(i) == ']' { return Ok((List(items), i + 1)) }
     if cs->Array.unsafeGet(i) != ',' { return Error((i, "expected `,` or `]`")) }
     i = i + 1
   }
-  Error(ended(cs))
+  Error(cut(cs))
 }
 
 // A key that appears twice keeps its first place and its last value (D48).
@@ -359,11 +389,11 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
   if i < Array.length(cs) && cs->Array.unsafeGet(i) == '}' { return Ok((Fields(members), i + 1)) }
   while true {
     i = skip(cs, i)
-    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if i >= Array.length(cs) { return Error(cut(cs)) }
     if cs->Array.unsafeGet(i) != '"' { return Error((i, "expected a string key")) }
     let (key, afterKey) = try quoted(cs, i + 1)
     i = skip(cs, afterKey)
-    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if i >= Array.length(cs) { return Error(cut(cs)) }
     if cs->Array.unsafeGet(i) != ':' { return Error((i, "expected `:`")) }
     let (item, after) = try value(cs, i + 1, depth)
     switch places->Map.get(key) {
@@ -374,15 +404,15 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
       }
     }
     i = skip(cs, after)
-    if i >= Array.length(cs) { return Error(ended(cs)) }
+    if i >= Array.length(cs) { return Error(cut(cs)) }
     if cs->Array.unsafeGet(i) == '}' { return Ok((Fields(members), i + 1)) }
     if cs->Array.unsafeGet(i) != ',' { return Error((i, "expected `,` or `}`")) }
     i = i + 1
   }
-  Error(ended(cs))
+  Error(cut(cs))
 }
 
-let document = (cs: array<char>): result<node, problem> => {
+let wholeText = (cs: array<char>): result<node, problem> => {
   let (json, after) = try value(cs, 0, 0)
   let end = skip(cs, after)
   if end < Array.length(cs) { return Error((end, "unexpected text after the value")) }
@@ -404,11 +434,113 @@ let located = (cs: array<char>, at: int, message: string): decodeError => {
   Syntax({line, column: at - start + 1, message})
 }
 
-// Parsing in the runtime (T97, D76), with `sonic-rs`; `parsed` tells
-// whether it read the text. When it did not, the parser above reads it
-// again, for the line, column and message of the error (D48).
-let parseFast: string => node
-let parsed: () => bool
+// Parsing in the runtime (D520): the tape of the `document`. An empty one is
+// a text it refuses, or one the parser above reads otherwise (a `-0`, a key
+// seen twice): that one reads it again, also for the line, column and
+// message of the error (D48).
+let parseFast: string => array<int>
+// Where a key of the object at a place of the tape is, or -1; it looks at
+// the second place first. The text is the document's.
+let placeIn: (array<int>, string, int, int, string) => int
+// The string at a place of the tape.
+let pieceOf: (array<int>, string, int) => string
+
+let wordAt = (document: document, at: int): int => document.tape->Array.unsafeGet(at)
+
+// The kind of the value at `at`, by its constructor's number.
+let kindAt = (document: document, at: int): int => Int.bitAnd(wordAt(document, at), 7)
+
+// The length of the string at `at`, or the count of the container.
+let sizeAt = (document: document, at: int): int => Int.shiftRight(wordAt(document, at), 4)
+
+// Where the value after the one at `at` is.
+let after = (document: document, at: int): int =>
+  if kindAt(document, at) == 5 || kindAt(document, at) == 6 {
+    wordAt(document, at + 1)
+  } else {
+    at + 2
+  }
+
+let stringAt = (document: document, at: int): string =>
+  pieceOf(document.tape, document.text, at)
+
+// A `float` and a `u64` are kept as their bits.
+let floatOfBits: int => float
+let unsignedOf: int => u64
+// An empty array with room for so many elements.
+let roomFor: int => array<'a>
+
+// The value at `at` as a node: a container is a `Read`.
+let nodeAt = (document: document, at: int): node => {
+  let value = wordAt(document, at + 1)
+  switch kindAt(document, at) {
+  | 0 => Null
+  | 1 => Boolean(value != 0)
+  | 2 => Integer(value)
+  | 3 => Number(floatOfBits(value))
+  | 4 => Text(stringAt(document, at))
+  | 7 => Unsigned(unsignedOf(value))
+  | _ => Read(document, at)
+  }
+}
+
+// The value of a text, or `None` when the runtime leaves it to `document`.
+let quick = (source: string): option<node> => {
+  let tape = parseFast(source)
+  if Array.length(tape) == 0 { return None }
+  Some(nodeAt({tape, text: source}, 0))
+}
+
+// A `Written` read again, so that a container is a `Read`, or a `List` or
+// `Fields` when only the parser above can read it: one with a `float` that
+// has no JSON form, or nested deeper than a text from outside may be.
+let viewed = (json: node): node =>
+  switch json {
+  | Written(text) =>
+    switch quick(text) {
+    | Some(read) => read
+    | None =>
+      switch value(text->String.chars, 0, trusted) {
+      | Ok((read, _)) => read
+      | Error(_) => panic("Json: a value that cannot be read again")
+      }
+    }
+  | other => other
+  }
+
+// `json` with its items as nodes: never a `Written` or a `Read`.
+let opened = (json: node): node =>
+  switch viewed(json) {
+  | Read(document, start) => {
+      let end = after(document, start)
+      let mut at = start + 2
+      if kindAt(document, start) == 5 {
+        let mut items = []
+        while at < end {
+          items->Array.push(nodeAt(document, at))
+          at = after(document, at)
+        }
+        List(items)
+      } else {
+        let mut members = []
+        while at < end {
+          members->Array.push((stringAt(document, at), nodeAt(document, at + 2)))
+          at = after(document, at + 2)
+        }
+        Fields(members)
+      }
+    }
+  | other => other
+  }
+
+// `json` with every value in it a node of its own, for comparing two and
+// for one that outlives the text it was read from.
+let rec whole = (json: node): node =>
+  switch opened(json) {
+  | List(items) => List(items->Array.map(whole))
+  | Fields(members) => Fields(members->Array.map(((key, value)) => (key, whole(value))))
+  | other => other
+  }
 
 /**
 `parse(source)` reads `source` as JSON text, strictly as RFC 8259 says, and returns the value, or `Error(Syntax(...))` with the line, column and message of the first fault.
@@ -468,12 +600,15 @@ switch Json.parse("[") {
 ```
 */
 pub let parse = (source: string): result<t, decodeError> => {
-  let json = parseFast(source)
-  if parsed() { return Ok(json) }
-  let cs = source->String.chars
-  switch document(cs) {
-  | Ok(json) => Ok(json)
-  | Error((at, message)) => Error(located(cs, at, message))
+  switch quick(source) {
+  | Some(json) => Ok(json)
+  | None => {
+      let cs = source->String.chars
+      switch wholeText(cs) {
+      | Ok(json) => Ok(json)
+      | Error((at, message)) => Error(located(cs, at, message))
+      }
+    }
   }
 }
 
@@ -553,6 +688,48 @@ let put = (
   fields
 }
 
+// Writing what `@deriving(Json)` and the built-in types write: the text
+// itself, so a value is not built as nodes first. A bracket, given by its
+// code, starts a text (`openText`) or a value inside one (`openIn`), and
+// `closed` ends it. In a `--release` build a value inside another goes on
+// in the text of that one (`crates/hex-codegen/src/json.rs`).
+let openText: int => string
+let openIn: (string, int) => string
+let keyed: (string, string) => string
+let valued: (string, node) => string
+let closed: (string, int) => string
+
+// The types whose values are written and read with no node made for them:
+// `bool`, `int`, `float` and `string`. `plainKind` is the constructor's
+// number in `node`, and -1 for any other type, for which the two others
+// are never called. The compiler knows it, so only one way is left.
+let plainKind: Type.t<'a> => int
+let putPlain: (string, 'a) => string
+let plainAt: (array<int>, string, int) => 'a
+
+// `value` after `text`, as an item or after its key.
+let writeTo = (text: string, value: 'a): string where 'a: Codec => {
+  let witness: Type.t<'a> = Type.make()
+  if plainKind(witness) >= 0 {
+    putPlain(text, value)
+  } else {
+    valued(text, Codec.toJson(value))
+  }
+}
+
+// The text of `{"tag": tag, "value":`.
+let tagText = (tag: string): string =>
+  keyed(putPlain(keyed(openText(123), "tag"), tag), "value")
+
+let wrote = (text: string, key: string, value: t): string =>
+  valued(keyed(text, key), value)
+
+let listed = (xs: array<'a>): t where 'a: Codec => {
+  let mut text = openText(91)
+  for x in xs { text = writeTo(text, x) }
+  Written(closed(text, 93))
+}
+
 // An optional field: no key for `None` (reference §8).
 let putSome = (
   fields: array<(string, node)>,
@@ -615,6 +792,7 @@ let f32 = (value: f32): t => {
 let f32Text = (value: f32): t => Text(`${value}`)
 
 // A constructor with a payload: `{"tag": "Failed", "value": ...}`.
+// The value of a constructor with a payload, for the compiler's writers.
 let tagged = (tag: string, value: t): t => Fields([("tag", Text(tag)), ("value", value)])
 
 let items = (): array<node> => []
@@ -633,7 +811,7 @@ let listOf = (xs: array<node>): t => List(xs)
 // path (`inside`) when an error comes back, and `fromJson` puts the `$`, so
 // a read that succeeds never builds a path (T255).
 
-let kind = (json: node): string =>
+let rec kind = (json: node): string =>
   switch json {
   | Null => "null"
   | Boolean(_) => "bool"
@@ -642,6 +820,8 @@ let kind = (json: node): string =>
   | List(_) => "array"
   | Fields(_) => "object"
   | Unread(_) => "text, from which only a number, a bool or a string is read"
+  | Read(document, at) => if kindAt(document, at) == 5 { "array" } else { "object" }
+  | Written(_) => kind(opened(json))
   }
 
 // Text mode (D156 (3), T417): an environment variable (`Env.load`) or a
@@ -765,13 +945,13 @@ let missing = (key: string): decodeError => MissingField({path: "", field: key})
 // `objectAt` is for `Flag`, which reads the fields itself and gives the
 // path of the record.
 let objectAt = (json: t, path: string): result<array<(string, node)>, decodeError> =>
-  switch json {
+  switch opened(json) {
   | Fields(fields) => Ok(fields)
   | other => Error(inside(wrong("object", other), path))
   }
 
 let objectOf = (json: t): result<array<(string, node)>, decodeError> =>
-  switch json {
+  switch opened(json) {
   | Fields(fields) => Ok(fields)
   | other => Error(wrong("object", other))
   }
@@ -859,6 +1039,58 @@ let defaultIn = (
     | Ok(x) => Ok(x)
     | Error(e) => Error(fieldError(e, key))
     }
+  }
+
+// The members of an object as a derived reader looks them up: `fields` is
+// a `Fields` or a `Read` (`viewed`), and a place is a member's index, or
+// where its key is in the tape. The places are those of `find`, `advance`
+// and `valueAt`.
+let isObject = (fields: node): bool =>
+  switch fields {
+  | Fields(_) => true
+  | Read(document, at) => kindAt(document, at) == 6
+  | _ => false
+  }
+
+let firstPlace = (fields: node): int =>
+  switch fields {
+  | Read(_, at) => at + 2
+  | _ => 0
+  }
+
+let place = (fields: node, key: string, cursor: int): int =>
+  switch fields {
+  | Read(document, start) => placeIn(document.tape, document.text, start, cursor, key)
+  | Fields(members) => find(members, key, cursor)
+  | _ => -1
+  }
+
+let past = (fields: node, found: int, cursor: int): int =>
+  switch fields {
+  | Read(document, _) if found >= 0 => after(document, found + 2)
+  | _ => advance(found, cursor)
+  }
+
+let itemOf = (fields: node, found: int): node =>
+  switch fields {
+  | Read(document, _) => nodeAt(document, found + 2)
+  | Fields(members) => valueAt(members, found)
+  | _ => Null
+  }
+
+// Whether the value there is what a field of a plain type holds, which
+// `plainOf` then reads with no node made for it. The reader of the type
+// takes the others: an `int` for a `float`, and the errors.
+let isPlain = (fields: node, found: int, witness: Type.t<'a>): bool =>
+  switch fields {
+  | Read(document, _) => kindAt(document, found + 2) == plainKind(witness)
+  | _ => false
+  }
+
+let plainOf = (fields: node, found: int): 'a =>
+  switch fields {
+  | Read(document, _) => plainAt(document.tape, document.text, found + 2)
+  | _ => panic("Json: not a plain value")
   }
 
 let intAt = (json: t): result<int, decodeError> =>
@@ -1078,10 +1310,34 @@ let optionAt = (
     }
   }
 
-let arrayAt = (
+// An array; `witness` is of the type of its elements (`plainKind`).
+let arrayOf = (
   json: t,
+  witness: Type.t<'a>,
   f: t => result<'a, decodeError>,
 ): result<array<'a>, decodeError> => {
+  let json = viewed(json)
+  switch json {
+  | Read(document, start) if kindAt(document, start) == 5 => {
+      let end = after(document, start)
+      let mut out = roomFor(sizeAt(document, start))
+      let mut at = start + 2
+      while at < end {
+        if kindAt(document, at) == plainKind(witness) {
+          out->Array.push(plainAt(document.tape, document.text, at))
+          at = at + 2
+          continue
+        }
+        switch f(nodeAt(document, at)) {
+        | Ok(x) => out->Array.push(x)
+        | Error(e) => return Error(inside(e, `[${Array.length(out)}]`))
+        }
+        at = after(document, at)
+      }
+      return Ok(out)
+    }
+  | _ => ()
+  }
   let List(elements) = json else { return Error(wrong("array", json)) }
   let mut out = []
   let mut i = 0
@@ -1095,9 +1351,15 @@ let arrayAt = (
   Ok(out)
 }
 
+// For the compiler's readers.
+let arrayAt = (
+  json: t,
+  f: t => result<'a, decodeError>,
+): result<array<'a>, decodeError> => arrayOf(json, Type.make(), f)
+
 // A variant: `"Loading"`, or `{"tag": "Failed", "value": ...}`.
 let tagAt = (json: t): result<(string, option<node>), decodeError> =>
-  switch json {
+  switch opened(json) {
   | Text(tag) => Ok((tag, None))
   | Fields(fields) =>
     switch lookup(fields, "tag") {
@@ -1150,7 +1412,7 @@ let charAt = (json: t): result<char, decodeError> =>
 
 // The `count` elements of a tuple.
 let tupleAt = (json: t, count: int): result<array<node>, decodeError> =>
-  switch json {
+  switch opened(json) {
   | List(xs) if Array.length(xs) == count => Ok(xs)
   | other => Error(wrong(`an array of ${count}`, other))
   }
@@ -1183,7 +1445,7 @@ let payloadItems = (
   value: option<node>,
   count: int,
 ): result<array<node>, decodeError> =>
-  switch value {
+  switch value->Option.map(opened) {
   | Some(List(xs)) if Array.length(xs) == count => Ok(xs)
   | Some(other) =>
     Error(
@@ -1214,8 +1476,21 @@ let rec settled = (json: node): node =>
   switch json {
   | Unread(text) => Text(text)
   | Fields(pairs) => Fields(Array.map(pairs, ((key, value)) => (key, settled(value))))
+  // A part of a larger text does not keep all of it.
+  | Read(_, at) if at > 0 => whole(json)
   | other => other
   }
+
+// Two values are the same whatever holds them.
+impl Eq for t = {
+  let equal = (a, b) => whole(a) == whole(b)
+}
+impl Ord for t = {
+  let compare = (a, b) => compare(whole(a), whole(b))
+}
+impl Hash for t = {
+  let hash = json => hash(whole(json))
+}
 
 impl Codec for t = {
   let toJson = (json: t): t => json
@@ -1282,9 +1557,9 @@ impl Codec for string = {
   let fromJson = (json: t): result<string, decodeError> => textAt(json)
 }
 impl Codec for array<'a> where 'a: Codec = {
-  let toJson = (xs: array<'a>): t => List(xs->Array.map(Codec.toJson))
+  let toJson = (xs: array<'a>): t => listed(xs)
   let fromJson = (json: t): result<array<'a>, decodeError> =>
-    arrayAt(json, Codec.fromJson)
+    arrayOf(json, Type.make(), Codec.fromJson)
 }
 impl Codec for option<'a> where 'a: Codec = {
   let toJson = (value: option<'a>): t =>
@@ -1299,12 +1574,12 @@ impl Codec for option<'a> where 'a: Codec = {
 // member per key (D48), so each member becomes an entry.
 impl Codec for Map.t<string, 'a> where 'a: Codec = {
   let toJson = (map: Map.t<string, 'a>): t => {
-    let mut fields = []
-    map->Map.forEach((value, key) => fields->Array.push((key, Codec.toJson(value))))
-    Fields(fields)
+    let mut text = openText(123)
+    map->Map.forEach((value, key) => text = writeTo(keyed(text, key), value))
+    Written(closed(text, 125))
   }
   let fromJson = (json: t): result<Map.t<string, 'a>, decodeError> => {
-    let Fields(fields) = json else { return Error(wrong("object", json)) }
+    let Fields(fields) = opened(json) else { return Error(wrong("object", json)) }
     let mut out = Map.make()
     for field in fields {
       let (key, value) = field
@@ -1464,10 +1739,10 @@ pub derive Codec for record where 'field: Codec = {
   let string = (): digits<'field> where 'field: Digits =>
     {write: Digits.toText, read: Digits.fromText}
 
-  let toJson = value =>
-    Fields.fold(
+  let toJson = value => {
+    let text = Fields.fold(
       value,
-      members(),
+      openText(123),
       (acc, f) => {
         let key = switch f.attrs.key {
         | Some(k) => k
@@ -1477,11 +1752,10 @@ pub derive Codec for record where 'field: Codec = {
           | None => f.name
           }
         }
-        let json = switch f.attrs.string {
-        | Some(d) => d.write(f.value)
-        | None => Codec.toJson(f.value)
+        switch f.attrs.string {
+        | Some(d) => wrote(acc, key, d.write(f.value))
+        | None => writeTo(keyed(acc, key), f.value)
         }
-        put(acc, key, json)
       },
       ~optional=(acc, f) =>
         switch (f.attrs.skip, f.value) {
@@ -1495,22 +1769,22 @@ pub derive Codec for record where 'field: Codec = {
             | None => f.name
             }
           }
-          let json = switch f.attrs.string {
-          | Some(d) => d.write(f.value)
-          | None => Codec.toJson(x)
+          switch f.attrs.string {
+          | Some(d) => wrote(acc, key, d.write(f.value))
+          | None => writeTo(keyed(acc, key), x)
           }
-          put(acc, key, json)
         }
         },
-    )->finish
+    )
+    Written(closed(text, 125))
+  }
 
   let fromJson = json => {
-    let fields = switch json {
-    | Fields(fields) => fields
-    | other =>
-      return Error(WrongType({path: "$", expected: "object", found: kind(other)}))
+    let fields = viewed(json)
+    if !isObject(fields) {
+      return Error(WrongType({path: "$", expected: "object", found: kind(fields)}))
     }
-    let mut cursor = 0
+    let mut cursor = firstPlace(fields)
     Fields.tryBuild(
       f => {
         let key = switch f.attrs.key {
@@ -1521,8 +1795,8 @@ pub derive Codec for record where 'field: Codec = {
           | None => f.name
           }
         }
-        let found = find(fields, key, cursor)
-        cursor = advance(found, cursor)
+        let found = place(fields, key, cursor)
+        cursor = past(fields, found, cursor)
         if found < 0 {
           return switch f.attrs.default {
           | Some(value) => Ok(value)
@@ -1531,17 +1805,20 @@ pub derive Codec for record where 'field: Codec = {
         }
         // Each read is matched where it is made, so that a reader of a
         // number or a string gives its result unboxed (T249).
-        let item = valueAt(fields, found)
         switch f.attrs.string {
         | Some(d) =>
-          switch d.read(item) {
+          switch d.read(itemOf(fields, found)) {
           | Ok(v) => Ok(v)
           | Error(e) => Error(under(e, `.${key}`))
           }
         | None =>
-          switch Codec.fromJson(item) {
-          | Ok(v) => Ok(v)
-          | Error(e) => Error(under(e, `.${key}`))
+          if isPlain(fields, found, f.type) {
+            Ok(plainOf(fields, found))
+          } else {
+            switch Codec.fromJson(itemOf(fields, found)) {
+            | Ok(v) => Ok(v)
+            | Error(e) => Error(under(e, `.${key}`))
+            }
           }
         }
       },
@@ -1555,10 +1832,10 @@ pub derive Codec for record where 'field: Codec = {
           | None => f.name
           }
         }
-        let found = find(fields, key, cursor)
-        cursor = advance(found, cursor)
+        let found = place(fields, key, cursor)
+        cursor = past(fields, found, cursor)
         if found < 0 { return Ok(None) }
-        switch valueAt(fields, found) {
+        switch itemOf(fields, found) {
         | Null => Ok(None)
         | item =>
           switch f.attrs.string {
@@ -1618,16 +1895,17 @@ pub derive Codec for variant where 'field: Codec = {
         | Constructors.None => named(c.name)
         | Constructors.Tuple =>
           if Array.length(Fields.list(c, f => f.index)) == 1 {
-            tagged(c.name, Fields.fold(c, Null, (_, f) => Codec.toJson(f.value)))
+            let text = Fields.fold(c, tagText(c.name), (acc, f) => writeTo(acc, f.value))
+            Written(closed(text, 125))
           } else {
-            tagged(c.name, List(Fields.map(c, f => Codec.toJson(f.value))))
+            let text =
+              Fields.fold(c, openIn(tagText(c.name), 91), (acc, f) => writeTo(acc, f.value))
+            Written(closed(closed(text, 93), 125))
           }
-        | Constructors.Record =>
-          tagged(
-            c.name,
-            Fields.fold(
+        | Constructors.Record => {
+            let text = Fields.fold(
               c,
-              members(),
+              openIn(tagText(c.name), 123),
               (acc, f) => {
                 let key = switch f.attrs.key {
                 | Some(k) => k
@@ -1637,11 +1915,10 @@ pub derive Codec for variant where 'field: Codec = {
                   | None => f.name
                   }
                 }
-                let json = switch f.attrs.string {
-                | Some(d) => d.write(f.value)
-                | None => Codec.toJson(f.value)
+                switch f.attrs.string {
+                | Some(d) => wrote(acc, key, d.write(f.value))
+                | None => writeTo(keyed(acc, key), f.value)
                 }
-                put(acc, key, json)
               },
               ~optional=(acc, f) =>
                 switch (f.attrs.skip, f.value) {
@@ -1655,22 +1932,22 @@ pub derive Codec for variant where 'field: Codec = {
                     | None => f.name
                     }
                   }
-                  let json = switch f.attrs.string {
-                  | Some(d) => d.write(f.value)
-                  | None => Codec.toJson(x)
+                  switch f.attrs.string {
+                  | Some(d) => wrote(acc, key, d.write(f.value))
+                  | None => writeTo(keyed(acc, key), x)
                   }
-                  put(acc, key, json)
                 }
                 },
-            )->finish,
-          )
+            )
+            Written(closed(closed(text, 125), 125))
+          }
         },
     )
 
   let fromJson = json => {
     // The tag read here, not through `tagAt`: a constructor without a
     // payload is a string, read without a `result` around it.
-    let (tag, value) = switch json {
+    let (tag, value) = switch opened(json) {
     | Text(tag) => (tag, None)
     | Fields(fields) =>
       switch lookup(fields, "tag") {
@@ -1717,8 +1994,14 @@ pub derive Codec for variant where 'field: Codec = {
           | Constructors.Record =>
             switch value {
             | None => Error(MissingField({path: "$", field: "value"}))
-            | Some(Fields(fields)) => {
-              let mut cursor = 0
+            | Some(payload) => {
+              let fields = viewed(payload)
+              if !isObject(fields) {
+                return Error(
+                  WrongType({path: "$.value", expected: "object", found: kind(fields)}),
+                )
+              }
+              let mut cursor = firstPlace(fields)
               Fields.tryBuild(
                 c,
                 f => {
@@ -1730,8 +2013,8 @@ pub derive Codec for variant where 'field: Codec = {
                     | None => f.name
                     }
                   }
-                  let found = find(fields, key, cursor)
-                  cursor = advance(found, cursor)
+                  let found = place(fields, key, cursor)
+                  cursor = past(fields, found, cursor)
                   if found < 0 {
                     return switch f.attrs.default {
                     | Some(value) => Ok(value)
@@ -1740,17 +2023,20 @@ pub derive Codec for variant where 'field: Codec = {
                   }
                   // Each read is matched where it is made, so that a reader of a
                   // number or a string gives its result unboxed (T249).
-                  let item = valueAt(fields, found)
                   switch f.attrs.string {
                   | Some(d) =>
-                    switch d.read(item) {
+                    switch d.read(itemOf(fields, found)) {
                     | Ok(v) => Ok(v)
                     | Error(e) => Error(under(e, `.value.${key}`))
                     }
                   | None =>
-                    switch Codec.fromJson(item) {
-                    | Ok(v) => Ok(v)
-                    | Error(e) => Error(under(e, `.value.${key}`))
+                    if isPlain(fields, found, f.type) {
+                      Ok(plainOf(fields, found))
+                    } else {
+                      switch Codec.fromJson(itemOf(fields, found)) {
+                      | Ok(v) => Ok(v)
+                      | Error(e) => Error(under(e, `.value.${key}`))
+                      }
                     }
                   }
                 },
@@ -1764,10 +2050,10 @@ pub derive Codec for variant where 'field: Codec = {
                     | None => f.name
                     }
                   }
-                  let found = find(fields, key, cursor)
-                  cursor = advance(found, cursor)
+                  let found = place(fields, key, cursor)
+                  cursor = past(fields, found, cursor)
                   if found < 0 { return Ok(None) }
-                  switch valueAt(fields, found) {
+                  switch itemOf(fields, found) {
                   | Null => Ok(None)
                   | item =>
                     switch f.attrs.string {
@@ -1786,10 +2072,6 @@ pub derive Codec for variant where 'field: Codec = {
                 },
               )
             }
-            | Some(other) =>
-              Error(
-                WrongType({path: "$.value", expected: "object", found: kind(other)}),
-              )
             }
           }
         },

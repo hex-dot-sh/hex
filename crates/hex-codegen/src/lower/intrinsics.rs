@@ -17,7 +17,6 @@ use hex_types::{DefId, TyCon, Type};
 
 use super::arrays::U64;
 use super::Builder;
-use crate::backend::element_size;
 use crate::ir::{ArithOp, CmpOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 
 /// The declarations the runtime implements: module, name, and the runtime
@@ -370,7 +369,15 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Arena", "enter", "hex_arena_enter"),
     ("Json", "printNode", "hex_json_print"),
     ("Json", "fromChars", "hex_chars_string"),
-    ("Json", "parsed", "hex_json_parsed"),
+    ("Json", "parseFast", "hex_json_parse"),
+    ("Json", "placeIn", "hex_json_place"),
+    ("Json", "pieceOf", "hex_json_piece"),
+    ("Json", "floatOfBits", "hex_json_float"),
+    ("Json", "openText", "hex_json_append_open"),
+    ("Json", "openIn", "hex_json_append_begin"),
+    ("Json", "keyed", "hex_json_append_key"),
+    ("Json", "valued", "hex_json_append_value"),
+    ("Json", "closed", "hex_json_append_close"),
     ("Arena", "leave", "hex_arena_leave"),
     ("Fs", "memoryPaths", "hex_fs_memory_paths"),
     ("Fs", "memoryTexts", "hex_fs_memory_texts"),
@@ -645,7 +652,59 @@ impl Builder<'_, '_> {
             (("Int", "toFloat"), [n]) => self.let_(stored, Value::IntToFloat(*n)),
             // A `char` is its code point; `Json.charOf` is only given valid
             // ones (T60).
-            (("Json", "codeOf" | "charOf"), [value]) => self.let_(stored, Value::IntToInt(*value)),
+            (("Json", "codeOf" | "charOf" | "unsignedOf"), [value]) => {
+                self.let_(stored, Value::IntToInt(*value))
+            }
+            // A value whose type is a plain one is written and read without
+            // a node (`lib/core/Json.hex`): which kind of node it would be,
+            // and -1 for the other types, whose two others never run.
+            (("Json", "plainKind"), [_]) => {
+                let kind = match &types[0] {
+                    Type::Con(_, args) => args.first().and_then(plain_kind),
+                    _ => None,
+                };
+                self.let_(stored, Value::Const(Const::Int(kind.unwrap_or(-1))))
+            }
+            (("Json", "putPlain"), [text, value]) => {
+                let symbol = match plain_kind(&types[1]) {
+                    Some(1) => "hex_json_append_bool",
+                    Some(2) => "hex_json_append_int",
+                    Some(3) => "hex_json_append_float",
+                    Some(4) => "hex_json_append_string",
+                    _ => return Some(self.let_(stored, Value::Const(empty_of(stored)))),
+                };
+                self.let_(stored, Value::Runtime(symbol, vec![*text, *value]))
+            }
+            (("Json", "plainAt"), [tape, text, at]) => {
+                let kind = plain_kind(ret);
+                match kind {
+                    Some(4) => self.let_(
+                        stored,
+                        Value::Runtime("hex_json_piece", vec![*tape, *text, *at]),
+                    ),
+                    Some(1..=3) => {
+                        let int = Ty::Int {
+                            bits: 64,
+                            signed: true,
+                        };
+                        let here = self.cx.loc(span);
+                        let one = self.let_(int, Value::Const(Const::Int(1)));
+                        let at = self.let_(int, Value::Arith(ArithOp::WrappingAdd, *at, one, here));
+                        let word = self.let_(int, Value::Element(*tape, at));
+                        match kind {
+                            Some(2) => word,
+                            Some(3) => {
+                                self.let_(stored, Value::Runtime("hex_json_float", vec![word]))
+                            }
+                            _ => {
+                                let zero = self.let_(int, Value::Const(Const::Int(0)));
+                                self.let_(stored, Value::Compare(CmpOp::Ne, word, zero))
+                            }
+                        }
+                    }
+                    _ => self.let_(stored, Value::Const(empty_of(stored))),
+                }
+            }
             // `Char.fromCodePoint` checks the number first.
             (("Char", "codePoint" | "unchecked"), [value]) => {
                 self.let_(stored, Value::IntToInt(*value))
@@ -664,14 +723,19 @@ impl Builder<'_, '_> {
             // (D316, T263): a `None` for what is stored as an object,
             // which counting skips, and zero otherwise. `Map.hex` never
             // reads it back.
-            (("Map", "blank"), []) => self.let_(stored, Value::Const(empty_of(stored))),
+            // A record an array stores flat is one of zeros.
+            (("Map", "blank"), []) => match self.cx.element(ret, span).flat {
+                Some(flat) => self.zeros(&flat),
+                None => self.let_(stored, Value::Const(empty_of(stored))),
+            },
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
             // The element, panicking when `index` is outside (D343). Lowered
             // here, at the call, so a bounds check that cannot fail is
             // removed like `xs[i]` used to be (T203).
             (("Array", "unsafeGet"), [array, index]) => {
                 self.check_bounds(*array, *index, span);
-                self.let_(stored, Value::Element(*array, *index))
+                let kept = self.cx.element(ret, span);
+                self.element(*array, *index, &kept)
             }
             (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
             // Any error as an `Error.t` (D16), for `Error.context`.
@@ -1031,22 +1095,6 @@ impl Builder<'_, '_> {
                 let at = self.cx.loc(span);
                 self.let_(I64, Value::Arith(ArithOp::Sub, now, then, at))
             }
-            // `Json.parse` in the runtime (T97, D76), which builds `node`
-            // objects with the drop functions the compiler gives them: one
-            // object field (`Text`, `List`, `Fields`) and a member's two.
-            (("Json", "parseFast"), [text]) => {
-                let node = self.cx.drop_for(&[Ty::Obj]).expect("a drop function");
-                let member = self
-                    .cx
-                    .drop_for(&[Ty::Obj, Ty::Obj])
-                    .expect("a drop function");
-                let node = self.let_(U64, Value::FuncAddr(node));
-                let member = self.let_(U64, Value::FuncAddr(member));
-                self.let_(
-                    Ty::Obj,
-                    Value::Runtime("hex_json_parse", vec![*text, node, member]),
-                )
-            }
             // `Channel` (T71): its queue keeps values as a `Shared` cell does.
             (("Channel", "make"), [room]) => {
                 let Type::Con(_, args) = ret else {
@@ -1138,13 +1186,10 @@ impl Builder<'_, '_> {
                 [],
             ) => self.leave(Stmt::Unwind),
             // An empty array with room for `n` elements, for the stdlib.
-            (("Array", "withCapacity"), [n]) => {
+            (("Array", "withCapacity") | ("Json", "roomFor"), [n]) => {
                 let element = self.cx.element_type(ret)?;
-                let element = self.cx.ty(&element, span);
-                let size = element_size(element);
-                let size = self.let_(U64, Value::Const(Const::Int(size.into())));
-                let objects = Const::Bool(element == Ty::Obj);
-                let objects = self.let_(Ty::Bool, Value::Const(objects));
+                let kept = self.cx.element(&element, span);
+                let (size, objects) = self.element_layout(&kept);
                 self.let_(
                     Ty::Obj,
                     Value::Runtime("hex_array_with_capacity", vec![*n, size, objects]),
@@ -1153,11 +1198,8 @@ impl Builder<'_, '_> {
             // A copy of part of an array, or of two, in one step (T248).
             (("Array", "copyRange"), [_, _, _]) | (("Array", "joined"), [_, _]) => {
                 let element = self.cx.element_type(ret)?;
-                let element = self.cx.ty(&element, span);
-                let size = element_size(element);
-                let size = self.let_(U64, Value::Const(Const::Int(size.into())));
-                let objects = Const::Bool(element == Ty::Obj);
-                let objects = self.let_(Ty::Bool, Value::Const(objects));
+                let kept = self.cx.element(&element, span);
+                let (size, objects) = self.element_layout(&kept);
                 let symbol = if name == "joined" {
                     "hex_array_concat"
                 } else {
@@ -1459,6 +1501,18 @@ impl Builder<'_, '_> {
             _ => self.let_(I64, Value::IntToInt(value)),
         }
     }
+}
+
+/// The kind of `node` in `lib/core/Json.hex` that a `bool`, an `int`, a
+/// `float` or a `string` is, by its constructor's number.
+fn plain_kind(ty: &Type) -> Option<i128> {
+    Some(match ty {
+        Type::Con(TyCon::Bool, _) => 1,
+        Type::Con(TyCon::Int, _) => 2,
+        Type::Con(TyCon::Float, _) => 3,
+        Type::Con(TyCon::String, _) => 4,
+        _ => return None,
+    })
 }
 
 /// The empty value of what is stored as `stored`: a `None` for an object,

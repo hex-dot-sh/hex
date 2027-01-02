@@ -89,13 +89,15 @@ fn counts_change_in_the_code_itself() {
     // stops at its budget check: a `dec` and an `inc`, each written out
     // with the runtime called only for a shared object, the last
     // reference, or while `HEX_STATS` counts. The pair goes to `first`
-    // whole, so `twice` still makes it (D309).
+    // whole, so `twice` still makes it (D309). It calls itself, as one that
+    // calls nothing has no budget check.
     let text = "type point = {x: int, y: int}\n\
-                let twice = (p: point): (point, point) => (p, p)\n\
+                let rec twice = (p: point, n: int): (point, point) =>\n  \
+                if n > 0 { twice(p, n - 1) } else { (p, p) }\n\
                 let first = (pair: (point, point)): point => {\n  \
                 let (a, _) = pair\n  a\n}\n\
                 pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-                let pair = twice({x: 1, y: 2})\n  \
+                let pair = twice({x: 1, y: 2}, 3)\n  \
                 Console.log(Int.toString(first(pair).x))\n  Ok()\n}\n";
     let ir = ir(text);
     let twice = (ir.split("\ndefine "))
@@ -298,7 +300,8 @@ fn a_128_bit_integer_in_an_object_is_aligned_to_8_bytes() {
         if !(load || store) || line.contains("ptr %v") {
             continue;
         }
-        assert!(line.ends_with("align 8"), "{line}");
+        let aligned = line.split(", !").next().unwrap().ends_with("align 8");
+        assert!(aligned, "{line}");
         loads += usize::from(load);
         stores += usize::from(store);
     }

@@ -283,6 +283,22 @@ pub fn http_date(ns: i64) -> String {
     )
 }
 
+/// Gives `f` [`http_date`] of `ns`, which each thread writes once a
+/// second: every answer of a server has one.
+pub fn with_http_date<R>(ns: i64, f: impl FnOnce(&str) -> R) -> R {
+    thread_local! {
+        static LAST: std::cell::RefCell<(i64, String)> =
+            const { std::cell::RefCell::new((i64::MIN, String::new())) };
+    }
+    let second = ns.div_euclid(1_000_000_000);
+    LAST.with_borrow_mut(|(last, text)| {
+        if *last != second {
+            (*last, *text) = (second, http_date(ns));
+        }
+        f(text)
+    })
+}
+
 /// The date `days` after 1970-01-01, in the proleptic Gregorian calendar
 /// (Howard Hinnant's `civil_from_days`).
 fn civil(days: i64) -> (i64, i64, i64) {
@@ -460,5 +476,8 @@ mod tests {
             "Sun, 06 Nov 1994 08:49:37 GMT"
         );
         assert_eq!(http_date(0), "Thu, 01 Jan 1970 00:00:00 GMT");
+        for ns in [0, 999_999_999, 784_111_777_000_000_000, 5, -1] {
+            with_http_date(ns, |date| assert_eq!(date, http_date(ns)));
+        }
     }
 }

@@ -1,0 +1,178 @@
+type p = {id: int, x: float, mut ok: bool, c: char}
+type small = {mut a: i8, mut b: u16, mut f: f32}
+type one = {v: int}
+type pair<'a> = {l: 'a, mut r: 'a}
+type holder = {name: string, mut items: array<p>, mut ps: array<pair<int>>}
+type odd = {n: int, k: int}
+impl Eq for odd = {
+  let equal = (a: odd, b: odd): bool => a.n % 2 == b.n % 2
+}
+type key = {h: int, m: int}
+
+let mk = (i: int): p => {
+  id: i,
+  x: Int.toFloat(i) * 0.5,
+  ok: i % 3 == 0,
+  c: if i % 2 == 0 { 'a' } else { 'z' },
+}
+
+let sum = (xs: array<p>): float => xs->Array.reduce(0.0, (s, e) => s + e.x)
+
+let keepOne = (xs: array<p>): option<p> => xs->Array.find(e => e.id == 3)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut xs: array<p> = []
+  for i in 0 to 9 { xs->Array.push(mk(i)) }
+  Console.log(xs)
+  let ys = xs
+  xs[2].ok = true
+  xs[3] = mk(33)
+  Console.log(xs[2])
+  Console.log(ys[2])
+  Console.log(xs[100])
+  Console.log(xs == ys)
+  Console.log(compare(xs, ys))
+  Console.log(ys == ys->Array.map(e => e))
+  Console.log(hash(ys) == hash(ys->Array.map(e => {...e})))
+  Console.log(sum(xs))
+  Console.log(keepOne(ys))
+  Console.log(xs->Array.pop)
+  Console.log(xs->Array.shift)
+  xs->Array.unshift(mk(77))
+  xs->Array.reverse
+  Console.log(xs)
+  xs->Array.sort((a, b) => compare(b.x, a.x))
+  Console.log(xs)
+  xs->Array.fill(mk(1))
+  Console.log(xs)
+  Console.log(ys->Array.slice(2, 5))
+  Console.log(ys->Array.concat(xs)->Array.length)
+  switch ys {
+  | [a, b, ...rest] => Console.log(`${a} ${b} ${rest}`)
+  | _ => Console.log("no")
+  }
+  for e in ys {
+    if e.ok { Console.log(e.c) }
+  }
+  let mut s: array<small> = [
+    {a: 1i8, b: 2u16, f: 1.5f32},
+    {a: -3i8, b: 65535u16, f: -0.25f32},
+  ]
+  s[1].a = 127i8
+  s[0].b = 9u16
+  s[0].f = 3.5f32
+  Console.log(s)
+  Console.log([{v: 1}, {v: 2}] == [{v: 1}, {v: 2}])
+  Console.log([{v: 1}, {v: 2}] < [{v: 1}, {v: 3}])
+  let mut h = {name: "h", items: [mk(1), mk(2)], ps: [{l: 1, r: 2}]}
+  let h2 = h
+  h.items[1].ok = true
+  h.ps[0].r = 50
+  h.items->Array.push(mk(5))
+  Console.log(h)
+  Console.log(h2)
+  let mut grid = [[mk(1), mk(2)], [mk(3)]]
+  let g2 = grid
+  grid[1][0].ok = false
+  grid[0]->Array.push(mk(8))
+  Console.log(grid)
+  Console.log(g2)
+  Console.log([{n: 1, k: 1}] == [{n: 3, k: 9}])
+  Console.log([{n: 1, k: 1}] == [{n: 2, k: 1}])
+  let mut m: Map.t<key, pair<float>> = Map.make()
+  for i in 0 to 20 {
+    m->Map.set({h: i % 7, m: i % 3}, {l: Int.toFloat(i), r: 0.5})
+  }
+  m->Map.delete({h: 0, m: 0})
+  m->Map.update({h: 1, m: 1}, {l: 0.0, r: 0.0}, v => {...v, r: 9.0})
+  Console.log(m)
+  Console.log(m->Map.get({h: 1, m: 1}))
+  let set = Set.fromArray([{h: 1, m: 2}, {h: 1, m: 2}, {h: 2, m: 2}])
+  Console.log(set)
+  let long = [
+    {v: 0},
+    {v: 1},
+    {v: 2},
+    {v: 3},
+    {v: 4},
+    {v: 5},
+    {v: 6},
+    {v: 7},
+    {v: 8},
+    {v: 9},
+    {v: 10},
+    {v: 11},
+    {v: 12},
+    {v: 13},
+    {v: 14},
+    {v: 15},
+    {v: 16},
+    {v: 0},
+    {v: 1},
+    {v: 2},
+    {v: 3},
+    {v: 4},
+    {v: 5},
+    {v: 6},
+    {v: 7},
+    {v: 8},
+    {v: 9},
+    {v: 10},
+    {v: 11},
+    {v: 12},
+    {v: 13},
+    {v: 14},
+    {v: 15},
+    {v: 16},
+    {v: 0},
+    {v: 1},
+    {v: 2},
+    {v: 3},
+    {v: 4},
+    {v: 5},
+    {v: 6},
+    {v: 7},
+    {v: 8},
+    {v: 9},
+    {v: 10},
+    {v: 11},
+    {v: 12},
+    {v: 13},
+    {v: 14},
+    {v: 15},
+    {v: 16},
+    {v: 0},
+    {v: 1},
+    {v: 2},
+    {v: 3},
+    {v: 4},
+    {v: 5},
+    {v: 6},
+    {v: 7},
+    {v: 8},
+    {v: 9},
+    {v: 10},
+    {v: 11},
+    {v: 12},
+    {v: 13},
+    {v: 14},
+    {v: 15},
+    {v: 16},
+  ]
+  Console.log(long->Array.map(e => e.v)->Array.reduce(0, (a, b) => a + b))
+  let total = [1, 2, 3]->Task.map(n => ys->Array.map(e => {
+      ...e,
+      id: e.id * n,
+    }))->Array.flat
+  Console.log(total->Array.reduce(0, (a, e) => a + e.id))
+  let fs = ys->Array.map(e => () => e)
+  Console.log(fs->Array.map(f => f().id))
+  let idx = ys->Array.entries
+  Console.log(idx[1])
+  let cell = Shared.make(ys)
+  cell->Shared.modify((mut w) => w[0].ok = false)
+  Console.log(cell->Shared.get == ys)
+  let big = ys->Array.unsafeGet(50)
+  Console.log(big)
+  Ok()
+}

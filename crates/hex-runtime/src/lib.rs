@@ -36,6 +36,7 @@ pub mod hash;
 pub mod http;
 pub mod io;
 pub mod json;
+mod json_read;
 pub mod log;
 pub mod markdown;
 pub mod net;
@@ -43,6 +44,7 @@ pub mod num;
 pub mod object;
 pub mod once;
 pub mod panic;
+pub mod pool;
 pub mod process;
 #[cfg_attr(windows, path = "windows/prof.rs")]
 pub mod prof;

@@ -2,68 +2,200 @@
 source: crates/hex-codegen/tests/llvm.rs
 expression: "excerpt(twice, \"next:\", \"inc.done:\")"
 ---
-  %0 = load ptr, ptr %v, align 8
+  %0 = call ptr @llvm.frameaddress.p0(i32 0)
   %1 = ptrtoint ptr %0 to i64
-  %2 = and i64 %1, 1
-  %3 = icmp ne i64 %2, 0
-  br i1 %3, label %inc.done, label %inc.some
-
-stop:
-  %4 = load ptr, ptr %v, align 8
-  %5 = ptrtoint ptr %4 to i64
-  %6 = and i64 %5, 1
-  %7 = icmp ne i64 %6, 0
-  br i1 %7, label %dec.done, label %dec
+  %2 = or i64 %1, 2097151
+  %3 = inttoptr i64 %2 to ptr
+  %header = getelementptr i8, ptr %3, i64 -63
+  %budget = load i64, ptr %header, align 8
+  %4 = sub i64 %budget, 1
+  store i64 %4, ptr %header, align 8
+  %5 = icmp slt i64 %4, 0
+  br i1 %5, label %preempt, label %next
 
 dec:
-  %8 = getelementptr i8, ptr %4, i64 0
-  %9 = load i64, ptr %8, align 8
-  %10 = sub i64 %9, 2
-  %11 = icmp ult i64 %10, 4611686018427387902
-  %12 = load i8, ptr @HEX_STATS_ON, align 1
-  %13 = icmp eq i8 %12, 0
-  %14 = and i1 %11, %13
-  br i1 %14, label %dec.plain, label %dec.other
+  %6 = getelementptr i8, ptr %7, i64 0
+  %8 = load i64, ptr %6, align 8
+  %9 = sub i64 %8, 2
+  %10 = icmp ult i64 %9, 4611686018427387902
+  %11 = load i8, ptr @HEX_STATS_ON, align 1
+  %12 = icmp eq i8 %11, 0
+  %13 = and i1 %10, %12
+  br i1 %13, label %dec.plain, label %dec.other
 
 dec.plain:
-  %15 = sub i64 %9, 1
-  %16 = getelementptr i8, ptr %4, i64 0
-  store i64 %15, ptr %16, align 8
+  %14 = sub i64 %8, 1
+  %15 = getelementptr i8, ptr %7, i64 0
+  store i64 %14, ptr %15, align 8
   br label %dec.done
 
 dec.other:
-  %17 = icmp eq i64 %9, -1
-  br i1 %17, label %dec.done, label %dec.runtime
+  %16 = icmp eq i64 %8, 1
+  br i1 %16, label %dec.last, label %dec.shared
 
 dec.runtime:
-  call void @hex_dec(ptr %4)
+  call void @hex_dec(ptr %7)
   br label %dec.done
 
 dec.done:
   notail call void @hex_raise()
   unreachable
 
+dec.last:
+  call void @hex_release(ptr %7)
+  br label %dec.done
+
+dec.shared:
+  %17 = icmp eq i64 %8, -1
+  br i1 %17, label %dec.done, label %dec.runtime
+
+preempt:
+  %18 = call i8 @hex_preempt()
+  %19 = icmp ne i8 %18, 0
+  br i1 %19, label %stop, label %next
+
+next:
+  store i64 0, ptr %v0, align 8
+  %20 = load i64, ptr %v1, align 8
+  %21 = load i64, ptr %v0, align 8
+  %22 = icmp sgt i64 %20, %21
+  %23 = zext i1 %22 to i8
+  store i8 %23, ptr %v2, align 1
+  %24 = load i8, ptr %v2, align 1
+  %25 = icmp ne i8 %24, 0
+  br i1 %25, label %then, label %else
+
+stop:
+  %26 = load ptr, ptr %v, align 8
+  %27 = ptrtoint ptr %26 to i64
+  %28 = and i64 %27, 1
+  %29 = icmp ne i64 %28, 0
+  br i1 %29, label %dec.done, label %dec
+
+dec:
+  %30 = getelementptr i8, ptr %26, i64 0
+  %31 = load i64, ptr %30, align 8
+  %32 = sub i64 %31, 2
+  %33 = icmp ult i64 %32, 4611686018427387902
+  %34 = load i8, ptr @HEX_STATS_ON, align 1
+  %35 = icmp eq i8 %34, 0
+  %36 = and i1 %33, %35
+  br i1 %36, label %dec.plain, label %dec.other
+
+dec.plain:
+  %37 = sub i64 %31, 1
+  %38 = getelementptr i8, ptr %26, i64 0
+  store i64 %37, ptr %38, align 8
+  br label %dec.done
+
+dec.other:
+  %39 = icmp eq i64 %31, 1
+  br i1 %39, label %dec.last, label %dec.shared
+
+dec.runtime:
+  call void @hex_dec(ptr %26)
+  br label %dec.done
+
+dec.done:
+  notail call void @hex_raise()
+  unreachable
+
+dec.last:
+  call void @hex_release(ptr %26)
+  br label %dec.done
+
+dec.shared:
+  %40 = icmp eq i64 %31, -1
+  br i1 %40, label %dec.done, label %dec.runtime
+
+then:
+  store i64 1, ptr %v3, align 8
+  %41 = load i64, ptr %v1, align 8
+  %42 = load i64, ptr %v3, align 8
+  %43 = call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 %41, i64 %42)
+  %44 = extractvalue { i64, i1 } %43, 0
+  %45 = extractvalue { i64, i1 } %43, 1
+  br i1 %45, label %panic, label %next
+
+else:
+  %46 = load ptr, ptr %v, align 8
+  %47 = ptrtoint ptr %46 to i64
+  %48 = and i64 %47, 1
+  %49 = icmp ne i64 %48, 0
+  br i1 %49, label %inc.done, label %inc.some
+
+panic:
+  call void @hex_panic(ptr @hx_bytes0, i64 16, ptr @hx_bytes1, i64 8, i32 3, i32 25)
+  %50 = load ptr, ptr %v, align 8
+  %51 = ptrtoint ptr %50 to i64
+  %52 = and i64 %51, 1
+  %53 = icmp ne i64 %52, 0
+  br i1 %53, label %dec.done, label %dec
+
+next:
+  store i64 %44, ptr %v4, align 8
+  %54 = load ptr, ptr %v, align 8
+  %55 = load i64, ptr %v4, align 8
+  %56 = musttail call tailcc ptr @hx0_Main_twice(ptr %54, i64 %55)
+  ret ptr %56
+
+dec:
+  %57 = getelementptr i8, ptr %50, i64 0
+  %58 = load i64, ptr %57, align 8
+  %59 = sub i64 %58, 2
+  %60 = icmp ult i64 %59, 4611686018427387902
+  %61 = load i8, ptr @HEX_STATS_ON, align 1
+  %62 = icmp eq i8 %61, 0
+  %63 = and i1 %60, %62
+  br i1 %63, label %dec.plain, label %dec.other
+
+dec.plain:
+  %64 = sub i64 %58, 1
+  %65 = getelementptr i8, ptr %50, i64 0
+  store i64 %64, ptr %65, align 8
+  br label %dec.done
+
+dec.other:
+  %66 = icmp eq i64 %58, 1
+  br i1 %66, label %dec.last, label %dec.shared
+
+dec.runtime:
+  call void @hex_dec(ptr %50)
+  br label %dec.done
+
+dec.done:
+  notail call void @hex_raise()
+  unreachable
+
+dec.last:
+  call void @hex_release(ptr %50)
+  br label %dec.done
+
+dec.shared:
+  %67 = icmp eq i64 %58, -1
+  br i1 %67, label %dec.done, label %dec.runtime
+
 inc.some:
-  %18 = getelementptr i8, ptr %0, i64 0
-  %19 = load i64, ptr %18, align 8
-  %20 = icmp ult i64 %19, 4611686018427387904
-  %21 = load i8, ptr @HEX_STATS_ON, align 1
-  %22 = icmp eq i8 %21, 0
-  %23 = and i1 %20, %22
-  br i1 %23, label %inc, label %inc.other
+  %68 = getelementptr i8, ptr %46, i64 0
+  %69 = load i64, ptr %68, align 8
+  %70 = icmp ult i64 %69, 4611686018427387904
+  %71 = load i8, ptr @HEX_STATS_ON, align 1
+  %72 = icmp eq i8 %71, 0
+  %73 = and i1 %70, %72
+  br i1 %73, label %inc, label %inc.other
 
 inc:
-  %24 = add i64 %19, 1
-  %25 = getelementptr i8, ptr %0, i64 0
-  store i64 %24, ptr %25, align 8
+  %74 = add i64 %69, 1
+  %75 = getelementptr i8, ptr %46, i64 0
+  store i64 %74, ptr %75, align 8
   br label %inc.done
 
 inc.other:
-  %26 = icmp eq i64 %19, -1
-  br i1 %26, label %inc.done, label %inc.runtime
+  %76 = icmp eq i64 %69, -1
+  br i1 %76, label %inc.done, label %inc.runtime
 
 inc.runtime:
-  call void @hex_inc(ptr %0)
+  call void @hex_inc(ptr %46)
   br label %inc.done
 
 inc.done:

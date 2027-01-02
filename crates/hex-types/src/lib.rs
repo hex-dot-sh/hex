@@ -22,7 +22,7 @@ pub mod stdlib;
 pub mod suggest;
 pub mod types;
 
-pub use check::{check, check_main, Checked};
+pub use check::{check, check_main, check_trusting, interface, Checked};
 pub use complete::{complete, signature_help, Completion, ModuleName, SignatureHelp};
 pub use ide::{
     analyze, definition, definition_place, document_symbols, file_symbols, hover, inlay_hints,

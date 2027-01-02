@@ -69,6 +69,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
+use hex_syntax::fast::FastMap;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 mod contract;
@@ -82,12 +83,14 @@ mod opens;
 mod reflect;
 mod schema;
 mod sql;
+mod trust;
 mod wildcard;
 
 pub use contract::{Contract, ContractEntry};
 pub use embed::{Embed, EMBED_LIMIT};
 use opens::callee_name;
 pub use schema::{SchemaDialect, SchemaInfo};
+pub use trust::{check_trusting, interface};
 
 use crate::escape;
 use crate::exhaustive::{self, Ctor, Domain, Pat};
@@ -135,18 +138,18 @@ const UNIT_TRAITS: [Trait; 4] = [Trait::Eq, Trait::Ord, Trait::Hash, Trait::Show
 #[derive(Debug, Default)]
 pub struct Checked {
     /// The type of each binding.
-    pub def_types: HashMap<DefId, Scheme>,
+    pub def_types: FastMap<DefId, Scheme>,
     /// The type of each expression, by its span.
-    pub expr_types: HashMap<Span, Type>,
+    pub expr_types: FastMap<Span, Type>,
     /// The source names of type variables written in annotations, such as
     /// `'a`, for [`Printer::with_names`].
     pub var_names: HashMap<TyVar, String>,
     /// Each type declared with `type`, and the inline record of each
     /// constructor that has one, by id.
-    pub types: HashMap<DefId, TypeDecl>,
+    pub types: FastMap<DefId, TypeDecl>,
     /// For each function bound to a name, whether each parameter may keep
     /// a closure passed to it (§5, see [`crate::escape`]).
-    pub keeps: HashMap<DefId, Vec<bool>>,
+    pub keeps: FastMap<DefId, Vec<bool>>,
     /// The variables of generic definitions, the only ones left in
     /// `expr_types` and `def_types`; monomorphization replaces them.
     pub generic: HashSet<TyVar>,
@@ -221,7 +224,7 @@ pub struct Checked {
     /// The constructors the checker chose from the expected type, by the
     /// span of the name, where the resolver chose another or none (D331
     /// (2)); [`check`] writes them into `Resolution::uses`.
-    pub ctor_uses: HashMap<Span, DefId>,
+    pub ctor_uses: FastMap<Span, DefId>,
     /// For completion: the type expected at the probe of
     /// `resolve_program_at`, where the name being typed is, if known; the
     /// constructors offered there are that type's (D331 (2)).
@@ -269,7 +272,32 @@ enum Handle {
 /// chooses from expected types are written into `res.uses`, and the
 /// resolver's errors for names they answer are taken back (D331 (2)).
 pub fn check(module: &SourceModule, res: &mut Resolution) -> Checked {
-    let mut checked = check_with(module, res);
+    check_passing(module, res, HashSet::new())
+}
+
+/// Enough for an expression as deep as the parser takes.
+const ESCAPE_STACK: usize = 256 << 20;
+
+/// [`check`], passing over bodies in the files `trusted` (see [`trust`]).
+fn check_passing(module: &SourceModule, res: &mut Resolution, trusted: HashSet<u32>) -> Checked {
+    let (mut checked, closures) = {
+        let res: &Resolution = res;
+        std::thread::scope(|scope| {
+            // What a closure may do needs no types, so it is found out at
+            // the same time.
+            let closures = std::thread::Builder::new()
+                .name("hex-escape".to_string())
+                .stack_size(ESCAPE_STACK)
+                .spawn_scoped(scope, || escape::analyze(module, res));
+            let checked = check_with(module, res, trusted.clone());
+            let closures = match closures.map(|thread| thread.join()) {
+                Ok(Ok(closures)) => closures,
+                Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                Err(_) => escape::analyze(module, res),
+            };
+            (checked, closures)
+        })
+    };
     let mut taken_back: Vec<usize> = Vec::new();
     for (span, id) in &checked.ctor_uses {
         res.uses.insert(*span, *id);
@@ -277,27 +305,32 @@ pub fn check(module: &SourceModule, res: &mut Resolution) -> Checked {
             taken_back.push(*index);
         }
     }
+    // A file without an error had them all answered.
+    if !trusted.is_empty() {
+        taken_back.extend(trust::answered(res, &trusted));
+    }
     taken_back.sort_unstable();
+    taken_back.dedup();
     for index in taken_back.into_iter().rev() {
         res.diagnostics.remove(index);
     }
     res.ctor_unresolved.clear();
-    let closures = escape::analyze(module, res);
     checked.keeps = closures.keeps;
     checked.diagnostics.extend(closures.diagnostics);
     checked
 }
 
-fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
+fn check_with(module: &SourceModule, res: &Resolution, trusted: HashSet<u32>) -> Checked {
     let mut checker = Checker {
         res,
         file: 0,
+        trusted,
         subst: Subst::default(),
         out: Checked::default(),
         type_vars: HashMap::new(),
         generic: HashSet::new(),
-        literals: HashMap::new(),
-        strings: HashMap::new(),
+        literals: FastMap::default(),
+        strings: FastMap::default(),
         empty_blocks: HashSet::new(),
         negated: None,
         fields: HashMap::new(),
@@ -331,7 +364,9 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         test_function: false,
         in_impl: false,
         impl_states: HashMap::new(),
-        lacks_seen: HashSet::new(),
+        declared_types: Vec::new(),
+        marked: 0,
+        lacks_from: 0,
         lacks_impls: 0,
         type_items: HashMap::new(),
         later_types: HashMap::new(),
@@ -340,8 +375,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         open_values: HashMap::new(),
         open_seen: Vec::new(),
         top_let: None,
-        wildcard_types: HashMap::new(),
-        name_types: HashMap::new(),
+        wildcard_types: FastMap::default(),
+        name_types: FastMap::default(),
         wildcard_switches: Vec::new(),
         derive: None,
         derive_selves: HashMap::new(),
@@ -486,6 +521,8 @@ struct Checker<'a> {
     res: &'a Resolution,
     /// The file being checked, as in [`crate::Def::file`].
     file: u32,
+    /// The files whose typed functions are not looked into ([`trust`]).
+    trusted: HashSet<u32>,
     subst: Subst,
     out: Checked,
     /// The rigid variable for each `'a` of the current top-level item (D5).
@@ -493,10 +530,10 @@ struct Checker<'a> {
     /// Variables that a `let` generalized; they never get a type.
     generic: HashSet<TyVar>,
     /// Number literals by span, for suggesting a suffix in a mismatch.
-    literals: HashMap<Span, NumberLiteral>,
+    literals: FastMap<Span, NumberLiteral>,
     /// String literals by span, for suggesting the typed form of a CSS
     /// selector given as a string (D194).
-    strings: HashMap<Span, String>,
+    strings: FastMap<Span, String>,
     /// Empty blocks `{}` by span, for suggesting how to write a record whose
     /// fields are all optional (D260).
     empty_blocks: HashSet<Span>,
@@ -573,11 +610,15 @@ struct Checker<'a> {
     in_impl: bool,
     /// The `impl`s whose head is checked and operations are not yet.
     impl_states: HashMap<Span, ImplState>,
-    /// The types [`Checker::mark_lacks`] has decided, and how many `impl`s
-    /// of Eq, Ord and Hash there were then: a type declared later cannot
-    /// change what an earlier one lacks, so only new types are decided
-    /// again, unless an `impl` was added.
-    lacks_seen: HashSet<DefId>,
+    /// The types in `out.types`, as they were added and again when given
+    /// a body: those
+    /// before `marked` are in `subst.incomparable` and `subst.no_eq` if
+    /// they belong there, and [`Checker::mark_lacks`] has decided those
+    /// before `lacks_from`, with `lacks_impls` `impl`s of Eq, Ord and Hash
+    /// known. So one more type does not mean going through all of them.
+    declared_types: Vec<DefId>,
+    marked: usize,
+    lacks_from: usize,
     lacks_impls: usize,
     /// The type items checked so far, with their decorators, by each of
     /// their types: what `@Query.Table.references(user)` reads of `user`.
@@ -599,9 +640,9 @@ struct Checker<'a> {
     /// schema may be written (D140 point 6).
     top_let: Option<Span>,
     /// The type each `_` of a pattern matches, for `@noWildcard`.
-    wildcard_types: HashMap<Span, Type>,
+    wildcard_types: FastMap<Span, Type>,
     /// The type each name a pattern binds matches, for `@noWildcard`.
-    name_types: HashMap<Span, Type>,
+    name_types: FastMap<Span, Type>,
     /// The `switch`es with a `_`, checked for `@noWildcard` once every
     /// type is known (D267 (v)).
     wildcard_switches: Vec<wildcard::WildcardSwitch>,
@@ -3768,6 +3809,7 @@ impl Checker<'_> {
                 no_wildcard: no_wildcard && variant,
             };
             self.out.types.insert(id, decl);
+            self.declared_types.push(id);
             ids.push((id, def));
         }
         for (id, def) in self.alias_order(&ids) {
@@ -3791,6 +3833,7 @@ impl Checker<'_> {
         }
         self.mark_incomparable();
         self.mark_no_eq();
+        self.marked = self.declared_types.len();
         self.mark_lacks();
     }
 
@@ -3811,21 +3854,18 @@ impl Checker<'_> {
         if self.subst.incomparable.is_empty() && self.subst.no_eq.is_empty() && comparing_impls == 0
         {
             self.subst.lacks.clear();
-            self.lacks_seen.clear();
+            self.lacks_from = 0;
             return;
         }
         // The types decided before keep what they lack, unless an `impl`
         // came since.
         if comparing_impls != self.lacks_impls {
-            self.lacks_seen.clear();
+            self.lacks_from = 0;
             self.subst.lacks.clear();
             self.lacks_impls = comparing_impls;
         }
-        let seen = std::mem::take(&mut self.lacks_seen);
-        let fresh: Vec<DefId> = (self.out.types.keys())
-            .filter(|id| !seen.contains(*id))
-            .copied()
-            .collect();
+        let fresh = self.declared_types[self.lacks_from..].to_vec();
+        self.lacks_from = self.declared_types.len();
         let mut lacks: HashMap<DefId, Traits> = std::mem::take(&mut self.subst.lacks);
         for id in &fresh {
             let decl = &self.out.types[id];
@@ -3845,9 +3885,6 @@ impl Checker<'_> {
                 lacks.insert(*id, all);
             }
         }
-        let mut seen = seen;
-        seen.extend(fresh.iter().copied());
-        self.lacks_seen = seen;
         let impls: Vec<(Trait, DefId)> = (self.subst.builtin_impls.iter())
             .filter_map(|(t, scheme)| match &scheme.ty {
                 Type::Con(TyCon::Named(id), _) => Some((*t, *id)),
@@ -3953,75 +3990,61 @@ impl Checker<'_> {
     /// reject functions (§8). Repeats until no new type is found, because a
     /// type may hold one declared later.
     fn mark_incomparable(&mut self) {
-        loop {
-            let known = &self.subst.incomparable;
-            let found: Vec<DefId> = self
-                .out
-                .types
-                .iter()
-                .filter(|(id, _)| !known.contains(id))
-                .filter(|(_, decl)| match &decl.body {
-                    DeclBody::Alias(ty) => holds_function(ty, known),
-                    DeclBody::Record(fields) => {
-                        fields.iter().any(|field| holds_function(&field.ty, known))
-                    }
-                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
-                        CtorPayload::None => false,
-                        CtorPayload::Tuple(types) => {
-                            types.iter().any(|ty| holds_function(ty, known))
-                        }
-                        CtorPayload::Record => known.contains(&ctor.id),
-                    }),
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            if found.is_empty() {
-                return;
-            }
-            self.subst.incomparable.extend(found);
-        }
+        let mut known = std::mem::take(&mut self.subst.incomparable);
+        self.spread(&mut known, |_| false, holds_function);
+        self.subst.incomparable = known;
     }
 
     /// Types with `@noEq`, and every declared type that holds one, so Eq,
     /// Ord and Hash reject them the way they reject a function (T102).
     fn mark_no_eq(&mut self) {
-        let mut no_eq: HashSet<DefId> = self
-            .out
-            .types
-            .iter()
-            .filter(|(_, decl)| decl.no_eq)
-            .map(|(id, _)| *id)
-            .collect();
-        // Most programs have no `@noEq`: nothing to spread.
-        if no_eq.is_empty() {
-            self.subst.no_eq.clear();
-            return;
-        }
+        let mut known = std::mem::take(&mut self.subst.no_eq);
+        self.spread(&mut known, |decl| decl.no_eq, holds_no_eq);
+        self.subst.no_eq = known;
+    }
+
+    /// Adds to `known` the types for which `own` says so, and those that
+    /// hold a type for which `holds` does. Only the types that came since
+    /// the last time are looked at, unless one of them is found: then a
+    /// type before it may hold it.
+    fn spread(
+        &self,
+        known: &mut HashSet<DefId>,
+        own: impl Fn(&TypeDecl) -> bool,
+        holds: impl Fn(&Type, &HashSet<DefId>) -> bool,
+    ) {
+        let mut among = &self.declared_types[self.marked..];
         loop {
-            let found: Vec<DefId> = self
-                .out
-                .types
+            let found: Vec<DefId> = among
                 .iter()
-                .filter(|(id, _)| !no_eq.contains(id))
-                .filter(|(_, decl)| match &decl.body {
-                    DeclBody::Alias(ty) => holds_no_eq(ty, &no_eq),
-                    DeclBody::Record(fields) => {
-                        fields.iter().any(|field| holds_no_eq(&field.ty, &no_eq))
-                    }
-                    DeclBody::Variant(ctors) => ctors.iter().any(|ctor| match &ctor.payload {
-                        CtorPayload::None => false,
-                        CtorPayload::Tuple(types) => types.iter().any(|ty| holds_no_eq(ty, &no_eq)),
-                        CtorPayload::Record => no_eq.contains(&ctor.id),
-                    }),
+                .filter(|id| !known.contains(id))
+                .filter(|id| {
+                    let decl = &self.out.types[id];
+                    own(decl)
+                        || match &decl.body {
+                            DeclBody::Alias(ty) => holds(ty, known),
+                            DeclBody::Record(fields) => {
+                                fields.iter().any(|field| holds(&field.ty, known))
+                            }
+                            DeclBody::Variant(ctors) => {
+                                ctors.iter().any(|ctor| match &ctor.payload {
+                                    CtorPayload::None => false,
+                                    CtorPayload::Tuple(types) => {
+                                        types.iter().any(|ty| holds(ty, known))
+                                    }
+                                    CtorPayload::Record => known.contains(&ctor.id),
+                                })
+                            }
+                        }
                 })
-                .map(|(id, _)| *id)
+                .copied()
                 .collect();
             if found.is_empty() {
-                break;
+                return;
             }
-            no_eq.extend(found);
+            known.extend(found);
+            among = &self.declared_types;
         }
-        self.subst.no_eq = no_eq;
     }
 
     /// Whether `ty` is a declared type that `@noEq` removed Eq, Ord and
@@ -4128,6 +4151,7 @@ impl Checker<'_> {
     fn set_body(&mut self, id: DefId, body: DeclBody) {
         if let Some(decl) = self.out.types.get_mut(&id) {
             decl.body = body;
+            self.declared_types.push(id);
         }
     }
 
@@ -4418,6 +4442,7 @@ impl Checker<'_> {
                         no_wildcard: false,
                     };
                     self.out.types.insert(id, decl);
+                    self.declared_types.push(id);
                     let record = Type::Con(TyCon::Named(id), args.clone());
                     let param = Param::positional(record);
                     let fun = Type::Fun(vec![param], Box::new(variant.clone()));
@@ -6632,6 +6657,15 @@ impl Checker<'_> {
             Some((span, ty)) => (ty, Some((span, "the return type is declared here"))),
             None => (ret_hint.unwrap_or_else(|| self.subst.fresh()), None),
         };
+        // One inside another, in an `impl` or in a derive is checked.
+        if self.frames.len() == 1
+            && self.trusted.contains(&self.file)
+            && !self.in_impl
+            && self.derive.is_none()
+            && trust::is_typed(function)
+        {
+            return Type::Fun(params, Box::new(ret));
+        }
         self.frames.push(Frame {
             function: Some((ret.clone(), set_by)),
             loops: 0,

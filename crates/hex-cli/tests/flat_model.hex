@@ -1,0 +1,116 @@
+// The same random changes to an array of records stored flat and to one of
+// tuples, which are objects: both show the same after each.
+type p = {id: int, mut x: float, mut ok: bool, mut n: i16}
+type row = (int, float, bool, i16)
+type holder = {mut xs: array<p>, name: string}
+
+let tuple = (v: p): row => (v.id, v.x, v.ok, v.n)
+let record = ((id, x, ok, n): row): p => {id: id, x: x, ok: ok, n: n}
+
+let step = (seed: int): int => (seed * 1103515245 + 12345) % 2147483648
+
+let same = (xs: array<p>, ms: array<row>, op: int): unit => {
+  let got = xs->Array.map(tuple)
+  if got != ms { panic(`after ${op}: ${xs} is not ${ms}`) }
+  if Array.length(xs) != Array.length(ms) { panic("length") }
+}
+
+let run = (start: int, rounds: int): int => {
+  let mut seed = start
+  let mut h: holder = {xs: [], name: "h"}
+  let mut ms: array<row> = []
+  let mut kept: array<array<p>> = []
+  let mut keptRows: array<array<row>> = []
+  let mut shown = 0
+  for round in 1 to rounds {
+    seed = step(seed)
+    let op = seed / 65536 % 16
+    seed = step(seed)
+    let k = seed / 65536
+    let m: row = (
+      k,
+      Int.toFloat(k) / 4.0,
+      k % 2 == 0,
+      I16.fromInt(k % 1000)->Option.getOr(0i16),
+    )
+    let len = Array.length(ms)
+    switch op {
+    | 0 | 1 | 2 | 3 => {
+      h.xs->Array.push(record(m))
+      ms->Array.push(m)
+    }
+    | 4 => {
+      let a = h.xs->Array.pop->Option.map(tuple)
+      if a != ms->Array.pop { panic("pop") }
+    }
+    | 5 => {
+      let a = h.xs->Array.shift->Option.map(tuple)
+      if a != ms->Array.shift { panic("shift") }
+    }
+    | 6 => {
+      h.xs->Array.unshift(record(m))
+      ms->Array.unshift(m)
+    }
+    | 7 if len > 0 => {
+      h.xs[k % len] = record(m)
+      ms[k % len] = m
+    }
+    | 8 if len > 0 => {
+      h.xs[k % len].x = 1.5
+      h.xs[k % len].n = 7i16
+      let (id, _, ok, _) = ms->Array.unsafeGet(k % len)
+      ms[k % len] = (id, 1.5, ok, 7i16)
+    }
+    | 9 => {
+      h.xs->Array.sort((a, b) => compare(a.x, b.x))
+      ms->Array.sort(((_, a, _, _), (_, b, _, _)) => compare(a, b))
+    }
+    | 10 => {
+      h.xs->Array.reverse
+      ms->Array.reverse
+    }
+    | 11 => {
+      kept->Array.push(h.xs)
+      keptRows->Array.push(ms)
+    }
+    | 12 => {
+      h.xs = h.xs->Array.filter(e => e.ok || e.id % 3 == 0)
+      ms = ms->Array.filter(((id, _, ok, _)) => ok || id % 3 == 0)
+    }
+    | 13 => {
+      let copy = h.xs
+      h.xs = h.xs->Array.slice(1, len)->Array.concat(copy->Array.slice(0, 2))
+      ms = ms->Array.slice(1, len)->Array.concat(ms->Array.slice(0, 2))
+    }
+    | 14 if len > 1 => {
+      let i = k % (len - 1)
+      if compare(h.xs[i], h.xs[i + 1]) != compare(ms[i], ms[i + 1]) {
+        panic("compare")
+      }
+      let twice = [h.xs, h.xs]
+      if twice->Array.flat != h.xs->Array.concat(h.xs) { panic("flat") }
+      if hash(h.xs) != hash(ms->Array.map(record)) { panic("hash") }
+    }
+    | _ => {
+      h.xs = h.xs->Array.map(e => {...e, n: e.n, x: e.x + 1.0})
+      ms = ms->Array.map(((id, x, ok, n)) => (id, x + 1.0, ok, n))
+    }
+    }
+    same(h.xs, ms, op)
+    shown = (shown + String.length(`${h.xs}`) + round) % 1000003
+    if Array.length(ms) > 60 {
+      h.xs = []
+      ms = []
+    }
+  }
+  kept
+  ->Array.forEachWithIndex(
+    (xs, i) => same(xs, keptRows->Array.unsafeGet(i), 99),
+  )
+  shown
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for seed in 1 to 40 { Console.log(run(seed, 500)) }
+  Ok()
+}

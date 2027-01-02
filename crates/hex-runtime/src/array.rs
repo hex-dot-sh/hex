@@ -1,8 +1,12 @@
 //! Arrays (§7, T44): a small object that points to its elements.
 //!
-//! Layout: the [`Header`], then the length and the capacity as `u64`s, the
-//! address of the first element, the owner, and the size of an element and
-//! whether elements are objects, as `u32`s. Elements are stored one after
+//! Layout: the [`Header`], then the length as a `u64`, the owner, the
+//! address of the first element, the capacity as a `u64`, and the size of an
+//! element and whether elements are objects, as `u32`s. The capacity is not
+//! next to the length: a push reads both just after the last push wrote the
+//! length, and when the two are read as one pair the processor waits for that
+//! write to reach its cache. `hex-ffi` knows where the length, the address
+//! and the last two are, so those stay. Elements are stored one after
 //! the other at their natural size (an `u8` takes one byte, an object a
 //! pointer), in a buffer of their own.
 //!
@@ -20,12 +24,12 @@ use crate::string::hex_string_new;
 /// Where the length is, which compiled code reads.
 pub const LEN: usize = HEADER_SIZE;
 /// Where the capacity is, which compiled code reads to push (T248).
-pub const CAP: usize = HEADER_SIZE + 8;
+pub const CAP: usize = HEADER_SIZE + 24;
 /// Where the address of the first element is, which compiled code reads.
 pub const DATA: usize = HEADER_SIZE + 16;
 /// Where the owner is, which compiled code reads to tell whether the array
 /// can change in place (T248).
-pub const OWNER: usize = HEADER_SIZE + 24;
+pub const OWNER: usize = HEADER_SIZE + 8;
 const SIZE: usize = HEADER_SIZE + 32;
 const OBJECTS: usize = HEADER_SIZE + 36;
 const ARRAY_SIZE: usize = HEADER_SIZE + 40;
@@ -59,22 +63,24 @@ unsafe fn owner(object: *const Header) -> *mut Header {
     field::<*mut Header>(object, OWNER).read()
 }
 
-/// A zeroed buffer for `cap` elements of `size` bytes; null when that is
-/// no bytes at all. A size past what the address space holds is out of
+/// A buffer for `cap` elements of `size` bytes, zeroed or holding nothing
+/// yet; null when that is no bytes at all. A size past what the address space holds is out of
 /// memory, as one the allocator cannot give (R7).
-unsafe fn buffer(cap: u64, size: usize) -> *mut u8 {
+unsafe fn buffer(cap: u64, size: usize, zeroed: bool) -> *mut u8 {
     match usize::try_from(cap)
         .ok()
         .and_then(|cap| cap.checked_mul(size))
     {
-        Some(bytes) => crate::alloc::buffer(bytes),
+        Some(bytes) if zeroed => crate::alloc::buffer(bytes),
+        Some(bytes) => crate::alloc::raw_buffer(bytes),
         None => crate::panic::panic_message("out of memory", None),
     }
 }
 
-/// A new array that owns a buffer of `cap` zeroed elements, `len` of them
-/// in use.
-unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool) -> *mut Header {
+/// A new array that owns a buffer of `cap` elements, `len` of them in use.
+/// Unless they are `zeroed`, the caller writes those before anything reads
+/// them; the ones past `len` are written as the array grows over them.
+unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool, zeroed: bool) -> *mut Header {
     let drop = if objects {
         hex_drop_object_array
     } else {
@@ -83,7 +89,7 @@ unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool) -> *mut Header 
     let object = hex_alloc(ARRAY_SIZE as u64, Some(drop));
     field::<u64>(object, LEN).write(len);
     field::<u64>(object, CAP).write(cap);
-    field::<*mut u8>(object, DATA).write(buffer(cap, size));
+    field::<*mut u8>(object, DATA).write(buffer(cap, size, zeroed));
     field::<u32>(object, SIZE).write(size as u32);
     field::<u32>(object, OBJECTS).write(u32::from(objects));
     object
@@ -93,7 +99,7 @@ unsafe fn owning(len: u64, cap: u64, size: usize, objects: bool) -> *mut Header 
 /// compiler fills; `objects` tells whether the elements are objects.
 #[no_mangle]
 pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Header {
-    unsafe { owning(len, len, size as usize, objects) }
+    unsafe { owning(len, len, size as usize, objects, true) }
 }
 
 /// A new array of the `len` elements of `size` bytes at `table`, read-only
@@ -112,7 +118,7 @@ pub unsafe extern "C" fn hex_array_from(
     size: u64,
     objects: bool,
 ) -> *mut Header {
-    let object = owning(len, len, size as usize, objects);
+    let object = owning(len, len, size as usize, objects, false);
     let bytes = len as usize * size as usize;
     if bytes > 0 {
         std::ptr::copy_nonoverlapping(table, data(object), bytes);
@@ -124,7 +130,7 @@ pub unsafe extern "C" fn hex_array_from(
 /// not grow it (`Array.withCapacity`, T46); a negative `cap` is 0.
 #[no_mangle]
 pub extern "C" fn hex_array_with_capacity(cap: i64, size: u64, objects: bool) -> *mut Header {
-    unsafe { owning(0, cap.max(0) as u64, size as usize, objects) }
+    unsafe { owning(0, cap.max(0) as u64, size as usize, objects, false) }
 }
 
 /// The strings of `object` with `sep` between them (`Array.join`, D12).
@@ -179,7 +185,7 @@ pub unsafe extern "C" fn hex_array_is_unique(object: *const Header) -> bool {
 pub unsafe extern "C" fn hex_array_copy(object: *const Header) -> *mut Header {
     let (count, size) = (len(object), size(object));
     crate::prof::copied(count as usize * size);
-    let copy = owning(count, count, size, objects(object));
+    let copy = owning(count, count, size, objects(object), false);
     if count > 0 && size > 0 {
         std::ptr::copy_nonoverlapping(data(object), data(copy), count as usize * size);
     }
@@ -196,7 +202,7 @@ pub unsafe extern "C" fn hex_array_copy(object: *const Header) -> *mut Header {
 /// (T248); the objects among them get one more reference.
 unsafe fn copied(parts: [(*const u8, u64); 2], size: usize, objects: bool) -> *mut Header {
     let count = parts[0].1 + parts[1].1;
-    let array = owning(count, count, size, objects);
+    let array = owning(count, count, size, objects, false);
     let mut at = data(array);
     for (from, count) in parts {
         let bytes = count as usize * size;
@@ -270,7 +276,7 @@ pub unsafe extern "C" fn hex_array_concat(
 #[no_mangle]
 pub unsafe extern "C" fn hex_array_slice(object: *const Header, start: u64) -> *mut Header {
     let size = size(object);
-    let slice = owning(len(object) - start, 0, size, objects(object));
+    let slice = owning(len(object) - start, 0, size, objects(object), false);
     field::<*mut u8>(slice, DATA).write(data(object).wrapping_add(start as usize * size));
     // A slice of a slice keeps the buffer's owner itself.
     let parent = match owner(object) {
@@ -296,7 +302,7 @@ pub unsafe extern "C" fn hex_array_push_slot(object: *mut Header) -> u64 {
     if count == cap {
         let bigger = cap.saturating_mul(2).max(4);
         let old = data(object);
-        let new = buffer(bigger, size);
+        let new = buffer(bigger, size, false);
         if count > 0 && size > 0 {
             std::ptr::copy_nonoverlapping(old, new, count as usize * size);
         }
@@ -366,10 +372,22 @@ pub extern "C" fn hex_index_message(index: i64, len: u64) -> *mut Header {
 pub fn of_objects(items: &[*mut Header]) -> *mut Header {
     let size = std::mem::size_of::<*mut Header>();
     unsafe {
-        let object = owning(items.len() as u64, items.len() as u64, size, true);
+        let object = owning(items.len() as u64, items.len() as u64, size, true, false);
         let elements = data(object) as *mut *mut Header;
         if !items.is_empty() {
             std::ptr::copy_nonoverlapping(items.as_ptr(), elements, items.len());
+        }
+        object
+    }
+}
+
+/// An array of the 8-byte numbers `words`.
+pub fn of_words(words: &[u64]) -> *mut Header {
+    // SAFETY: a buffer of as many words.
+    unsafe {
+        let object = owning(words.len() as u64, words.len() as u64, 8, false, false);
+        if !words.is_empty() {
+            std::ptr::copy_nonoverlapping(words.as_ptr(), data(object).cast(), words.len());
         }
         object
     }
@@ -423,7 +441,7 @@ pub unsafe extern "C" fn hex_drop_array(object: *mut Header, mode: u64) {
 /// drop function then replaces with copies.
 unsafe fn own_buffer(object: *mut Header) {
     let (count, size) = (len(object), size(object));
-    let new = buffer(count, size);
+    let new = buffer(count, size, false);
     if count > 0 && size > 0 {
         std::ptr::copy_nonoverlapping(data(object), new, count as usize * size);
     }

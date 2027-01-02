@@ -77,7 +77,9 @@ fn chunk_layout() -> Layout {
 }
 
 fn header() -> Option<*mut TaskHeader> {
-    crate::unwind::current_header()
+    // SAFETY: this thread's pool.
+    let header = unsafe { (*crate::pool::mine()).header };
+    (!header.is_null()).then_some(header)
 }
 
 /// The running task's innermost arena, if any.

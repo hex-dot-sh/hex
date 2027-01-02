@@ -20,6 +20,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hex_syntax::ast::*;
+use hex_syntax::fast::FastMap;
 use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::loader::{module_name, Loader, NoFiles};
@@ -378,16 +379,16 @@ pub struct Resolution {
     /// The definition each resolved name refers to, by the span of the
     /// name: values and constructors in expressions and patterns, types and
     /// type variables. Names left for module resolution are absent.
-    pub uses: HashMap<Span, DefId>,
+    pub uses: FastMap<Span, DefId>,
     /// What each module name that starts a path in the main file stands
     /// for, by the span of the name: the file modules and the names in
     /// scope that [`Resolution::uses`] leaves out, and the name of a
     /// dependency. Kept apart from `uses`, so that the uses of a value or
     /// a type are what they were; an editor reads it for hover and go to
     /// definition.
-    pub module_uses: HashMap<Span, ModuleUse>,
+    pub module_uses: FastMap<Span, ModuleUse>,
     /// The definition each binding creates, by the span of the bound name.
-    pub bindings: HashMap<Span, DefId>,
+    pub bindings: FastMap<Span, DefId>,
     /// The `/** */` comment of a definition, markers included (T111, D103).
     pub docs: HashMap<DefId, Span>,
     /// The members of each module, by the module's definition, and of
@@ -422,7 +423,7 @@ pub struct Resolution {
     pub stdlib_files: HashSet<u32>,
     /// The parameters of stdlib functions that change the caller's
     /// variable, by index (D9).
-    pub inout: HashMap<DefId, Vec<usize>>,
+    pub inout: FastMap<DefId, Vec<usize>>,
     /// The closure parameters of stdlib functions that keep the closure or
     /// run it on another task, by index (§5).
     pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
@@ -442,10 +443,10 @@ pub struct Resolution {
     /// What each name in `@deriving(...)` stands for, by the span of its
     /// path (D151): a trait, or a module that may declare a derive. A name
     /// that is not found is absent, and was reported.
-    pub derive_uses: HashMap<Span, DefId>,
+    pub derive_uses: FastMap<Span, DefId>,
     /// `Json` in `f.attrs.Json.key` in a derive block: the derive whose
     /// attributes are read, by the span of its name (T409).
-    pub attr_derive_uses: HashMap<Span, DefId>,
+    pub attr_derive_uses: FastMap<Span, DefId>,
     /// The derive that each attribute named after one, such as
     /// `@Json.key`, belongs to, by the span of the attribute (D151); also
     /// each short one, such as `@key`, that one derive of its type has

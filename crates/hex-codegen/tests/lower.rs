@@ -385,6 +385,14 @@ fn a_release_build_runs_a_for_loop_in_chunks() {
 /// The IR of the function `name` in a `--release` build of a program
 /// (T200).
 fn release_function(text: &str, name: &str) -> String {
+    let program = release_program(text);
+    let start = program.find(&format!("fn {name}(")).expect("the function");
+    let end = start + program[start..].find("\n}\n").expect("its end") + 3;
+    program[start..end].to_string()
+}
+
+/// The IR of a `--release` build of a program.
+fn release_program(text: &str) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -392,12 +400,9 @@ fn release_function(text: &str, name: &str) -> String {
     let checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    let program = hex_codegen::lower_release(&file, &parsed.module, &res, &checked)
+    hex_codegen::lower_release(&file, &parsed.module, &res, &checked)
         .expect("lowers")
-        .to_string();
-    let start = program.find(&format!("fn {name}(")).expect("the function");
-    let end = start + program[start..].find("\n}\n").expect("its end") + 3;
-    program[start..end].to_string()
+        .to_string()
 }
 
 #[test]
@@ -553,16 +558,17 @@ fn a_release_build_makes_an_array_unique_once_per_loop() {
 
 #[test]
 fn a_release_build_reads_and_changes_element_fields_without_counting() {
+    // The records hold a string, so the array holds pointers to them.
     // T258: `xs[i].y` and `xs[i].x` are read with `peek`, neither reset
     // nor counted, and `xs[i].y = v` takes the record out of the array
     // with `peek` too, its slot's reference with it, before the record is
     // made unique and put back: no `inc` or `dec` in the loop.
     let update = release_function(
-        "type point = {id: int, x: int, mut y: int}\n\
+        "type point = {id: string, x: int, mut y: int}\n\
          let update = (mut xs: array<point>, n: int): array<point> => {\n  \
          for i in 0 to n - 1 { xs[i].y = (xs->Array.unsafeGet(i).y + xs->Array.unsafeGet(i).x) % 1000 }\n  xs\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(update([{id: 1, x: 2, y: 3}], 1)->Array.unsafeGet(0).y)\n  Ok()\n}\n",
+         Console.log(update([{id: \"1\", x: 2, y: 3}], 1)->Array.unsafeGet(0).y)\n  Ok()\n}\n",
         "Main.update",
     );
     let start = update.find("loop").expect("the loop");
@@ -576,12 +582,12 @@ fn a_release_build_reads_and_changes_element_fields_without_counting() {
     // is given where it is: a parameter it only reads is not a counted
     // copy. `find` counts each element once, as it may return it.
     let first = release_function(
-        "type point = {id: int, x: int}\n\
+        "type point = {id: int, x: int, name: string}\n\
          let first = (ys: array<point>, k: int): int => {\n  let mut xs = ys\n  \
-         xs->Array.push({id: 0, x: 0})\n  switch xs->Array.find(p => p.x > k) {\n  \
+         xs->Array.push({id: 0, x: 0, name: \"\"})\n  switch xs->Array.find(p => p.x > k) {\n  \
          | Some(p) => p.id\n  | None => 0\n  }\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(first([{id: 1, x: 2}], 1))\n  Ok()\n}\n",
+         Console.log(first([{id: 1, x: 2, name: \"\"}], 1))\n  Ok()\n}\n",
         "Main.first",
     );
     assert!(!first.contains("call closure"), "{first}");
@@ -590,40 +596,110 @@ fn a_release_build_reads_and_changes_element_fields_without_counting() {
     assert_eq!(body.matches("= element ").count(), 1, "{first}");
     assert!(!body.contains("inc "), "{first}");
     // `toSorted` is too large to put in place, so it is called in a copy
-    // for the code of its comparison (D308), which calls a copy of that
-    // code by name: the two elements it compares are lent to it, and
-    // neither they nor the closure are counted for the call.
-    let text = "type point = {id: int, key: int}\n\
+    // for the code of its comparison (D308), and that code is put in place
+    // there: nothing is counted for a comparison.
+    let text = "type point = {id: int, key: int, name: string}\n\
          let sorted = (xs: array<point>): array<point> =>\n  \
          xs->Array.toSorted((a, b) => compare(a.key, b.key))\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(sorted([{id: 1, key: 2}])->Array.unsafeGet(0).id)\n  Ok()\n}\n";
+         Console.log(sorted([{id: 1, key: 2, name: \"\"}])->Array.unsafeGet(0).id)\n  Ok()\n}\n";
     let sorted = release_function(text, "Main.sorted");
     let copy = "Array.toSorted<point> (for Main.sorted.closure@3:22)";
     assert!(sorted.contains(&format!("call {copy}(")), "{sorted}");
-    let code = release_function(text, "Main.sorted.closure@3:22 (called by name)");
-    assert_eq!(
-        code.lines().next().map(|l| l.matches("borrowed").count()),
-        Some(3),
-        "{code}"
-    );
     let sorts = release_function(text, copy);
-    assert!(!sorts.contains("call closure"), "{sorts}");
-    let compared = sorts
-        .lines()
-        .skip_while(|l| !l.contains("(called by name)("))
-        .count();
-    assert!(compared > 0, "{sorts}");
-    let before: Vec<&str> = sorts
-        .lines()
-        .take_while(|l| !l.contains("(called by name)("))
+    for call in ["call closure", "call Main.sorted"] {
+        assert!(!sorts.contains(call), "{call}: {sorts}");
+    }
+    let compared: Vec<&str> = (sorts.lines())
+        .skip_while(|l| !l.contains("= peek v"))
+        .take_while(|l| !l.contains("if v"))
         .collect();
-    let near = &before[before.len().saturating_sub(16)..];
+    assert!(!compared.is_empty(), "{sorts}");
     assert!(
-        near.iter()
+        compared
+            .iter()
             .all(|l| !l.contains("inc ") && !l.contains("= element ")),
         "{sorts}"
     );
+}
+
+#[test]
+fn an_array_of_records_of_numbers_holds_their_fields() {
+    // D364: no object is made or counted for an element, and a field is
+    // read and written where the array has it: `x` of the record `i` at
+    // the word `3 * i + 1`, and `on` at the byte `8 * (3 * i + 2)`.
+    let program = |body: &str| {
+        format!(
+            "type point = {{id: int, mut x: float, on: bool}}
+             let f = (mut xs: array<point>, n: int): array<point> => {{
+{body}
+  xs
+}}
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{
+               Console.log(f([{{id: 1, x: 2.0, on: true}}], 1))
+  Ok()
+}}
+"
+        )
+    };
+    for body in [
+        "  for i in 0 to n - 1 { if xs->Array.unsafeGet(i).on { xs[i].x = 1.0 } }",
+        "  for i in 0 to n - 1 { xs->Array.push({id: i, x: 0.5, on: false}) }",
+        "  xs = xs->Array.filter(p => p.on)->Array.map(p => {...p, x: p.x + 1.0})",
+        "  for p in xs { if p.id == n { xs[0] = p } }",
+    ] {
+        let f = release_function(&program(body), "Main.f");
+        for object in ["construct", "call "] {
+            assert!(!f.contains(object), "{object}: {f}");
+        }
+    }
+    let f = release_function(
+        &program("  for i in 0 to n - 1 { if xs->Array.unsafeGet(i).on { xs[i].x = 1.0 } }"),
+        "Main.f",
+    );
+    insta::assert_snapshot!(f);
+    // One with a string, of more than four fields, or of none of its own
+    // (a tuple) is an object, to which the array points.
+    for ty in [
+        "{id: int, name: string}",
+        "{a: int, b: int, c: int, d: int, e: int}",
+        "(int, int)",
+    ] {
+        let text = format!(
+            "type t = {ty}
+let first = (xs: array<t>): t => xs->Array.unsafeGet(0)
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{
+               Console.log(first([]))
+  Ok()
+}}
+"
+        );
+        let first = release_function(&text, "Main.first");
+        assert!(first.contains("obj = peek v0["), "{first}");
+    }
+}
+
+#[test]
+fn json_of_nested_records_is_written_in_one_text() {
+    // The value of a field is written after its key, not as a text of its
+    // own that is then copied in.
+    let text = "@deriving(Json)
+type inner = {n: int}
+         @deriving(Json)
+type outer = {inner: inner, all: array<inner>}
+         let text = (o: outer): string => Json.print(o->Json.toJson)
+         pub let main = (_args: array<string>): result<unit, Error.t> => {
+           Console.log(text({inner: {n: 1}, all: [{n: 2}]}))
+  Ok()
+}
+";
+    let outer = release_function(text, "Json.Codec[record].toJson<outer>");
+    for into in ["toJson<inner>.into(", "listed<inner>.into("] {
+        assert!(outer.contains(into), "{into}: {outer}");
+    }
+    let inner = release_function(text, "Json.Codec[record].toJson<inner>.into");
+    assert!(inner.contains("hex_json_append_begin"), "{inner}");
+    assert!(!inner.contains("hex_json_append_open"), "{inner}");
 }
 
 #[test]

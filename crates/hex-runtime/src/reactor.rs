@@ -32,6 +32,9 @@ const WAKE: Token = Token(usize::MAX);
 struct Ready {
     readable: bool,
     writable: bool,
+    /// The other side has ended what it sends, or the source failed: the
+    /// reactor says so once, so after that there is nothing to wait for.
+    closed: bool,
     reader: Option<Waker>,
     writer: Option<Waker>,
 }
@@ -155,6 +158,7 @@ fn run(mut poll: Poll) {
             let mut woken = Vec::new();
             if event.is_readable() || event.is_read_closed() || event.is_error() {
                 ready.readable = true;
+                ready.closed |= event.is_read_closed() || event.is_error();
                 woken.extend(ready.reader.take());
             }
             if event.is_writable() || event.is_write_closed() || event.is_error() {
@@ -205,10 +209,9 @@ fn fire_due(reactor: &Reactor) {
 
 /// Adds a timer that fires after `duration`, and wakes the reactor when
 /// its poll may be waiting for a later one.
-fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
+fn add_timer(at: Instant, timer: Arc<Timer>) -> u64 {
     let reactor = reactor();
     let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
-    let at = Instant::now() + duration;
     {
         let mut timers = lock(reactor.shard(id));
         timers.due.push(Reverse((at, id)));
@@ -246,13 +249,18 @@ pub struct Alarm {
 /// Runs `action` on the reactor thread after `duration`, unless the alarm
 /// is stopped first. The action must be short and must not wait.
 pub fn after(duration: Duration, action: impl FnOnce() + Send + 'static) -> Alarm {
+    at(Instant::now() + duration, action)
+}
+
+/// As [`after`], at the time `when`.
+fn at(when: Instant, action: impl FnOnce() + Send + 'static) -> Alarm {
     let timer = Arc::new(Timer {
         fired: AtomicBool::new(false),
         waker: Mutex::new(None),
         action: Mutex::new(Some(Box::new(action))),
     });
     Alarm {
-        id: add_timer(duration, timer),
+        id: add_timer(when, timer),
     }
 }
 
@@ -281,7 +289,7 @@ pub fn sleep_unless_cancelled(duration: Duration, cancellable: bool) -> bool {
         waker: Mutex::new(Waker::current()),
         action: Mutex::new(None),
     });
-    let id = add_timer(duration, timer.clone());
+    let id = add_timer(Instant::now() + duration, timer.clone());
     let fired = || timer.fired.load(Ordering::Acquire);
     let stopped = if cancellable {
         !crate::scope::park_until(fired)
@@ -421,6 +429,12 @@ impl Registration {
         self.wait_until(false, deadline)
     }
 
+    /// Whether the other side has ended what it sends, or the source
+    /// failed: a wait for more would be one for nothing.
+    pub fn closed(&self) -> bool {
+        lock(&self.ready).closed
+    }
+
     fn wait_until(&self, read: bool, deadline: Instant) -> Wait {
         if deadline <= Instant::now() {
             // The time is up: no timer, and no trip through the reactor.
@@ -439,23 +453,20 @@ impl Registration {
         let timed_out = Arc::new(AtomicBool::new(false));
         let alarm = {
             let (timed_out, ready) = (timed_out.clone(), self.ready.clone());
-            after(
-                deadline.saturating_duration_since(Instant::now()),
-                move || {
-                    // Under the lock, as the reactor wakes: the task clears its
-                    // waker under it before it goes on.
-                    let mut ready = lock(&ready);
-                    timed_out.store(true, Ordering::Release);
-                    let waker = if read {
-                        ready.reader.take()
-                    } else {
-                        ready.writer.take()
-                    };
-                    if let Some(waker) = waker {
-                        waker.wake();
-                    }
-                },
-            )
+            at(deadline, move || {
+                // Under the lock, as the reactor wakes: the task clears its
+                // waker under it before it goes on.
+                let mut ready = lock(&ready);
+                timed_out.store(true, Ordering::Release);
+                let waker = if read {
+                    ready.reader.take()
+                } else {
+                    ready.writer.take()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            })
         };
         fn flag(ready: &mut Ready, read: bool) -> &mut bool {
             if read {

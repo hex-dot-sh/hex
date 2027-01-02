@@ -461,7 +461,16 @@ impl Builder<'_, '_> {
 
     fn derive_array(&mut self, kind: Derive, element: &Type, at: Span) {
         let (a, b) = (VarId(0), VarId(1));
-        let stored = self.cx.ty(element, at);
+        let kept = self.cx.element(element, at);
+        // The fields of records stored flat are compared where they are,
+        // unless the record says how it is compared.
+        let parts = match &kept.flat {
+            Some(flat) if self.cx.operation(kind, element, at).is_none() => {
+                let (_, fields) = self.cx.record(element).expect("a record");
+                Some((flat.clone(), fields))
+            }
+            _ => None,
+        };
         let len = self.let_(I64, Value::Length(a));
         match kind {
             Derive::Eq => {
@@ -474,15 +483,20 @@ impl Builder<'_, '_> {
                     else_: differ,
                 });
                 self.each_index(len, at, |s, i| {
-                    let x = s.let_(stored, Value::PeekElement(a, i));
-                    let y = s.let_(stored, Value::PeekElement(b, i));
+                    if let Some((flat, fields)) = &parts {
+                        let pairs = s.flat_pairs(a, b, i, flat);
+                        for ((x, y), field) in pairs.into_iter().zip(fields) {
+                            let same = s.equal(x, y, &field.ty, at);
+                            s.return_unless(same);
+                        }
+                        return;
+                    }
+                    let x = s.peek_element(a, i, &kept);
+                    let y = s.peek_element(b, i, &kept);
                     let same = s.equal(x, y, element, at);
-                    let (differ, _) = s.nested(|s| s.give_back(Ty::Bool, Const::Bool(false)));
-                    s.push(Stmt::If {
-                        cond: same,
-                        then: Vec::new(),
-                        else_: differ,
-                    });
+                    s.peeked(x, &kept);
+                    s.peeked(y, &kept);
+                    s.return_unless(same);
                 });
                 self.give_back(Ty::Bool, Const::Bool(true));
             }
@@ -498,19 +512,20 @@ impl Builder<'_, '_> {
                     else_,
                 });
                 self.each_index(shorter, at, |s, i| {
-                    let x = s.let_(stored, Value::PeekElement(a, i));
-                    let y = s.let_(stored, Value::PeekElement(b, i));
+                    if let Some((flat, fields)) = &parts {
+                        let pairs = s.flat_pairs(a, b, i, flat);
+                        for ((x, y), field) in pairs.into_iter().zip(fields) {
+                            let order = s.ordering(x, y, &field.ty, at);
+                            s.return_if_ordered(order);
+                        }
+                        return;
+                    }
+                    let x = s.peek_element(a, i, &kept);
+                    let y = s.peek_element(b, i, &kept);
                     let order = s.ordering(x, y, element, at);
-                    let zero = s.let_(I64, Value::Const(Const::Int(0)));
-                    let differ = s.let_(Ty::Bool, Value::Compare(CmpOp::Ne, order, zero));
-                    let (then, _) = s.nested(|s| {
-                        s.leave(Stmt::Return(order));
-                    });
-                    s.push(Stmt::If {
-                        cond: differ,
-                        then,
-                        else_: Vec::new(),
-                    });
+                    s.peeked(x, &kept);
+                    s.peeked(y, &kept);
+                    s.return_if_ordered(order);
                 });
                 // Equal up to the shorter one's length: the shorter first.
                 let int = Type::Con(TyCon::Int, Vec::new());
@@ -528,14 +543,39 @@ impl Builder<'_, '_> {
                         then: comma,
                         else_: Vec::new(),
                     });
-                    let x = s.let_(stored, Value::PeekElement(a, i));
+                    let x = s.peek_element(a, i, &kept);
                     s.show_into(x, element, b, at);
+                    s.peeked(x, &kept);
                 });
                 self.text(b, "]");
                 self.give_back(Ty::Unit, Const::Unit);
             }
             Derive::Hash => unreachable!("hash has its own lowering"),
         }
+    }
+
+    /// Returns `false` unless `same`.
+    fn return_unless(&mut self, same: VarId) {
+        let (differ, _) = self.nested(|s| s.give_back(Ty::Bool, Const::Bool(false)));
+        self.push(Stmt::If {
+            cond: same,
+            then: Vec::new(),
+            else_: differ,
+        });
+    }
+
+    /// Returns `order` unless it is 0.
+    fn return_if_ordered(&mut self, order: VarId) {
+        let zero = self.let_(I64, Value::Const(Const::Int(0)));
+        let differ = self.let_(Ty::Bool, Value::Compare(CmpOp::Ne, order, zero));
+        let (then, _) = self.nested(|s| {
+            s.leave(Stmt::Return(order));
+        });
+        self.push(Stmt::If {
+            cond: differ,
+            then,
+            else_: Vec::new(),
+        });
     }
 
     /// A loop running `body` with each index from 0 below `len`.
@@ -902,14 +942,15 @@ impl Builder<'_, '_> {
     }
 
     fn hash_array(&mut self, array: VarId, element: &Type, at: Span) {
-        let stored = self.cx.ty(element, at);
+        let kept = self.cx.element(element, at);
         let len = self.let_(I64, Value::Length(array));
         let start = self.hash_bits(len);
         let acc = self.var(I64);
         self.push(Stmt::Assign(acc, start));
         self.each_index(len, at, |s, i| {
-            let value = s.let_(stored, Value::PeekElement(array, i));
+            let value = s.peek_element(array, i, &kept);
             let hashed = s.hash_value(value, element, at);
+            s.peeked(value, &kept);
             let mixed = s.let_(I64, Value::Runtime("hex_hash_mix", vec![acc, hashed]));
             s.push(Stmt::Assign(acc, mixed));
         });

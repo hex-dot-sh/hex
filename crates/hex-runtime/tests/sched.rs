@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use hex_runtime::sched::{run, spawn};
 use hex_runtime::task::{header_of, hex_preempt, park, yield_now, Waker};
@@ -167,7 +168,9 @@ fn a_busy_task_does_not_hold_up_others() {
         spawn(move || other.lock().unwrap().push("other ran")).unwrap();
         let marker = 0u8;
         let header = header_of(&marker as *const u8 as usize);
-        for _ in 0..3 {
+        // As a loop that runs for a few slices.
+        let started = std::time::Instant::now();
+        while started.elapsed() < 4 * hex_runtime::task::SLICE {
             // SAFETY: the header of this task's own region.
             unsafe { (*header).budget = -1 };
             hex_preempt();
@@ -191,4 +194,44 @@ fn a_panic_in_a_task_reaches_run() {
 #[test]
 fn spawn_outside_a_scheduler_is_an_error() {
     assert!(spawn(|| {}).is_err());
+}
+
+/// Tasks queued one after the other wake one worker, which wakes the next:
+/// the task that queued them does not let others run, so those must all
+/// start on other workers.
+#[test]
+fn tasks_queued_together_all_find_a_worker() {
+    const WORKERS: usize = 4;
+    const ROUNDS: usize = 200;
+    let slow = Arc::new(AtomicUsize::new(0));
+    let s = slow.clone();
+    run(WORKERS, move || {
+        for round in 0..ROUNDS {
+            let started = Arc::new(AtomicUsize::new(0));
+            for _ in 1..WORKERS {
+                let started = started.clone();
+                spawn(move || {
+                    // Each holds its worker until all have one.
+                    started.fetch_add(1, Ordering::SeqCst);
+                    while started.load(Ordering::SeqCst) < WORKERS - 1 {
+                        std::thread::yield_now();
+                    }
+                })
+                .unwrap();
+            }
+            let since = Instant::now();
+            while started.load(Ordering::SeqCst) < WORKERS - 1 {
+                std::thread::yield_now();
+            }
+            // A worker nobody woke looks for itself after 100 ms.
+            if since.elapsed() > Duration::from_millis(80) {
+                s.fetch_add(1, Ordering::SeqCst);
+            }
+            // At some rounds the workers still search, at others they sleep.
+            std::thread::sleep(Duration::from_micros(round as u64 % 8 * 10));
+        }
+    })
+    .unwrap();
+    let slow = slow.load(Ordering::SeqCst);
+    assert!(slow < ROUNDS / 10, "{slow} of {ROUNDS} rounds waited");
 }

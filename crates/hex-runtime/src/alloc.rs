@@ -102,6 +102,26 @@ fn physical() -> usize {
     }
 }
 
+/// A slab of `size` bytes at a multiple of `size`, for
+/// [`crate::pool`]; it may hold anything.
+pub fn slab(size: usize) -> *mut u8 {
+    // SAFETY: a size that is a power of two, and not zero.
+    let memory = unsafe { mi_malloc_aligned(size, size) } as *mut u8;
+    if memory.is_null() {
+        crate::panic::panic_message("out of memory", None);
+    }
+    memory
+}
+
+/// Gives back what [`slab`] gave.
+///
+/// # Safety
+///
+/// `memory` must come from [`slab`], and not be used again.
+pub unsafe fn free_slab(memory: *mut u8) {
+    mi_free(memory.cast());
+}
+
 /// Gives back what [`object`] gave.
 ///
 /// # Safety
@@ -118,12 +138,29 @@ pub unsafe fn free_object(memory: *mut u8) {
 ///
 /// None beyond the use of what it gives.
 pub unsafe fn buffer(size: usize) -> *mut u8 {
+    some_buffer(size, mi_zalloc_aligned)
+}
+
+/// [`buffer`] without zeroing the bytes: for elements that are written
+/// before the array's length takes them in.
+///
+/// # Safety
+///
+/// What it gives holds nothing that may be read.
+pub unsafe fn raw_buffer(size: usize) -> *mut u8 {
+    some_buffer(size, mi_malloc_aligned)
+}
+
+unsafe fn some_buffer(
+    size: usize,
+    allocate: unsafe extern "C" fn(usize, usize) -> *mut std::ffi::c_void,
+) -> *mut u8 {
     if size == 0 {
         return std::ptr::null_mut();
     }
     refuse_past_memory(size);
     crate::prof::allocated(size);
-    let memory = mi_zalloc_aligned(size, BUFFER_ALIGN) as *mut u8;
+    let memory = allocate(size, BUFFER_ALIGN) as *mut u8;
     if memory.is_null() {
         crate::panic::panic_message("out of memory", None);
     }

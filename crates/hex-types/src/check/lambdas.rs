@@ -80,12 +80,20 @@ impl Checker<'_> {
         }
         let reader = QueryReader;
         for loaded in &self.res.files {
+            // One without an error has none in its queries, and the types
+            // of what they are made of are not there.
+            if self.trusted.contains(&loaded.id) {
+                continue;
+            }
             self.file = loaded.id;
             for item in &loaded.module.items {
                 self.lambdas_in_item(item, &reader);
             }
         }
         self.file = 0;
+        if self.trusted.contains(&0) {
+            return;
+        }
         for item in &module.items {
             self.lambdas_in_item(item, &reader);
         }

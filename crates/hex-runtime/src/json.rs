@@ -9,26 +9,18 @@
 //! header, then the field.
 //! A member is a tuple of the key and the value.
 //!
-//! `Json.parse` (T97, D76) builds those objects here, with `sonic-rs`,
-//! whose serde visitor makes each value as it reads it: one object per
-//! value, and no other tree first. The compiler passes the drop functions
-//! of a `node` with one object field and of a member, as it would use
-//! them. When `sonic-rs` refuses the text, the stdlib's parser reads it
-//! again for the error D48 describes, which is why the rules here follow
-//! that parser's: `int` when the number is whole and fits, `Unsigned` when
-//! it is whole and fits a `u64` but not an `int` (D209), a key seen twice
-//! keeps its first place and its last value, and at most 128 levels.
+//! `Json.parse` reads a text onto a tape (`crate::json_read`), from which
+//! the stdlib's readers take the values a type asks for, with no object
+//! made for the others. What `Json.toJson` makes is text already, written
+//! by the `hex_json_append_*` functions.
 
 use std::cell::Cell;
-use std::fmt;
-
-use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 use crate::array::{len, object_at};
-use crate::object::{hex_alloc, hex_dec, DropFn, Header, HEADER_SIZE};
-use crate::string::{bytes, string_of};
+use crate::json_read::{plain_end, Tape};
+use crate::object::{hex_inc, Header, HEADER_SIZE};
+use crate::string::{bytes, digits, string_of, with_float_text, Writer};
 
-const TAG: usize = HEADER_SIZE;
 const FIELD: usize = HEADER_SIZE + 8;
 
 unsafe fn tag(object: *const Header) -> u32 {
@@ -39,6 +31,51 @@ unsafe fn field<T>(object: *const Header, at: usize) -> T {
     ((object as *const u8).add(FIELD + at) as *const T).read()
 }
 
+/// Where JSON is written.
+pub trait Out {
+    fn push(&mut self, byte: u8);
+    fn extend_from_slice(&mut self, text: &[u8]);
+
+    /// Writes `text`, in which nothing needs escaping, between quotes, and
+    /// a `:` after it when it is a `key`.
+    #[inline]
+    fn quoted(&mut self, text: &[u8], key: bool) {
+        self.push(b'"');
+        self.extend_from_slice(text);
+        self.push(b'"');
+        if key {
+            self.push(b':');
+        }
+    }
+}
+
+impl Out for Vec<u8> {
+    fn push(&mut self, byte: u8) {
+        Vec::push(self, byte);
+    }
+
+    fn extend_from_slice(&mut self, text: &[u8]) {
+        Vec::extend_from_slice(self, text);
+    }
+}
+
+impl Out for Writer {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        Writer::write(self, &[byte]);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, text: &[u8]) {
+        Writer::write(self, text);
+    }
+
+    #[inline]
+    fn quoted(&mut self, text: &[u8], key: bool) {
+        self.write_quoted(text, key);
+    }
+}
+
 /// What is left to write, last first.
 enum Step {
     Value(*const Header),
@@ -46,13 +83,183 @@ enum Step {
     Raw(&'static [u8]),
 }
 
+/// Where a value of a `document` is: `Read(document, at)`.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    tape: &'a [u64],
+    text: &'a [u8],
+}
+
+impl<'a> Place<'a> {
+    /// The document of the node `read`, and where in its tape the value is.
+    ///
+    /// # Safety
+    ///
+    /// `read` must be a live `Read`, kept for as long as the place is used.
+    unsafe fn of(read: &'a *const Header) -> (Place<'a>, usize) {
+        let document = (*read as *const u8).add(FIELD) as *const *const Header;
+        let parts = &*((*document as *const u8).add(FIELD) as *const [*const Header; 2]);
+        (
+            Place::in_document(&parts[0], &parts[1]),
+            field::<u64>(*read, 8) as usize,
+        )
+    }
+
+    /// The document of a tape and the text it was read from.
+    ///
+    /// # Safety
+    ///
+    /// Both must be live, and kept for as long as the place is used.
+    unsafe fn in_document(tape: &'a *const Header, text: &'a *const Header) -> Place<'a> {
+        Place {
+            tape: std::slice::from_raw_parts(
+                crate::array::data(*tape) as *const u64,
+                len(*tape) as usize,
+            ),
+            text: bytes(text),
+        }
+    }
+
+    fn string(&self, at: usize) -> &'a [u8] {
+        let (start, len) = (
+            self.tape[at + 1] as usize,
+            (self.tape[at] >> KIND_BITS) as usize,
+        );
+        let from = if self.tape[at] & SIDE == 0 {
+            self.text
+        } else {
+            self.side()
+        };
+        &from[start..start + len]
+    }
+
+    /// The text of the strings that had an escape: the words of the tape
+    /// after those of the document's value.
+    fn side(&self) -> &'a [u8] {
+        let end = match self.tape[0] & KIND {
+            LIST | FIELDS => self.tape[1] as usize,
+            _ => 2,
+        };
+        let words = &self.tape[end..];
+        // SAFETY: the bytes of the words.
+        unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 8) }
+    }
+
+    /// Writes the value at `at`, which ends before the next one.
+    fn write(&self, out: &mut impl Out, at: usize) {
+        // The containers that are open: where each ends, and its bracket.
+        let mut open: Vec<(usize, u8)> = Vec::new();
+        let mut at = at;
+        // Whether the next value is the first in its container, or follows
+        // its key.
+        let mut first = true;
+        loop {
+            while let Some(&(end, close)) = open.last() {
+                if at < end {
+                    break;
+                }
+                out.push(close);
+                open.pop();
+                first = false;
+            }
+            if open.is_empty() && !first {
+                return;
+            }
+            if !first {
+                out.push(b',');
+            }
+            if let Some((_, b'}')) = open.last() {
+                quote_as(out, self.string(at), true);
+                at += 2;
+            }
+            first = false;
+            let (word, value) = (self.tape[at], self.tape[at + 1]);
+            match word & KIND {
+                NULL => out.extend_from_slice(b"null"),
+                BOOLEAN if value != 0 => out.extend_from_slice(b"true"),
+                BOOLEAN => out.extend_from_slice(b"false"),
+                INTEGER => write_int(out, value as i64),
+                UNSIGNED => out.extend_from_slice(digits(value, false, &mut [0; 20])),
+                NUMBER => write_float(out, f64::from_bits(value), false),
+                TEXT => quote(out, self.string(at)),
+                kind => {
+                    let (bracket, close) = if kind == LIST {
+                        (b'[', b']')
+                    } else {
+                        (b'{', b'}')
+                    };
+                    out.push(bracket);
+                    open.push((value as usize, close));
+                    first = true;
+                }
+            }
+            at += 2;
+        }
+    }
+}
+
+fn write_int(out: &mut impl Out, n: i64) {
+    out.extend_from_slice(digits(n.unsigned_abs(), n < 0, &mut [0; 20]));
+}
+
+/// A `float` as JSON. NaN and the infinities have no JSON form (reference
+/// §8) and are `null`, but in the text of a `Written` (`written`), from
+/// which the value may be read again, they are a byte no JSON text has.
+fn write_float(out: &mut impl Out, x: f64, written: bool) {
+    if x.is_finite() {
+        with_float_text(x, |text| out.extend_from_slice(text));
+    } else if !written {
+        out.extend_from_slice(b"null");
+    } else if x.is_nan() {
+        out.push(WRITTEN_NAN);
+    } else if x > 0.0 {
+        out.push(WRITTEN_INFINITY);
+    } else {
+        out.push(WRITTEN_NEGATIVE);
+    }
+}
+
+const WRITTEN_NAN: u8 = 1;
+const WRITTEN_INFINITY: u8 = 2;
+const WRITTEN_NEGATIVE: u8 = 3;
+
+/// Whether the text of a `Written` has a number JSON has no form for.
+fn unprintable(text: &[u8]) -> bool {
+    memchr::memchr3(WRITTEN_NAN, WRITTEN_INFINITY, WRITTEN_NEGATIVE, text).is_some()
+}
+
 /// `text` as a JSON string: only `"`, `\` and control characters are
 /// escaped (D48).
-pub fn quote(out: &mut Vec<u8>, text: &[u8]) {
+#[inline]
+pub fn quote(out: &mut impl Out, text: &[u8]) {
+    quote_as(out, text, false);
+}
+
+/// [`quote`], with a `:` after it when it is a `key`.
+#[inline]
+fn quote_as(out: &mut impl Out, text: &[u8], key: bool) {
+    let end = plain_end(text, 0);
+    if end == text.len() {
+        out.quoted(text, key);
+    } else {
+        escape(out, text, end);
+        if key {
+            out.push(b':');
+        }
+    }
+}
+
+/// `text` as a JSON string, whose first byte to escape is at `first`.
+#[inline(never)]
+fn escape(out: &mut impl Out, text: &[u8], first: usize) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push(b'"');
     let mut plain = 0;
-    for (i, &b) in text.iter().enumerate() {
+    let mut next = first;
+    loop {
+        let i = next;
+        out.extend_from_slice(&text[plain..i]);
+        let Some(&b) = text.get(i) else { break };
         let escaped: &[u8] = match b {
             b'"' => b"\\\"",
             b'\\' => b"\\\\",
@@ -61,11 +268,10 @@ pub fn quote(out: &mut Vec<u8>, text: &[u8]) {
             b'\t' => b"\\t",
             8 => b"\\b",
             12 => b"\\f",
-            0..=31 => b"",
-            _ => continue,
+            _ => b"",
         };
-        out.extend_from_slice(&text[plain..i]);
         plain = i + 1;
+        next = plain_end(text, plain);
         if escaped.is_empty() {
             out.extend_from_slice(b"\\u00");
             out.push(HEX[(b >> 4) as usize]);
@@ -74,7 +280,6 @@ pub fn quote(out: &mut Vec<u8>, text: &[u8]) {
             out.extend_from_slice(escaped);
         }
     }
-    out.extend_from_slice(&text[plain..]);
     out.push(b'"');
 }
 
@@ -85,25 +290,39 @@ pub fn quote(out: &mut Vec<u8>, text: &[u8]) {
 /// `json` must be a live object of the stdlib's `node`.
 #[no_mangle]
 pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
+    if tag(json) as u64 == WRITTEN {
+        // Its text is the value's, unless a number in it prints as `null`.
+        let text = field::<*mut Header>(json, 0);
+        if !unprintable(bytes(&text)) {
+            hex_inc(text);
+            return text;
+        }
+    }
     let mut out = Vec::with_capacity(64);
+    write(&mut out, json, false);
+    string_of(&out)
+}
+
+/// Writes `json`; `written` as for [`write_float`].
+unsafe fn write(out: &mut impl Out, json: *const Header, written: bool) {
     // A stack of its own, so nesting as deep as memory allows writes.
-    let mut steps = vec![Step::Value(json)];
-    while let Some(step) = steps.pop() {
+    let mut steps = Vec::new();
+    let mut next = Some(Step::Value(json));
+    while let Some(step) = next.take().or_else(|| steps.pop()) {
         let value = match step {
             Step::Raw(text) => {
                 out.extend_from_slice(text);
                 continue;
             }
             Step::Member(pair) => {
-                quote(&mut out, bytes(&field::<*const Header>(pair, 0)));
-                out.push(b':');
+                quote_as(out, bytes(&field::<*const Header>(pair, 0)), true);
                 field::<*const Header>(pair, 8)
             }
             Step::Value(value) => value,
         };
-        match tag(value) {
-            0 => out.extend_from_slice(b"null"),
-            1 => {
+        match tag(value) as u64 {
+            NULL => out.extend_from_slice(b"null"),
+            BOOLEAN => {
                 let text: &[u8] = if field::<u8>(value, 0) != 0 {
                     b"true"
                 } else {
@@ -111,27 +330,24 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                 };
                 out.extend_from_slice(text);
             }
-            2 => out.extend_from_slice(field::<i64>(value, 0).to_string().as_bytes()),
-            7 => out.extend_from_slice(field::<u64>(value, 0).to_string().as_bytes()),
-            3 => {
-                // NaN and infinities have no JSON form (reference §8).
-                let x = field::<f64>(value, 0);
-                if x.is_finite() {
-                    out.extend_from_slice(crate::show::float_text(format!("{x:?}")).as_bytes());
-                } else {
-                    out.extend_from_slice(b"null");
-                }
+            INTEGER => write_int(out, field::<i64>(value, 0)),
+            UNSIGNED => {
+                out.extend_from_slice(digits(field::<u64>(value, 0), false, &mut [0; 20]));
             }
-            4 => quote(&mut out, bytes(&field::<*const Header>(value, 0))),
-            tag @ (5 | 6) => {
+            NUMBER => write_float(out, field::<f64>(value, 0), written),
+            TEXT => quote(out, bytes(&field::<*const Header>(value, 0))),
+            tag @ (LIST | FIELDS) => {
                 let items = field::<*const Header>(value, 0);
-                let (open, close): (u8, &'static [u8]) =
-                    if tag == 5 { (b'[', b"]") } else { (b'{', b"}") };
+                let (open, close): (u8, &'static [u8]) = if tag == LIST {
+                    (b'[', b"]")
+                } else {
+                    (b'{', b"}")
+                };
                 out.push(open);
                 steps.push(Step::Raw(close));
                 for i in (0..len(items)).rev() {
                     let item = object_at(items, i);
-                    steps.push(if tag == 5 {
+                    steps.push(if tag == LIST {
                         Step::Value(item)
                     } else {
                         Step::Member(item)
@@ -141,319 +357,280 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                     }
                 }
             }
-            _ => unreachable!("a node"),
-        }
-    }
-    string_of(&out)
-}
-
-thread_local! {
-    /// Whether the last [`hex_json_parse`] of this thread read the text.
-    static PARSED: Cell<bool> = const { Cell::new(false) };
-    /// Whether the parse running on this thread met a `float` zero.
-    static ZERO: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Whether `text` has a number that is a negative zero, as `-0`, `-0.0` or
-/// `-0e5`. `sonic-rs` gives each as `0.0`, while the stdlib's parser keeps
-/// `-0` an `int` and the others `-0.0` (D48), so such a text is read by
-/// that parser. A `-` in a string may look like one: then that parser
-/// reads it, with the same result.
-fn negative_zero(text: &[u8]) -> bool {
-    let mut rest = text;
-    while let Some(at) = rest.iter().position(|&b| b == b'-') {
-        let number = &rest[at + 1..];
-        let mantissa = number
-            .iter()
-            .take_while(|b| b.is_ascii_digit() || **b == b'.')
-            .copied();
-        let mut digits = 0;
-        let mut zero = true;
-        for b in mantissa {
-            if b.is_ascii_digit() {
-                digits += 1;
-                zero &= b == b'0';
-            }
-        }
-        if digits > 0 && zero {
-            return true;
-        }
-        rest = number;
-    }
-    false
-}
-
-/// How deep values may nest, as the stdlib's parser allows (D48).
-const DEEPEST: u32 = 128;
-
-/// The stack a level of nesting may need at most, with room to spare: an
-/// unoptimized build of `sonic-rs` takes several kilobytes a level.
-const STACK_MARGIN: usize = 64 << 10;
-
-/// The tags of `node`, in the order the stdlib declares them.
-const NULL: u64 = 0;
-const BOOLEAN: u64 = 1;
-const INTEGER: u64 = 2;
-const NUMBER: u64 = 3;
-const TEXT: u64 = 4;
-const LIST: u64 = 5;
-const FIELDS: u64 = 6;
-const UNSIGNED: u64 = 7;
-
-/// A reference this parse owns, released if the parse fails.
-struct Owned(*mut Header);
-
-impl Owned {
-    fn into_raw(self) -> *mut Header {
-        let raw = self.0;
-        std::mem::forget(self);
-        raw
-    }
-}
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: a reference this parse made and still holds.
-        unsafe { hex_dec(self.0) }
-    }
-}
-
-/// The drop functions of the objects a parse makes.
-#[derive(Clone, Copy)]
-struct Drops {
-    /// A `node` whose field is an object, as `Text`, `List` and `Fields`.
-    node: DropFn,
-    /// A member, a tuple of two objects.
-    member: DropFn,
-}
-
-/// A new object with tag `tag` and the 8-byte fields `fields`, as the
-/// compiler builds a constructor.
-fn object(tag: u64, fields: &[u64], drop: Option<DropFn>) -> Owned {
-    if fields.is_empty() {
-        // A constructor without fields is its value (D132).
-        return Owned(crate::object::no_fields(tag) as usize as *mut Header);
-    }
-    let size = FIELD + 8 * fields.len();
-    // SAFETY: room for the tag and the fields after the header, and `drop`
-    // releases what the compiler says those fields hold.
-    unsafe {
-        let object = hex_alloc(size as u64, drop);
-        let base = object as *mut u8;
-        (base.add(TAG) as *mut u64).write(tag);
-        for (i, field) in fields.iter().enumerate() {
-            (base.add(FIELD + 8 * i) as *mut u64).write(*field);
-        }
-        Owned(object)
-    }
-}
-
-/// A `node` whose field is the object `field`, which it takes over.
-fn holding(tag: u64, field: Owned, drops: Drops) -> Owned {
-    object(tag, &[field.into_raw() as u64], Some(drops.node))
-}
-
-/// Reads one value at `depth`: what `sonic-rs` calls for each value.
-#[derive(Clone, Copy)]
-struct Value {
-    drops: Drops,
-    depth: u32,
-}
-
-impl<'de> DeserializeSeed<'de> for Value {
-    type Value = Owned;
-
-    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Owned, D::Error> {
-        d.deserialize_any(self)
-    }
-}
-
-impl Value {
-    fn deeper<E: de::Error>(self) -> Result<Value, E> {
-        if self.depth >= DEEPEST {
-            return Err(E::custom("nested more than 128 levels deep"));
-        }
-        // `sonic-rs` recurses on the task's stack, which compiled code's
-        // checks do not cover: short of room, the stdlib's parser, which
-        // checks, reads the text instead.
-        if crate::task::stack_room() < STACK_MARGIN {
-            return Err(E::custom("short of stack"));
-        }
-        Ok(Value {
-            depth: self.depth + 1,
-            ..self
-        })
-    }
-}
-
-impl<'de> Visitor<'de> for Value {
-    type Value = Owned;
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-
-    fn visit_unit<E>(self) -> Result<Owned, E> {
-        Ok(object(NULL, &[], None))
-    }
-
-    fn visit_bool<E>(self, value: bool) -> Result<Owned, E> {
-        Ok(object(BOOLEAN, &[u64::from(value)], None))
-    }
-
-    fn visit_i64<E>(self, value: i64) -> Result<Owned, E> {
-        Ok(object(INTEGER, &[value as u64], None))
-    }
-
-    fn visit_u64<E>(self, value: u64) -> Result<Owned, E> {
-        // Whole, but not an `int`: `Unsigned`, as the stdlib's parser
-        // makes when `Int.parse` fails and `U64.parse` does not (D209).
-        Ok(match i64::try_from(value) {
-            Ok(value) => object(INTEGER, &[value as u64], None),
-            Err(_) => object(UNSIGNED, &[value], None),
-        })
-    }
-
-    fn visit_f64<E>(self, value: f64) -> Result<Owned, E> {
-        if value == 0.0 {
-            // Maybe a negative zero, whose sign `sonic-rs` drops: see
-            // `negative_zero`.
-            ZERO.with(|z| z.set(true));
-        }
-        Ok(object(NUMBER, &[value.to_bits()], None))
-    }
-
-    fn visit_str<E>(self, value: &str) -> Result<Owned, E> {
-        Ok(holding(
-            TEXT,
-            Owned(string_of(value.as_bytes())),
-            self.drops,
-        ))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Owned, A::Error> {
-        let item = self.deeper()?;
-        let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-        while let Some(value) = seq.next_element_seed(item)? {
-            items.push(value);
-        }
-        Ok(holding(LIST, array(items), self.drops))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Owned, A::Error> {
-        let item = self.deeper()?;
-        let mut members: Vec<(Owned, Owned)> = Vec::new();
-        // Past a few members, where each key is, to find one seen before.
-        let mut places: Option<std::collections::HashMap<Vec<u8>, usize>> = None;
-        while let Some(key) = map.next_key_seed(Key)? {
-            let value = map.next_value_seed(item)?;
-            // SAFETY: the keys are live strings.
-            let text = unsafe { bytes(&key.0) };
-            let seen = match &places {
-                Some(places) => places.get(text).copied(),
-                None => members
-                    .iter()
-                    .position(|(k, _)| unsafe { bytes(&k.0) } == text),
-            };
-            match seen {
-                // The first place, the last value (D48).
-                Some(place) => members[place] = (key, value),
-                None => {
-                    if let Some(places) = &mut places {
-                        places.insert(text.to_vec(), members.len());
-                    }
-                    members.push((key, value));
-                    if places.is_none() && members.len() > 8 {
-                        let found = members
-                            .iter()
-                            .enumerate()
-                            .map(|(i, (k, _))| (unsafe { bytes(&k.0) }.to_vec(), i))
-                            .collect();
-                        places = Some(found);
+            WRITTEN => {
+                let text = field::<*const Header>(value, 0);
+                let text = bytes(&text);
+                if written || !unprintable(text) {
+                    out.extend_from_slice(text);
+                    continue;
+                }
+                for &b in text {
+                    if (WRITTEN_NAN..=WRITTEN_NEGATIVE).contains(&b) {
+                        out.extend_from_slice(b"null");
+                    } else {
+                        out.push(b);
                     }
                 }
             }
+            READ => {
+                let (place, at) = Place::of(&value);
+                place.write(out, at);
+            }
+            _ => unreachable!("a node that prints"),
         }
-        let pairs = members
-            .into_iter()
-            .map(|(key, value)| {
-                let fields = [key.into_raw() as u64, value.into_raw() as u64];
-                object(0, &fields, Some(self.drops.member))
-            })
-            .collect();
-        Ok(holding(FIELDS, array(pairs), self.drops))
     }
 }
 
-/// An array of objects that takes over `items`.
-fn array(items: Vec<Owned>) -> Owned {
-    let raw: Vec<*mut Header> = items.into_iter().map(Owned::into_raw).collect();
-    Owned(crate::array::of_objects(&raw))
+thread_local! {
+    /// Room for the words of this thread's next tape.
+    static WORDS: Cell<Vec<u64>> = const { Cell::new(Vec::new()) };
 }
 
-/// Reads a key of an object as a string.
-struct Key;
+/// The most words a thread keeps room for between parses.
+const WORDS_KEPT: usize = 8 << 10;
 
-impl<'de> DeserializeSeed<'de> for Key {
-    type Value = Owned;
+/// How deep values may nest, as the stdlib's parser allows (D48).
+pub(crate) const DEEPEST: u32 = 128;
 
-    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> Result<Owned, D::Error> {
-        d.deserialize_str(self)
-    }
-}
+/// The tags of `node`, in the order the stdlib declares them.
+pub(crate) const NULL: u64 = 0;
+pub(crate) const BOOLEAN: u64 = 1;
+pub(crate) const INTEGER: u64 = 2;
+pub(crate) const NUMBER: u64 = 3;
+pub(crate) const TEXT: u64 = 4;
+pub(crate) const LIST: u64 = 5;
+pub(crate) const FIELDS: u64 = 6;
+pub(crate) const UNSIGNED: u64 = 7;
 
-impl<'de> Visitor<'de> for Key {
-    type Value = Owned;
+/// A text of no value: where the constructors of `node` that hold text
+/// are, after `Unread` (8), which never gets here.
+const WRITTEN: u64 = WRITTEN_TAG as u64;
+/// For the compiler (`hex_codegen::json`).
+pub const WRITTEN_TAG: u32 = 9;
+const READ: u64 = 10;
 
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a key")
-    }
+// The tape of a document (`lib/core/Json.hex`, `document`): two words for
+// each value, in the order of the text, and for each key of an object,
+// just before its value. The first word is the value's kind, one of the
+// tags above, and above `KIND_BITS` the length of a string or the count of
+// a container; the second is the number, where the string starts, or
+// where in the tape the container ends. The strings that had an escape are
+// written one after another behind the last value, and the kind of each has
+// `SIDE` set: it starts that many bytes after it.
+pub(crate) const KIND: u64 = 7;
+pub(crate) const SIDE: u64 = 8;
+pub(crate) const KIND_BITS: u32 = 4;
 
-    fn visit_str<E>(self, value: &str) -> Result<Owned, E> {
-        Ok(Owned(string_of(value.as_bytes())))
-    }
-}
-
-/// The value of the JSON text `text`, a `node`, built with the drop
-/// functions `node` (for `Text`, `List` and `Fields`) and `member`; then
-/// [`hex_json_parsed`] is `true`. When `sonic-rs` refuses the text, it
-/// gives `Null` and [`hex_json_parsed`] is `false`, and the stdlib's parser
-/// reads the text again for the error (T97, D76).
+/// The tape of the JSON text `text`, an `array<int>`, as the module's
+/// `document` holds it. Empty when the stdlib's parser has to read the
+/// text, also for the error (`crate::json_read`, T97).
 ///
 /// # Safety
 ///
-/// `text` must be a live string, and `node` and `member` the drop
-/// functions the compiler uses for an object of one object field and of
-/// two.
+/// `text` must be a live string.
 #[no_mangle]
-pub unsafe extern "C" fn hex_json_parse(
+pub unsafe extern "C" fn hex_json_parse(text: *const Header) -> *mut Header {
+    // The words of the last text's tape, to write this one's in.
+    let mut tape = Tape::new(bytes(&text), WORDS.with(Cell::take));
+    tape.read();
+    let made = crate::array::of_words(&tape.words);
+    if tape.words.capacity() <= WORDS_KEPT {
+        WORDS.with(|words| words.set(tape.words));
+    }
+    made
+}
+
+/// The `float` whose bits are `bits`.
+#[no_mangle]
+pub extern "C" fn hex_json_float(bits: i64) -> f64 {
+    f64::from_bits(bits as u64)
+}
+
+/// Where the key `key` of the object at `object` in the document of `tape`
+/// and `text` is, looking at `cursor` first, where it is when the keys come
+/// in the order they are asked for; -1 when there is none.
+///
+/// # Safety
+///
+/// `tape` must be one that [`hex_json_parse`] made of `text`, both live,
+/// and `key` a live string; an object must be at `object`, and `cursor` be
+/// one of its keys, its end or less than 0.
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_place(
+    tape: *const Header,
     text: *const Header,
-    node: DropFn,
-    member: DropFn,
+    object: i64,
+    cursor: i64,
+    key: *const Header,
+) -> i64 {
+    let (place, key) = (Place::in_document(&tape, &text), bytes(&key));
+    let end = place.tape[object as usize + 1] as usize;
+    if cursor >= 0 && (cursor as usize) < end && place.string(cursor as usize) == key {
+        return cursor;
+    }
+    let mut at = object as usize + 2;
+    while at < end {
+        if place.string(at) == key {
+            return at as i64;
+        }
+        at = match place.tape[at + 2] & KIND {
+            LIST | FIELDS => place.tape[at + 3] as usize,
+            _ => at + 4,
+        };
+    }
+    -1
+}
+
+/// The string at `at` in the document of `tape` and `text`.
+///
+/// # Safety
+///
+/// As [`hex_json_place`], with a string at `at`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_piece(
+    tape: *const Header,
+    text: *const Header,
+    at: i64,
 ) -> *mut Header {
-    let value = Value {
-        drops: Drops { node, member },
-        depth: 0,
-    };
-    let source = bytes(&text);
-    ZERO.with(|z| z.set(false));
-    let mut de = sonic_rs::Deserializer::from_slice(source);
-    let parsed = value
-        .deserialize(&mut de)
-        .and_then(|json| de.end().map(|()| json))
-        .ok()
-        .filter(|_| !(ZERO.with(Cell::get) && negative_zero(source)));
-    PARSED.with(|p| p.set(parsed.is_some()));
-    match parsed {
-        Some(json) => json.into_raw(),
-        None => object(NULL, &[], None).into_raw(),
+    string_of(Place::in_document(&tape, &text).string(at as usize))
+}
+
+/// A text with the bracket `open`, and room for what is written after it.
+#[no_mangle]
+pub extern "C" fn hex_json_append_open(open: i64) -> *mut Header {
+    // SAFETY: a new string, handed over.
+    unsafe {
+        let mut out = Writer::of(crate::string::hex_string_with(ROOM));
+        out.push(open as u8);
+        out.done()
     }
 }
 
-/// Whether the last [`hex_json_parse`] of this task read its text.
+/// The room a `Written` starts with: most small records fit.
+const ROOM: u64 = 160;
+
+/// `text`, handed over, and `key` and a `:` after it, with a `,` before
+/// them if something was written in this object.
+///
+/// # Safety
+///
+/// Both must be live strings; the caller owns a reference to `text`.
 #[no_mangle]
-pub extern "C" fn hex_json_parsed() -> bool {
-    PARSED.with(Cell::get)
+pub unsafe extern "C" fn hex_json_append_key(text: *mut Header, key: *const Header) -> *mut Header {
+    let mut out = Writer::of(text);
+    comma(&mut out);
+    quote_as(&mut out, bytes(&key), true);
+    out.done()
+}
+
+/// `text`, handed over, and the value `json` after it, which a `,` parts
+/// from an item before it.
+///
+/// # Safety
+///
+/// `text` must be a live string the caller owns a reference to, and `json`
+/// a live node.
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_value(
+    text: *mut Header,
+    json: *const Header,
+) -> *mut Header {
+    let mut out = after(text);
+    write(&mut out, json, true);
+    out.done()
+}
+
+/// Goes on after `text`, in an object or an array.
+#[inline]
+unsafe fn after(text: *mut Header) -> Writer {
+    let mut out = Writer::of(text);
+    comma(&mut out);
+    out
+}
+
+/// `text`, handed over, and the bracket `open` after it: a container
+/// inside another (`hex_codegen::json`).
+///
+/// # Safety
+///
+/// As [`hex_json_append_close`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_begin(text: *mut Header, open: i64) -> *mut Header {
+    let mut out = after(text);
+    out.push(open as u8);
+    out.done()
+}
+
+/// As [`hex_json_append_value`], for an `int` with no node around it.
+///
+/// # Safety
+///
+/// As [`hex_json_append_close`], and so for the next ones.
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_int(text: *mut Header, x: i64) -> *mut Header {
+    let mut out = after(text);
+    write_int(&mut out, x);
+    out.done()
+}
+
+/// For a `float`.
+///
+/// # Safety
+///
+/// As [`hex_json_append_int`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_float(text: *mut Header, x: f64) -> *mut Header {
+    let mut out = after(text);
+    write_float(&mut out, x, true);
+    out.done()
+}
+
+/// For a `bool`.
+///
+/// # Safety
+///
+/// As [`hex_json_append_int`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_bool(text: *mut Header, x: bool) -> *mut Header {
+    let mut out = after(text);
+    out.extend_from_slice(if x { b"true" } else { b"false" });
+    out.done()
+}
+
+/// For a `string`.
+///
+/// # Safety
+///
+/// As [`hex_json_append_int`]; `x` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_string(
+    text: *mut Header,
+    x: *const Header,
+) -> *mut Header {
+    let mut out = after(text);
+    quote(&mut out, bytes(&x));
+    out.done()
+}
+
+/// `text`, handed over, and the bracket `close` after it.
+///
+/// # Safety
+///
+/// As [`hex_json_append_key`].
+#[no_mangle]
+pub unsafe extern "C" fn hex_json_append_close(text: *mut Header, close: i64) -> *mut Header {
+    let mut out = Writer::of(text);
+    out.push(close as u8);
+    out.done()
+}
+
+/// A `,`, except right after a bracket that opens an object or an array,
+/// or the `:` of a key: no value ends with one of those.
+#[inline]
+fn comma(out: &mut Writer) {
+    if !matches!(out.last(), Some(b'{' | b'[' | b':')) {
+        out.push(b',');
+    }
 }
 
 /// The characters of `chars` from `start` to `end`, as a string: for the
@@ -477,141 +654,19 @@ pub unsafe extern "C" fn hex_chars_string(
     string_of(&out)
 }
 
+/// The document of `tape` and `text` printed, for the parser's tests.
+#[cfg(test)]
+pub(crate) fn printed(tape: &[u64], text: &[u8]) -> String {
+    let mut out = Vec::new();
+    Place { tape, text }.write(&mut out, 0);
+    String::from_utf8(out).expect("UTF-8")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::{live_objects, test_lock, RELEASE};
+    use crate::object::{hex_dec, hex_inc, live_objects, test_lock};
     use crate::string::hex_string_new;
-
-    /// The compiler's drop functions, for the tests: release the fields.
-    unsafe extern "C" fn drop_one(object: *mut Header, mode: u64) {
-        if mode == RELEASE {
-            hex_dec(field::<*mut Header>(object, 0));
-        }
-    }
-
-    unsafe extern "C" fn drop_two(object: *mut Header, mode: u64) {
-        if mode == RELEASE {
-            hex_dec(field::<*mut Header>(object, 0));
-            hex_dec(field::<*mut Header>(object, 8));
-        }
-    }
-
-    /// `text` parsed and printed, or `None` when the stdlib's parser
-    /// must read it; no object is left either way.
-    fn parsed(text: &str) -> Option<String> {
-        let _lock = test_lock();
-        let live = live_objects();
-        let printed = unsafe {
-            let source = hex_string_new(text.as_ptr(), text.len() as u64);
-            let json = hex_json_parse(source, drop_one, drop_two);
-            let ok = hex_json_parsed();
-            let printed = hex_json_print(json);
-            let shown = String::from_utf8(bytes(&printed).to_vec()).unwrap();
-            for object in [source, json, printed] {
-                hex_dec(object);
-            }
-            ok.then_some(shown)
-        };
-        assert_eq!(live_objects(), live, "{text}: an object is left");
-        printed
-    }
-
-    #[test]
-    fn values_are_built_as_the_stdlib_declares_them() {
-        let text = r#" {"a": [1, -2, 3.5, true, false, null, "xé"], "b": {}, "c": []} "#;
-        assert_eq!(
-            parsed(text).as_deref(),
-            Some(r#"{"a":[1,-2,3.5,true,false,null,"xé"],"b":{},"c":[]}"#)
-        );
-        // Whole numbers past `int` are `Unsigned` while they fit a `u64`
-        // (D209), and `float`s past that, as `Int.parse` and `U64.parse`
-        // fail.
-        assert_eq!(
-            parsed(
-                "[9223372036854775807, 9223372036854775808, 18446744073709551615, \
-                 18446744073709551616]"
-            )
-            .as_deref(),
-            Some(
-                "[9223372036854775807,9223372036854775808,18446744073709551615,\
-                 1.8446744073709552e19]"
-            )
-        );
-    }
-
-    #[test]
-    fn a_key_seen_twice_keeps_its_first_place_and_its_last_value() {
-        assert_eq!(
-            parsed(r#"{"k": 1, "j": 2, "k": 3}"#).as_deref(),
-            Some(r#"{"k":3,"j":2}"#)
-        );
-        // Past eight members, the places are looked up in a map.
-        let many: Vec<String> = (0..30).map(|i| format!(r#""k{}": {i}"#, i % 12)).collect();
-        let want: Vec<String> = (0..12)
-            .map(|i| format!(r#""k{i}":{}"#, i + 24 - if i < 6 { 0 } else { 12 }))
-            .collect();
-        assert_eq!(
-            parsed(&format!("{{{}}}", many.join(","))),
-            Some(format!("{{{}}}", want.join(",")))
-        );
-    }
-
-    #[test]
-    fn what_the_stdlib_parser_must_read_is_refused() {
-        // Errors, for their message (D48).
-        for text in [
-            "",
-            "[1,]",
-            "[01]",
-            r#""\ud800""#,
-            "nul",
-            "[1] 2",
-            "{\"a\" 1}",
-        ] {
-            assert_eq!(parsed(text), None, "{text}");
-        }
-        // Negative zeros, whose sign `sonic-rs` drops.
-        for text in ["-0", "-0.0", "[1, -0e5]"] {
-            assert_eq!(parsed(text), None, "{text}");
-        }
-        // A `-0` in a string is read again too, with the same result; a
-        // zero that is not negative is not.
-        assert_eq!(parsed(r#"["a-0", 0.0]"#), None);
-        assert_eq!(parsed("[0.0, -1.5]").as_deref(), Some("[0.0,-1.5]"));
-    }
-
-    #[test]
-    fn values_nest_128_levels_deep() {
-        // Outside a task nothing checks the stack, and an unoptimized
-        // `sonic-rs` takes more than 16 KB a level: a big stack here. In a
-        // task, `stack_room` hands deep texts to the stdlib's parser.
-        let check = || {
-            let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
-            assert_eq!(parsed(&deep(128)), Some(deep(128)));
-            assert_eq!(parsed(&deep(129)), None);
-            let objects = |n: usize| format!("{}1{}", r#"{"a":"#.repeat(n), "}".repeat(n));
-            assert_eq!(parsed(&objects(128)), Some(objects(128)));
-            assert_eq!(parsed(&objects(129)), None);
-        };
-        std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(check)
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-
-    #[test]
-    fn negative_zeros_are_found() {
-        // Not JSON, but read again all the same: the stdlib's parser says so.
-        for text in ["-0", "-0.0", "-0e5", "[-00.000]", r#""a-0b""#, "-.0"] {
-            assert!(negative_zero(text.as_bytes()), "{text}");
-        }
-        for text in ["0", "-1", "-0.5", "-10", "2024-10-05", "-", "-e0"] {
-            assert!(!negative_zero(text.as_bytes()), "{text}");
-        }
-    }
 
     fn quoted(text: &str) -> String {
         let mut out = Vec::new();
@@ -625,5 +680,68 @@ mod tests {
         assert_eq!(quoted("a\"b\\c"), "\"a\\\"b\\\\c\"");
         assert_eq!(quoted("\n\r\t\u{8}\u{c}"), "\"\\n\\r\\t\\b\\f\"");
         assert_eq!(quoted("\u{1}\u{1f}/"), "\"\\u0001\\u001f/\"");
+    }
+
+    unsafe fn string(text: &str) -> *mut Header {
+        hex_string_new(text.as_ptr(), text.len() as u64)
+    }
+
+    #[test]
+    fn a_text_is_written_piece_by_piece() {
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let (name, long) = (string("name"), string("a \"quoted\" text, é"));
+            let mut text = hex_json_append_open(b'{' as i64);
+            text = hex_json_append_key(text, name);
+            text = hex_json_append_string(text, long);
+            text = hex_json_append_key(text, long);
+            text = hex_json_append_begin(text, b'[' as i64);
+            text = hex_json_append_begin(text, b'[' as i64);
+            text = hex_json_append_close(text, b']' as i64);
+            text = hex_json_append_int(text, i64::MIN);
+            text = hex_json_append_float(text, 0.5);
+            text = hex_json_append_float(text, f64::NAN);
+            text = hex_json_append_bool(text, true);
+            text = hex_json_append_close(text, b']' as i64);
+            // One that something else holds is copied, not written in.
+            hex_inc(text);
+            let end = hex_json_append_close(text, b'}' as i64);
+            let want = "{\"name\":\"a \\\"quoted\\\" text, é\",\"a \\\"quoted\\\" text, é\":\
+                        [[],-9223372036854775808,0.5,\u{1},true]";
+            assert_eq!(std::str::from_utf8(bytes(&(text as *const _))), Ok(want));
+            assert_eq!(
+                std::str::from_utf8(bytes(&(end as *const _))),
+                Ok(&*format!("{want}}}"))
+            );
+            for object in [name, long, text, end] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live, "an object is left");
+    }
+
+    #[test]
+    fn a_key_is_found_in_any_order() {
+        let _lock = test_lock();
+        unsafe {
+            let text = string(r#"{"id": 1, "a list": [1, {"id": 2}], "k\u0041": 3, "": 4}"#);
+            let tape = hex_json_parse(text);
+            let place = |key: &str, cursor| {
+                let key = string(key);
+                let at = hex_json_place(tape, text, 0, cursor, key);
+                hex_dec(key);
+                at
+            };
+            assert_eq!(place("id", 2), 2);
+            let list = place("a list", 6);
+            assert_eq!(list, 6);
+            assert_eq!(place("id", list), 2);
+            assert_eq!(place("kA", 2), place("kA", -1));
+            assert_eq!(place("", 2), place("kA", 2) + 4);
+            assert_eq!(place("none", 2), -1);
+            hex_dec(tape);
+            hex_dec(text);
+        }
     }
 }

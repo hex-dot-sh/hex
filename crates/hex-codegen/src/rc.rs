@@ -140,6 +140,12 @@ pub struct Modes {
 }
 
 impl Modes {
+    /// Adds a function that is a copy of `function`.
+    pub fn copy(&mut self, function: FuncId) {
+        let owned = self.owned[function.0 as usize].clone();
+        self.owned.push(owned);
+    }
+
     /// Whether parameter `index` of `function` takes over its argument.
     pub fn owns(&self, function: FuncId, index: usize) -> bool {
         self.owned

@@ -213,7 +213,7 @@ fn hash_migrations(files: &[(String, String)]) -> String {
 /// What tells a big file from another one written in its place, without
 /// reading it: its size, when it was written, and on Unix its number and
 /// its permissions.
-fn identity(path: &Path) -> Option<String> {
+pub(crate) fn identity(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     let written = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     #[cfg(unix)]

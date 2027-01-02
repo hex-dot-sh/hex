@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
-use hex_runtime::task;
+use hex_runtime::{pool, task};
 use sha2::{Digest, Sha256};
 
 /// The alignment of every compiled function: a cache line of 64 bytes
@@ -51,8 +51,8 @@ use inkwell::targets::{
 use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType};
 use inkwell::values::CallSiteValue;
 use inkwell::values::{
-    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, IntValue,
-    LLVMTailCallKind, PointerValue, ValueKind,
+    BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue, GlobalValue,
+    InstructionValue, IntValue, LLVMTailCallKind, PointerValue, ValueKind,
 };
 use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
@@ -78,6 +78,22 @@ const SIZE_OFFSET: u64 = std::mem::offset_of!(hex_runtime::object::Header, size)
 const DROP_OFFSET: u64 = std::mem::offset_of!(hex_runtime::object::Header, drop) as u64;
 
 /// Where an array's length and the address of its elements are.
+/// The part of an array a load or a store is of (`Emit::of_array`).
+#[derive(Clone, Copy)]
+enum ArrayPart {
+    /// The words of its object.
+    Head,
+    /// Its buffer.
+    Element,
+}
+
+/// The load that gave `loaded`.
+fn instruction(loaded: BasicValueEnum<'_>) -> InstructionValue<'_> {
+    loaded
+        .as_instruction_value()
+        .expect("a load is an instruction")
+}
+
 const ARRAY_LEN: u64 = hex_runtime::array::LEN as u64;
 const ARRAY_DATA: u64 = hex_runtime::array::DATA as u64;
 const ARRAY_CAP: u64 = hex_runtime::array::CAP as u64;
@@ -1070,7 +1086,9 @@ impl<'ctx> Gen<'ctx> {
         if !runtime_called && function.checks_stack() {
             emit.stack_check()?;
         }
-        if function.conv == Conv::Hex {
+        // One that calls nothing ends soon: what calls it, or its own
+        // loops, count for it.
+        if function.conv == Conv::Hex && function.checks_stack() {
             // The function owns the objects passed to it.
             let held = function.entry_cleanup.clone();
             emit.budget_check(&held, None)?;
@@ -1244,21 +1262,58 @@ impl<'ctx> Emit<'_, 'ctx> {
     ) -> Result<BasicValueEnum<'ctx>> {
         let loaded = self.builder.build_load(ty, at, "").map_err(err)?;
         if is_128_bits(ty) {
-            let load = loaded
-                .as_instruction_value()
-                .expect("a load is an instruction");
-            load.set_alignment(8).map_err(|e| e.to_string())?;
+            instruction(loaded)
+                .set_alignment(8)
+                .map_err(|e| e.to_string())?;
         }
         Ok(loaded)
     }
 
     /// Stores `value` in an object or an array, aligned as for `load_at`.
-    fn store_at(&self, at: PointerValue<'ctx>, value: BasicValueEnum<'ctx>) -> Result<()> {
+    fn store_at(
+        &self,
+        at: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<InstructionValue<'ctx>> {
         let store = self.builder.build_store(at, value).map_err(err)?;
         if is_128_bits(value.get_type()) {
             store.set_alignment(8).map_err(|e| e.to_string())?;
         }
-        Ok(())
+        Ok(store)
+    }
+
+    /// Says of the load or store `access` which part of an array it is of
+    /// (`!tbaa`): what is written to a buffer never changes the length,
+    /// the room or the buffer's address in the array's own object, so a
+    /// loop that stores elements reads those once. Nothing else is marked,
+    /// and what is not marked may be any memory: a list of free objects, a
+    /// count, and all that the runtime does, so memory that is freed and
+    /// used again keeps its order.
+    fn of_array(&self, access: InstructionValue<'ctx>, part: ArrayPart) -> Result<()> {
+        let c = self.gen.context;
+        let root = c.metadata_node(&[c.metadata_string("hex").into()]);
+        let name = match part {
+            ArrayPart::Head => "array head",
+            ArrayPart::Element => "array element",
+        };
+        let zero = self.i64(0);
+        let kind = c.metadata_node(&[c.metadata_string(name).into(), root.into(), zero.into()]);
+        let tag = c.metadata_node(&[kind.into(), kind.into(), zero.into()]);
+        access
+            .set_metadata(tag, c.get_kind_id("tbaa"))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Loads a word of the object of `array`, at `offset`.
+    fn array_head(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        array: PointerValue<'ctx>,
+        offset: u64,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        let loaded = self.load(ty, array, offset)?;
+        self.of_array(instruction(loaded), ArrayPart::Head)?;
+        Ok(loaded)
     }
 
     /// Says of the integer `loaded` just now that it is from 0 to below
@@ -1267,10 +1322,8 @@ impl<'ctx> Emit<'_, 'ctx> {
         let c = self.gen.context;
         let zero = end.get_type().const_zero();
         let range = c.metadata_node(&[zero.into(), end.into()]);
-        let load = loaded
-            .as_instruction_value()
-            .expect("a load is an instruction");
-        load.set_metadata(range, c.get_kind_id("range"))
+        instruction(loaded)
+            .set_metadata(range, c.get_kind_id("range"))
             .map_err(|e| e.to_string())
     }
 
@@ -1279,7 +1332,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         value: BasicValueEnum<'ctx>,
         base: PointerValue<'ctx>,
         offset: u64,
-    ) -> Result<()> {
+    ) -> Result<InstructionValue<'ctx>> {
         let at = self.at(base, offset)?;
         self.store_at(at, value)
     }
@@ -1464,6 +1517,19 @@ impl<'ctx> Emit<'_, 'ctx> {
         self.store(fewer.into(), object, 0)?;
         self.builder.build_unconditional_branch(done).map_err(err)?;
         self.builder.position_at_end(other);
+        let (last, shared) = (self.block_named("dec.last"), self.block_named("dec.shared"));
+        let one = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(1), "")
+            .map_err(err)?;
+        self.builder
+            .build_conditional_branch(one, last, shared)
+            .map_err(err)?;
+        // It looks for itself whether anything counts.
+        self.builder.position_at_end(last);
+        self.call_runtime("hex_release", &[(object.into(), Ty::Obj)], Ty::Unit)?;
+        self.builder.build_unconditional_branch(done).map_err(err)?;
+        self.builder.position_at_end(shared);
         let fixed = self
             .builder
             .build_int_compare(IntPredicate::EQ, count, self.i64(STATIC_RC), "")
@@ -1782,7 +1848,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         let array = self.get_ptr(array)?;
         let index = self.get_int(index)?;
         let data = self
-            .load(self.gen.ptr().into(), array, ARRAY_DATA)?
+            .array_head(self.gen.ptr().into(), array, ARRAY_DATA)?
             .into_pointer_value();
         // The index is in bounds, so nothing here wraps (T198).
         let offset = self
@@ -1800,6 +1866,37 @@ impl<'ctx> Emit<'_, 'ctx> {
                 .build_in_bounds_gep(i8, data, &[offset], "")
                 .map_err(err)
         }
+    }
+
+    /// An object of `bytes` bytes from the lists of the thread's pool
+    /// (`hex_runtime::pool`), with its header written, then on to `join`;
+    /// and the block to go to when the list is empty.
+    fn take_kept(
+        &mut self,
+        header: PointerValue<'ctx>,
+        bytes: u64,
+        drop: PointerValue<'ctx>,
+        join: BasicBlock<'ctx>,
+    ) -> Result<(PointerValue<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)> {
+        let (kept, empty) = (self.block_named("kept"), self.block_named("heap.empty"));
+        let pointer = self.gen.ptr();
+        let lists = self
+            .load(pointer.into(), header, task::POOL as u64)?
+            .into_pointer_value();
+        let list = 8 * pool::class(bytes as usize) as u64;
+        let object = self.load(pointer.into(), lists, list)?.into_pointer_value();
+        let none = self.builder.build_is_null(object, "").map_err(err)?;
+        self.builder
+            .build_conditional_branch(none, empty, kept)
+            .map_err(err)?;
+        self.builder.position_at_end(kept);
+        let next = self.load(pointer.into(), object, 0)?;
+        self.store(next, lists, list)?;
+        self.store(self.i64(1).into(), object, 0)?;
+        self.store(self.i64(bytes).into(), object, SIZE_OFFSET)?;
+        self.store(drop.into(), object, DROP_OFFSET)?;
+        self.builder.build_unconditional_branch(join).map_err(err)?;
+        Ok((object, kept, empty))
     }
 
     /// A new object of `size` bytes with `drop`: on the heap, straight
@@ -1828,6 +1925,16 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_conditional_branch(none, heap, arena)
             .map_err(err)?;
         let mut incoming = Vec::new();
+        self.builder.position_at_end(heap);
+        let size_known = size.get_zero_extended_constant();
+        let heap = match size_known {
+            Some(bytes) if bytes as usize <= pool::LARGEST => {
+                let (object, from, empty) = self.take_kept(header, bytes, drop, join)?;
+                incoming.push((object.into(), from));
+                empty
+            }
+            _ => heap,
+        };
         for (block, symbol) in [(heap, "hex_alloc_heap_fields"), (arena, "hex_alloc_fields")] {
             self.builder.position_at_end(block);
             let u64_ = Ty::Int {
@@ -1911,13 +2018,15 @@ impl<'ctx> Emit<'_, 'ctx> {
                     .builder
                     .build_load(self.gen.ptr(), at, "")
                     .map_err(err)?;
+                self.of_array(instruction(element), ArrayPart::Element)?;
                 self.dec(element.into_pointer_value())?;
             }
             Stmt::StoreElement(array, index, value) => {
                 let ty = self.function.vars[value.0 as usize];
                 if let Some(value) = self.get(*value)? {
                     let at = self.element(*array, *index, ty)?;
-                    self.store_at(at, value)?;
+                    let stored = self.store_at(at, value)?;
+                    self.of_array(stored, ArrayPart::Element)?;
                 }
             }
             Stmt::SetGlobal(g, var) => {
@@ -2487,7 +2596,7 @@ impl<'ctx> Emit<'_, 'ctx> {
             }
             Value::Length(array) => {
                 let array = self.get_ptr(*array)?;
-                let length = self.load(self.gen.i64().into(), array, ARRAY_LEN)?;
+                let length = self.array_head(self.gen.i64().into(), array, ARRAY_LEN)?;
                 // An `int` that is not negative.
                 self.in_range(length, self.i64(1 << 63))?;
                 Some(length)
@@ -2498,6 +2607,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                 };
                 let at = self.element(*array, *index, ty)?;
                 let element = self.load_at(t, at)?;
+                self.of_array(instruction(element), ArrayPart::Element)?;
                 if ty == Ty::Obj && matches!(value, Value::Element(..)) {
                     // The variable owns a new reference.
                     self.inc(element.into_pointer_value())?;
@@ -2619,7 +2729,9 @@ impl<'ctx> Emit<'_, 'ctx> {
         if array {
             // A slice is never unique; its owner is the array whose buffer
             // it shares.
-            let owner = self.load(i64.into(), object, ARRAY_OWNER)?.into_int_value();
+            let owner = self
+                .array_head(i64.into(), object, ARRAY_OWNER)?
+                .into_int_value();
             let sliced = self
                 .builder
                 .build_int_compare(IntPredicate::NE, owner, self.i64(0), "")
@@ -2709,8 +2821,12 @@ impl<'ctx> Emit<'_, 'ctx> {
     fn push_slot(&mut self, var: VarId) -> Result<BasicValueEnum<'ctx>> {
         let array = self.get_ptr(var)?;
         let i64 = self.gen.i64();
-        let len = self.load(i64.into(), array, ARRAY_LEN)?.into_int_value();
-        let cap = self.load(i64.into(), array, ARRAY_CAP)?.into_int_value();
+        let len = self
+            .array_head(i64.into(), array, ARRAY_LEN)?
+            .into_int_value();
+        let cap = self
+            .array_head(i64.into(), array, ARRAY_CAP)?
+            .into_int_value();
         let room = self
             .builder
             .build_int_compare(IntPredicate::ULT, len, cap, "")
@@ -2728,7 +2844,8 @@ impl<'ctx> Emit<'_, 'ctx> {
             .builder
             .build_int_add(len, self.i64(1), "")
             .map_err(err)?;
-        self.store(more.into(), array, ARRAY_LEN)?;
+        let stored = self.store(more.into(), array, ARRAY_LEN)?;
+        self.of_array(stored, ArrayPart::Head)?;
         self.builder.build_unconditional_branch(join).map_err(err)?;
         self.builder.position_at_end(slow);
         let index = self

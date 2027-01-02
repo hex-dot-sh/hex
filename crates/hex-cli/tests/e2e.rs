@@ -7635,7 +7635,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 fn a_long_loop_does_not_hold_up_other_tasks() {
     // T63's budget points: a task that never waits still lets others run.
     // With one worker the order is certain: the busy task starts first,
-    // and without the budget points it would print first.
+    // and without the budget points it would print first. It spins for
+    // longer than the 5 ms a task may keep a worker.
     let source = "let spin = (n: int): int => {\n  \
                   let mut total = 0\n  \
                   for i in 1 to n { total = total + i % 7 }\n  \
@@ -7643,7 +7644,7 @@ fn a_long_loop_does_not_hold_up_other_tasks() {
                   pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
                   let (busy, quick) = Task.both(\n    \
                   () => {\n      \
-                  let total = spin(3000000)\n      \
+                  let total = spin(30000000)\n      \
                   Console.log(\"busy\")\n      \
                   total\n    \
                   },\n    \
@@ -7666,7 +7667,7 @@ fn a_long_loop_does_not_hold_up_other_tasks() {
         .unwrap();
     let (stdout, stderr) = text(&output);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(stdout, "quick\nbusy\n8999998\n");
+    assert_eq!(stdout, "quick\nbusy\n89999998\n");
     assert_eq!(stderr, "");
     assert_eq!(output.status.code(), Some(0));
 }
@@ -20668,6 +20669,30 @@ fn release_builds_no_closure_for_an_array_function() {
     let (debug, release) = (allocated[0], allocated[1]);
     // Four closures and the box of `count` each round, at least.
     assert!(release + 500 <= debug, "debug {debug}, release {release}");
+}
+
+#[test]
+fn records_stored_flat_are_values_as_any_other() {
+    // D364: an array of records whose fields are all numbers, `bool` or
+    // `char` holds the fields. Every way to read, change, compare, show,
+    // share and copy such an array gives what it gave when the array held
+    // pointers, which is what wrote `flat_records.out`.
+    let run = run("flatrecords", include_str!("flat_records.hex"), &[]);
+    assert_eq!(run.stdout, include_str!("flat_records.out"));
+    let said = "panic: index 50 out of bounds for array of length 10\n";
+    assert!(run.stderr.starts_with(said), "{}", run.stderr);
+    assert_eq!(run.status, 101);
+}
+
+#[test]
+fn records_stored_flat_change_as_tuples_do() {
+    // D364: twenty thousand random changes, each made to an array of
+    // records stored flat and to one of tuples, which are objects. The
+    // program compares the two after each and panics where they differ.
+    let run = run("flatmodel", include_str!("flat_model.hex"), &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout.lines().count(), 40);
+    assert_eq!(run.status, 0);
 }
 
 #[test]

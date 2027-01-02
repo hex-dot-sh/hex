@@ -69,11 +69,11 @@ fn Main.update(v0: obj, v1: i64) -> obj {
       v33: bool = runtime hex_is_unique(v31)
       if v33 {
       } else {
-        v34: i64 = field v31.0
+        v34: obj = field v31.0
         v35: i64 = field v31.1
         v36: i64 = field v31.2
         dec v31
-        v37: obj = construct #0(v34, v35, v36)
+        v37: obj = construct #0(v34, v35, v36) drop drop(obj, i64, i64)
         v31 = v37
       }
       store v31.2 = v23

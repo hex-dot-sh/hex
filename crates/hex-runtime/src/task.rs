@@ -62,6 +62,12 @@ pub const STACK_CHECK: usize = STACK_FLOOR + RED_ZONE;
 /// run (D30), like reductions in BEAM.
 pub const BUDGET: i64 = 20_000;
 
+/// How long a task runs at least before it lets others run, when a used
+/// up budget makes it look: a few times longer than the switch costs, as
+/// a task that moves on leaves its memory in another processor's cache,
+/// and short enough that a busy task delays the others little.
+pub const SLICE: std::time::Duration = std::time::Duration::from_millis(5);
+
 /// What compiled code reads and writes at the start of a task's region.
 #[repr(C)]
 pub struct TaskHeader {
@@ -85,6 +91,9 @@ pub struct TaskHeader {
     /// ([`crate::arena`]); 0 without one. Compiled code reads it: only an
     /// object with this tag can change in place.
     pub arena_tag: u64,
+    /// The pool of the thread the task runs on ([`crate::pool`]), set each
+    /// time it starts to; compiled code takes new objects from it.
+    pub pool: *mut crate::pool::Pool,
     /// The lowest committed byte of the stack, below which it grows
     /// (`windows::stack`), while no task runs on it.
     #[cfg(windows)]
@@ -97,6 +106,9 @@ const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
 pub const BUDGET_AT: usize = std::mem::offset_of!(TaskHeader, budget);
 /// Where [`TaskHeader::arena_tag`] is, which compiled code reads.
 pub const ARENA_TAG: usize = std::mem::offset_of!(TaskHeader, arena_tag);
+
+/// Where [`TaskHeader::pool`] is, which compiled code reads.
+pub const POOL: usize = std::mem::offset_of!(TaskHeader, pool);
 
 /// Where compiled code finds the field of the header at `offset` (such as
 /// [`ARENA_TAG`]): from the region's last byte, `sp | (STACK_ALIGN - 1)`,
@@ -115,6 +127,30 @@ pub fn header_of(address: usize) -> *mut TaskHeader {
     (region_of(address) + HEADER_AT) as *mut TaskHeader
 }
 
+/// The header of the running task, for a function called only from
+/// compiled code, which runs on a task's stack.
+#[inline(always)]
+pub(crate) fn running_header() -> *mut TaskHeader {
+    header_of(stack_pointer())
+}
+
+/// The stack pointer.
+#[inline(always)]
+fn stack_pointer() -> usize {
+    let sp: usize;
+    // SAFETY: reads a register.
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: as above.
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        std::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    sp
+}
+
 /// A task's region: a guard that may not be read or written, then the
 /// usable bytes of stack, then the header: [`STACK_SIZE`] bytes for both.
 pub struct Stack {
@@ -129,9 +165,9 @@ pub const KEPT_HERE: usize = 8;
 
 /// The stacks kept for every thread, once a thread keeps [`KEPT_HERE`]: a
 /// worker whose tasks finish on other workers, such as one that accepts
-/// connections, takes its stacks from here. Each loses all but the top
-/// [`KEPT_TOP`] bytes of its region first, so these hold little memory
-/// however deep their tasks went.
+/// connections, takes its stacks from here. One whose task went deeper than
+/// the top [`KEPT_TOP`] bytes of its region loses the rest first, so these
+/// hold little memory.
 pub const KEPT_SHARED: usize = 64;
 
 /// What a stack kept for every thread still holds: the end of its region,
@@ -200,13 +236,46 @@ fn keep(region: Kept) {
         return;
     }
     // SAFETY: no task runs on the region.
-    if !unsafe { shrink(region.0) } {
+    if unsafe { went_deep(region.0) } && !unsafe { shrink(region.0) } {
         return;
     }
     let mut shared = shared_kept();
     if shared.len() < KEPT_SHARED {
         shared.push(region);
     }
+}
+
+/// The bytes at the lower end of [`KEPT_TOP`] in which a deep task leaves
+/// its traces.
+#[cfg(unix)]
+const TRACES: usize = 16 << 10;
+
+/// Whether a task used the stack at `base` below its last [`KEPT_TOP`]
+/// bytes: one that did wrote something just above there, which this clears.
+/// Few tasks do, and giving pages back is a system call that took most of
+/// the time of a small task. One whose frame spans all of [`TRACES`]
+/// without a write goes unseen, and its pages stay until another is seen.
+///
+/// # Safety
+///
+/// As for [`shrink`].
+#[cfg(unix)]
+unsafe fn went_deep(base: usize) -> bool {
+    let low = (base + STACK_ALIGN - KEPT_TOP) as *mut u64;
+    // SAFETY: part of the region's stack, aligned, on which no task runs.
+    let traces = unsafe { std::slice::from_raw_parts_mut(low, TRACES / 8) };
+    let deep = traces.iter().fold(0, |all, word| all | *word) != 0;
+    if deep {
+        traces.fill(0);
+    }
+    deep
+}
+
+/// On Windows the pages past the first ones are committed as they are
+/// reached, and each stack gives them back.
+#[cfg(windows)]
+unsafe fn went_deep(_base: usize) -> bool {
+    true
 }
 
 /// Puts fresh pages in place of the stack below the last [`KEPT_TOP`]
@@ -283,6 +352,7 @@ impl Stack {
                 scope: ptr::null(),
                 arena: ptr::null_mut(),
                 arena_tag: 0,
+                pool: ptr::null_mut(),
                 #[cfg(windows)]
                 limit,
             })
@@ -640,12 +710,14 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         scheduler: &mut scheduler,
         task,
     }));
+    let before = crate::pool::enter(task.stack.header());
     let profiled = crate::prof::enter_task(region_of(task.stack.header() as usize));
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
     // task switches back to it.
     unsafe { switch(&mut scheduler, task.sp) };
     crate::prof::leave_task(profiled);
+    crate::pool::enter(before);
     set_running(outer);
     task.state.load(Ordering::Acquire)
 }
@@ -890,7 +962,9 @@ pub extern "C" fn hex_preempt() -> bool {
     // SAFETY: a task is running, and this function runs on its stack, so
     // `header` is the start of that task's region.
     unsafe { (*header).budget = BUDGET };
-    yield_now();
+    if crate::pool::slice_is_over() {
+        yield_now();
+    }
     crate::scope::cancelled()
 }
 

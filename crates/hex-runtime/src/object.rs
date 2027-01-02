@@ -28,7 +28,9 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{fence, AtomicBool, AtomicI64, AtomicU64, Ordering};
 
+use crate::pool::{self, Pool};
 use crate::string::is_inline;
+use crate::task;
 
 // The functions every allocation and release goes through each start a
 // section of their own, aligned to a cache line (T201). Without that,
@@ -60,6 +62,7 @@ own_section!("__hex_allocfh", ".text.hex_alloc_heap_fields");
 own_section!("__hex_inc", ".text.hex_inc");
 own_section!("__hex_dec", ".text.hex_dec");
 own_section!("__hex_free", ".text.hex_free");
+own_section!("__hex_release", ".text.hex_release");
 
 /// Called with [`RELEASE`] to release what an object holds, such as the
 /// elements of an array, just before the object itself is freed; with
@@ -192,6 +195,7 @@ static WATCHED: AtomicBool = AtomicBool::new(false);
 /// Makes every object made and freed from here on reach the counts.
 pub(crate) fn watch() {
     WATCHED.store(true, Ordering::Relaxed);
+    crate::pool::make_plain();
 }
 
 /// Whether live objects are counted: with `HEX_LEAK_CHECK` (see
@@ -242,10 +246,58 @@ pub fn count_kept(n: i64) {
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc")]
 pub unsafe extern "C" fn hex_alloc(size: u64, drop: Option<DropFn>) -> *mut Header {
-    if let Some(arena) = crate::arena::current() {
+    let pool = pool::mine();
+    if let Some(arena) = arena_of(pool) {
         return (*arena).alloc(size, drop);
     }
-    alloc_heap(size, drop)
+    zeroed(pool, size, drop)
+}
+
+/// The innermost arena of the task that `pool`'s thread runs, if any.
+#[inline(always)]
+unsafe fn arena_of(pool: *mut Pool) -> Option<*mut crate::arena::Arena> {
+    let header = (*pool).header;
+    if header.is_null() || (*header).arena.is_null() {
+        return None;
+    }
+    Some((*header).arena)
+}
+
+/// A new object on the heap with zeroes after its header, from `pool`'s
+/// lists or the allocator.
+#[inline(always)]
+unsafe fn zeroed(pool: *mut Pool, size: u64, drop: Option<DropFn>) -> *mut Header {
+    if size as usize > pool::LARGEST {
+        return on_heap(crate::alloc::object(size as usize), size, drop);
+    }
+    crate::prof::allocated(size as usize);
+    let memory = pool::take(pool, size as usize);
+    std::ptr::write_bytes(memory, 0, size as usize);
+    on_heap(memory, size, drop)
+}
+
+/// [`zeroed`] without the zeroes.
+#[inline(always)]
+unsafe fn unzeroed(pool: *mut Pool, size: u64, drop: Option<DropFn>) -> *mut Header {
+    if size as usize > pool::LARGEST {
+        return on_heap(crate::alloc::object_unzeroed(size as usize), size, drop);
+    }
+    crate::prof::allocated(size as usize);
+    on_heap(pool::take(pool, size as usize), size, drop)
+}
+
+/// Gives back the memory of the heap object at `object`, of `size` bytes.
+///
+/// # Safety
+///
+/// `pool` must be this thread's, and `object` not used again.
+#[inline(always)]
+unsafe fn give_back(pool: *mut Pool, object: *mut Header, size: u64) {
+    if size as usize > pool::LARGEST {
+        crate::alloc::free_object(object.cast());
+    } else {
+        pool::give(pool, object.cast());
+    }
 }
 
 /// [`alloc_heap`], for compiled code that has seen that the task has no
@@ -273,7 +325,7 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 /// As [`hex_alloc`].
 #[inline(always)]
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
-    on_heap(crate::alloc::object(size as usize), size, drop)
+    zeroed(pool::mine(), size, drop)
 }
 
 /// [`hex_alloc`] without zeroing the bytes after the header (T452): for
@@ -294,10 +346,11 @@ pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_fields")]
 pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
-    if let Some(arena) = crate::arena::current() {
+    let pool = pool::mine();
+    if let Some(arena) = arena_of(pool) {
         return (*arena).alloc_unzeroed(size, drop);
     }
-    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+    unzeroed(pool, size, drop)
 }
 
 /// [`hex_alloc_fields`], for compiled code that has seen that the task
@@ -313,7 +366,8 @@ pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *m
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap_fields")]
 pub unsafe extern "C" fn hex_alloc_heap_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
-    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+    let pool = (*task::running_header()).pool;
+    unzeroed(if (*pool).none { pool::mine() } else { pool }, size, drop)
 }
 
 /// The object at `memory`, just allocated on the heap: its header, and
@@ -442,33 +496,77 @@ unsafe fn last_reference(object: *mut Header) -> bool {
 /// `object` must be a live object no one else refers to.
 #[inline(always)]
 unsafe fn release_last(object: *mut Header) {
-    // A drop function releases the fields, which may release theirs: a
-    // long list would nest as deep as it is long. So an object released
-    // while another one is being dropped waits in `pending`, and the
-    // outermost call frees them one by one. One thread-local for both, as
-    // finding it is most of the cost of a release (T453).
-    let drops = DROPS.with(|drops| drops as *const Drops);
-    let pending = (*drops).pending.get();
-    if (*drops).dropping.replace(true) {
-        (*pending).push(object);
-        return;
-    }
-    let mut next = Some(object);
-    while let Some(object) = next {
-        // `free` may push to `pending` again: no reference to it is held
-        // across the call.
-        free(object);
-        next = (*pending).pop();
-    }
-    (*drops).dropping.set(false);
+    release_in(pool::mine(), object);
 }
 
-/// What [`release_last`] keeps per thread.
-struct Drops {
-    /// Whether this thread is in its loop.
-    dropping: Cell<bool>,
-    /// Objects whose count reached zero, still to be freed.
-    pending: std::cell::UnsafeCell<Vec<*mut Header>>,
+/// [`release_last`] on the thread whose pool is `pool`.
+///
+/// # Safety
+///
+/// As [`hex_dec`], for an object no one refers to.
+#[inline(always)]
+unsafe fn release_in(pool: *mut Pool, object: *mut Header) {
+    // A drop function releases the fields, which may release theirs: a
+    // long list would nest as deep as it is long. So an object released
+    // while another one is being dropped waits in `pending`, a list
+    // through the counts of the objects, and the outermost call frees them
+    // one by one.
+    if (*pool).dropping {
+        (*object).rc = (*pool).pending as u64;
+        (*pool).pending = object;
+        return;
+    }
+    drain(pool, object);
+}
+
+/// Frees `object`, and then what its drop function and theirs release.
+#[inline(never)]
+unsafe fn drain(pool: *mut Pool, object: *mut Header) {
+    (*pool).dropping = true;
+    let mut next = object;
+    while !next.is_null() {
+        // `free` may add to `pending` again.
+        free(pool, next);
+        next = (*pool).pending;
+        if !next.is_null() {
+            (*pool).pending = (*next).rc as *mut Header;
+        }
+    }
+    (*pool).dropping = false;
+}
+
+/// Releases `object`, whose count compiled code has seen to be 1, not
+/// shared, while nothing is counted ([`pool::plain`]): the last reference
+/// to it is gone.
+///
+/// # Safety
+///
+/// Called on a task's stack, with a live object that no one uses after
+/// this.
+#[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_release,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_release")]
+pub unsafe extern "C" fn hex_release(object: *mut Header) {
+    let pool = (*task::running_header()).pool;
+    // First the case of a field of an object that is being dropped; the
+    // pool of a program that counts is never dropping.
+    if (*pool).dropping {
+        (*object).rc = (*pool).pending as u64;
+        (*pool).pending = object;
+        return;
+    }
+    release_first(pool, object);
+}
+
+#[inline(never)]
+unsafe extern "C" fn release_first(pool: *mut Pool, object: *mut Header) {
+    if (*pool).none {
+        return hex_dec(object);
+    }
+    drain(pool, object);
 }
 
 /// Whether `drop` is that of an array of objects, whose elements may be
@@ -491,26 +589,19 @@ fn is_object_array(drop: DropFn) -> bool {
 ///
 /// Each element must be as [`hex_dec`] takes it.
 pub unsafe fn dec_all(elements: &[*mut Header]) {
+    let pool = pool::mine();
     for &object in elements {
         if object.is_null() || is_inline(object) || !last_reference(object) {
             continue;
         }
         match (*object).drop {
-            None => free(object),
-            Some(drop) if is_object_array(drop) => release_last(object),
-            Some(_) => free(object),
+            Some(drop) if is_object_array(drop) => release_in(pool, object),
+            _ => free(pool, object),
         }
     }
 }
 
 thread_local! {
-    /// What [`release_last`] keeps.
-    static DROPS: Drops = const {
-        Drops {
-            dropping: Cell::new(false),
-            pending: std::cell::UnsafeCell::new(Vec::new()),
-        }
-    };
     /// Whether this thread is in [`hex_share`]'s loop.
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Objects still to mark as shared.
@@ -562,7 +653,7 @@ pub unsafe fn reaches_at_most(object: *mut Header, limit: usize) -> bool {
     link_section = "__TEXT,__hex_free,regular,pure_instructions"
 )]
 #[cfg_attr(target_os = "linux", link_section = ".text.hex_free")]
-unsafe fn free(object: *mut Header) {
+unsafe fn free(pool: *mut Pool, object: *mut Header) {
     let header = &*object;
     if let Some(drop) = header.drop {
         drop(object, RELEASE);
@@ -577,7 +668,7 @@ unsafe fn free(object: *mut Header) {
         crate::arena::released(object);
         return;
     }
-    crate::alloc::free_object(object as *mut u8);
+    give_back(pool, object, size);
     if WATCHED.load(Ordering::Relaxed) {
         freed();
     }
@@ -703,7 +794,7 @@ pub fn release_immortals() {
         unsafe {
             let size = (*object).size;
             if size != 0 {
-                crate::alloc::free_object(object as *mut u8);
+                give_back(pool::mine(), object, size);
             }
         }
     }
@@ -774,7 +865,9 @@ pub unsafe extern "C" fn hex_free(object: *mut Header) {
         crate::arena::released(object);
         return;
     }
-    crate::alloc::free_object(object as *mut u8);
+    let pool = (*task::running_header()).pool;
+    let pool = if (*pool).none { pool::mine() } else { pool };
+    give_back(pool, object, size);
     if WATCHED.load(Ordering::Relaxed) {
         freed();
     }

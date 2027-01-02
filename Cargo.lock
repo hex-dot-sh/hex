@@ -794,11 +794,11 @@ dependencies = [
  "rusqlite",
  "rustls",
  "rustls-native-certs",
- "serde",
  "sonic-rs",
  "tokio",
  "toml",
  "tz-rs",
+ "zmij",
 ]
 
 [[package]]

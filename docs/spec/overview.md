@@ -146,6 +146,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex new`, `hex init` | A new package: `hex new <name>` in a new folder, `hex init` in the folder it runs in; `hex.toml` (`name`, `version`, `hex`), `src/main.hex` with `pub let main`, a test file and `.gitignore`, which `hex build` and `hex test` pass; `--lib` for a library without `main` (D327) |
 | `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
 | `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
+| `hex check` | The errors and warnings of a build, without building: every module of a program or a library, or one file; the next check looks again only into the files that changed (D522) |
 | `hex run` | Runs a command that `hex.toml` names in `[scripts]`, and lists them without a name (D463); never `src/main.hex`, which is `hex dev`, and never by itself: there are no hooks |
 | `hex test` | Go-style tests, benchmarks, fuzzing, model checks and checked examples, also those in doc comments, run in parallel; `-release` builds them with LLVM |
 | `hex verify` | The spec page of each `Formal` model a package's tests check: rules and whether they hold, tables, diagrams and bounds; `--json` for programs to read; `--play` serves a page on localhost to click through each model with the real `step`; fails when a rule is broken (D267) |
@@ -187,7 +188,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 ### Data layout
 
 - Strings up to 7 bytes are stored in the value itself, with no allocation (D131).
-- Arrays store records as pointers to them; reading a field of an element does not copy it. Flat records were measured and left out (D280): the cost that remains is per access, not layout.
+- An array stores a record of one to four fields that are all numbers, `bool` or `char` in the array itself, with no allocation per record (D364, D523). Other records are stored as pointers; reading a field of an element does not copy the record either way. The program sees no difference.
 - `Map` and `Set` change in place when nothing else holds them; `option` of a pointer takes no extra space: `None` is a value no pointer has (D132).
 - `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.
 

@@ -592,7 +592,7 @@ impl Builder<'_, '_> {
         let occ = occs[column].clone();
         let (count, rest) = array_shape(Pat::Ast(head)).expect("an array pattern");
         let element = self.cx.element_type(&occ.ty).unwrap_or(Type::Error);
-        let stored = self.cx.ty(&element, head.span);
+        let kept = self.cx.element(&element, head.span);
         let i64_ = Ty::Int {
             bits: 64,
             signed: true,
@@ -667,7 +667,7 @@ impl Builder<'_, '_> {
                     i if i <= count => {
                         let index = s.let_(i64_, Value::Const(Const::Int(i as i128 - 1)));
                         Occ {
-                            var: s.let_(stored, Value::Element(occ.var, index)),
+                            var: s.element(occ.var, index, &kept),
                             ty: element.clone(),
                         }
                     }

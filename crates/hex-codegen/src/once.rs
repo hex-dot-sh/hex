@@ -94,7 +94,10 @@ fn pure_runtime(symbol: &str) -> bool {
         "hex_preempt",
         "hex_stack_overflow",
     ];
-    PREFIXES.iter().any(|p| symbol.starts_with(p)) || NAMES.contains(&symbol)
+    // The text a JSON object or array is written in, made to be written
+    // after: kept, it would be copied for each value instead.
+    symbol != "hex_json_append_open"
+        && (PREFIXES.iter().any(|p| symbol.starts_with(p)) || NAMES.contains(&symbol))
 }
 
 /// Whether a pure runtime function may change an argument in place, so

@@ -65,6 +65,9 @@ fn preempt_refills_the_budget_and_lets_others_run() {
             let marker = 0u8;
             let header = header_of(&marker as *const u8 as usize);
             for round in 0..3 {
+                // The first time starts its slice, and it goes on.
+                hex_preempt();
+                std::thread::sleep(hex_runtime::task::SLICE);
                 // What compiled code does when the budget runs out.
                 // SAFETY: the header of this task's own region.
                 unsafe { (*header).budget = -1 };

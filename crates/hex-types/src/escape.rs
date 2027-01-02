@@ -15,7 +15,9 @@
 //! Calls into stdlib modules not typed yet (T33) are taken as used on the
 //! spot, so they cause no errors.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+use hex_syntax::fast::FastMap;
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
@@ -43,16 +45,16 @@ pub struct Closures {
     /// For each function bound to a name, whether each parameter, in
     /// declaration order, may keep a closure passed to it; `hex doc` shows
     /// this.
-    pub keeps: HashMap<DefId, Vec<bool>>,
+    pub keeps: FastMap<DefId, Vec<bool>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
     let mut walker = Walker {
         res,
-        params: HashMap::new(),
-        param_of: HashMap::new(),
-        depth: HashMap::new(),
+        params: FastMap::default(),
+        param_of: FastMap::default(),
+        depth: FastMap::default(),
         closures: Vec::new(),
         registering: true,
         changed: false,
@@ -215,11 +217,11 @@ enum Callee {
 struct Walker<'a> {
     res: &'a Resolution,
     /// The positional parameters of each function bound to a name.
-    params: HashMap<DefId, Vec<Param>>,
+    params: FastMap<DefId, Vec<Param>>,
     /// The function and index of each of those parameters.
-    param_of: HashMap<DefId, (DefId, usize)>,
+    param_of: FastMap<DefId, (DefId, usize)>,
     /// How many closures enclose each binding.
-    depth: HashMap<DefId, usize>,
+    depth: FastMap<DefId, usize>,
     /// The closures around the current expression, outermost first.
     closures: Vec<Closure>,
     /// Set during the first walk, which only finds named functions.
