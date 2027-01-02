@@ -475,23 +475,8 @@ struct Place {
     /// What the URL asks of SQLite, as `mode=ro`.
     asked: String,
     /// Which file it is. Windows does not say.
-    is: Option<FileId>,
-}
-
-/// The device and the number of a file, by which SQLite itself knows it.
-type FileId = (u64, u64);
-
-fn file_id(name: &str) -> Option<FileId> {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(name).ok().map(|m| (m.dev(), m.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = name;
-        None
-    }
+    file: Option<crate::held::unix::Mark>,
 }
 
 impl Place {
@@ -499,8 +484,7 @@ impl Place {
     /// Nothing for one in memory, or whose name is no text.
     fn of(first: &Connection, path: &str) -> Option<Place> {
         let whole = first.path().filter(|name| !name.is_empty())?;
-        let is = file_id(whole);
-        if is.is_none() && !std::path::Path::new(whole).exists() {
+        if !std::path::Path::new(whole).exists() {
             return None;
         }
         let uri = path.strip_prefix("file:").unwrap_or("");
@@ -508,13 +492,18 @@ impl Place {
         Some(Place {
             name: whole.to_string(),
             asked: uri.split_once('?').map_or("", |(_, asked)| asked).into(),
-            is,
+            #[cfg(unix)]
+            file: crate::held::unix::Mark::of(&std::ffi::CString::new(whole).ok()?),
         })
     }
 
     /// Whether its name is still that of the file.
     fn is_there(&self) -> bool {
-        self.is.is_none() || file_id(&self.name) == self.is
+        #[cfg(unix)]
+        if let (Some(file), Ok(name)) = (self.file, std::ffi::CString::new(&*self.name)) {
+            return file.has(&name);
+        }
+        true
     }
 
     /// What another connection opens.
@@ -1383,9 +1372,11 @@ mod tests {
             let made = "create table if not exists t (n integer)".to_string();
             sqlite_execute_multiple(&db, made).unwrap_or_else(|f| panic!("{}", f.message));
             let is = db.shared.place.as_ref().unwrap();
-            assert_eq!(is.is, file_id(&file));
+            let id = |name: &str| std::fs::canonicalize(name).unwrap();
+            assert!(is.is_there());
+            assert_eq!(id(&is.name), id(&file));
             let other = another_connection(&db.shared).unwrap_or_else(|f| panic!("{}", f.message));
-            assert_eq!(other.path().and_then(file_id), is.is);
+            assert_eq!(id(other.path().unwrap()), id(&file));
             other.execute_batch("insert into t values (1)").unwrap();
         }
         #[cfg(unix)]

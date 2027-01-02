@@ -780,10 +780,33 @@ fn wait_a_moment(deadline: Option<Instant>) -> bool {
     true
 }
 
+/// How often a request goes out again that a server did not take. Each
+/// connection that is busy may end just as the request comes to it.
+const TRIES: u32 = 5;
+
 /// Sends `ask` to its host and reads the answer.
 pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
+    until_taken(|| attempt(ask))
+}
+
+/// The first answer of `attempt`, which is made again if that may be.
+fn until_taken<T>(mut attempt: impl FnMut() -> Result<T, super::h2::Failed>) -> Option<T> {
+    use super::h2::Failed;
+    let (mut refused, mut again) = (0, false);
+    loop {
+        match attempt() {
+            Ok(answer) => return Some(answer),
+            Err(Failed::Refused) if refused < TRIES => refused += 1,
+            Err(Failed::Unanswered) if !again => again = true,
+            Err(_) => return None,
+        }
+    }
+}
+
+/// [`exchange`] on one connection, over HTTP/1.1 on two at most.
+fn attempt(ask: &Ask<'_>) -> Result<Answer, super::h2::Failed> {
+    use super::h2::Failed::ForGood;
     let key: Key = (ask.secure, ask.host.to_ascii_lowercase(), ask.port);
-    let mut refused = false;
     let slow = Instant::now() + SLOW_OPEN;
     // An HTTP/2 connection to the host, or one being opened.
     let opening = loop {
@@ -791,17 +814,12 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             break Opening(None);
         }
         match known(&key) {
-            Known::Http2(client) => match client.exchange(ask) {
-                Ok(answer) => return Some(answer),
-                // Closed before it took the stream: once on a new one.
-                Err(super::h2::Failed::Refused) if !refused => refused = true,
-                Err(_) => return None,
-            },
+            Known::Http2(client) => return client.exchange(ask),
             // Its server may never answer the handshake.
             Known::Opening if Instant::now() >= slow => break Opening(Some(key.clone())),
             Known::Opening => {
                 if !wait_a_moment(ask.deadline) {
-                    return None;
+                    return Err(ForGood);
                 }
             }
             Known::Nothing => {
@@ -821,16 +839,16 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
                 if reusable && !closes {
                     keep(key, transport);
                 }
-                return Some(answer);
+                return Ok(answer);
             }
             // Closed by the server just before it was used: once more on a
             // new connection.
             Err(Sent::Unanswered) if idempotent(ask.method) => {}
-            Err(_) => return None,
+            Err(_) => return Err(ForGood),
         }
     }
     let open_by = sooner(ask.deadline, patience().head);
-    let mut transport = open(ask, open_by).ok()?;
+    let mut transport = open(ask, open_by).map_err(|_| ForGood)?;
     let chose_h2 = transport
         .tls
         .as_ref()
@@ -841,11 +859,12 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             transport.socket.registration.take(),
             transport.tls.take(),
         ) else {
-            return None;
+            return Err(ForGood);
         };
-        let client = super::h2::Client::start(stream, registration, tls, open_by, &transport.peer)?;
+        let client = super::h2::Client::start(stream, registration, tls, open_by, &transport.peer);
+        let client = client.ok_or(ForGood)?;
         opening.settle(Speaks::Http2(client.clone()));
-        return client.first_exchange(ask).ok();
+        return client.first_exchange(ask);
     }
     if ask.secure {
         opening.settle(Speaks::Http1);
@@ -855,9 +874,9 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
             if reusable && !closes {
                 keep(key, transport);
             }
-            Some(answer)
+            Ok(answer)
         }
-        Err(_) => None,
+        Err(_) => Err(ForGood),
     }
 }
 
@@ -1480,6 +1499,28 @@ pub fn hex_http_mock_body(mock: &Arc<Mock>, i: i64) -> Own<Blob> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_no_server_took_goes_out_again() {
+        // Attack round 44 (D503): each busy connection of a server that ends
+        // them after a hundred requests may end just as one more comes to it.
+        use super::super::h2::Failed::{self, ForGood, Refused, Unanswered};
+        let attempts = |answers: fn(u32) -> Option<Failed>| {
+            let mut made = 0;
+            let answer = until_taken(|| {
+                made += 1;
+                answers(made).map_or(Ok(()), Err)
+            });
+            (made, answer.is_some())
+        };
+        assert_eq!(attempts(|_| None), (1, true));
+        assert_eq!(attempts(|n| (n < 6).then_some(Refused)), (6, true));
+        assert_eq!(attempts(|_| Some(Refused)), (6, false));
+        // The server may have taken it each time.
+        assert_eq!(attempts(|n| (n < 2).then_some(Unanswered)), (2, true));
+        assert_eq!(attempts(|_| Some(Unanswered)), (2, false));
+        assert_eq!(attempts(|_| Some(ForGood)), (1, false));
+    }
 
     #[test]
     fn urls_are_split_as_whatwg_writes_them() {

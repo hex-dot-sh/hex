@@ -1190,9 +1190,13 @@ struct Driver {
 
 /// How a stream failed, once recorded.
 pub(crate) enum Failed {
-    /// The connection could not take the stream: another one may.
+    /// The server did not take the stream: another connection may.
     Refused,
-    Failed,
+    /// The connection ended before the answer. The server may have taken the
+    /// stream, but the method may be sent twice.
+    Unanswered,
+    /// It is not sent again.
+    ForGood,
 }
 
 /// A stream in flight, which keeps the connection driven.
@@ -1410,10 +1414,10 @@ impl Client {
         }
     }
 
-    /// Sends `ask` as one stream and reads the whole answer. `Refused` when
-    /// it may be sent again on another connection: the server closed this
-    /// one before it answered, and did not take the request, or the method
-    /// may be sent twice (RFC 9113 §8.7).
+    /// Sends `ask` as one stream and reads the whole answer. `Refused` or
+    /// `Unanswered` when it may be sent again on another connection: the server
+    /// closed this one before it answered, and did not take the request, or
+    /// the method may be sent twice (RFC 9113 §8.7).
     pub(crate) fn exchange(
         self: &Arc<Self>,
         ask: &super::client::Ask<'_>,
@@ -1423,7 +1427,7 @@ impl Client {
                 super::client::INVALID_REQUEST,
                 "a header name or value is not valid".to_string(),
             );
-            return Err(Failed::Failed);
+            return Err(Failed::ForGood);
         };
         if !self.still_open() {
             crate::net::set_last(crate::net::RESET, "other side closed".to_string());
@@ -1444,15 +1448,19 @@ impl Client {
         let until = |by: Instant| Some(ask.deadline.map_or(by, |d| d.min(by)));
         let peer = format!("{}:{}", ask.host, ask.port);
         let unanswered = |e: &h2::Error| {
-            let closed = e.is_io() || (e.is_go_away() && e.is_remote());
+            // A stream hears of GOAWAY only if its number is above the last one
+            // that this names: the server did not take it (RFC 9113 §6.8).
+            let untaken = e.is_go_away() && e.is_remote();
             let refused = e.is_reset() && e.reason() == Some(h2::Reason::REFUSED_STREAM);
-            if closed {
+            if e.is_io() || untaken {
                 self.dead.store(true, Ordering::Release);
             }
-            if refused || (closed && super::client::idempotent(ask.method)) {
+            if refused || untaken {
                 Failed::Refused
+            } else if e.is_io() && super::client::idempotent(ask.method) {
+                Failed::Unanswered
             } else {
-                Failed::Failed
+                Failed::ForGood
             }
         };
         let start_by = super::client::sooner(ask.deadline, limits.head);
@@ -1465,11 +1473,11 @@ impl Client {
             }
             Run::TimedOut => {
                 super::client::timed_out();
-                return Err(Failed::Failed);
+                return Err(Failed::ForGood);
             }
             Run::Cancelled => {
                 crate::net::set_last(crate::net::CANCELLED, String::new());
-                return Err(Failed::Failed);
+                return Err(Failed::ForGood);
             }
         };
         let (mut response, stream) = started;
@@ -1499,7 +1507,7 @@ impl Client {
             Run::Done(Ok(Some(response))) => response.into_parts(),
             Run::Done(Ok(None)) => {
                 super::client::too_many_informational(limits.informational);
-                return Err(Failed::Failed);
+                return Err(Failed::ForGood);
             }
             Run::Done(Err(e)) => {
                 record_h2(&e, &peer);
@@ -1510,11 +1518,11 @@ impl Client {
                 // lead nowhere.
                 self.dead.store(true, Ordering::Release);
                 super::client::timed_out();
-                return Err(Failed::Failed);
+                return Err(Failed::ForGood);
             }
             Run::Cancelled => {
                 crate::net::set_last(crate::net::CANCELLED, String::new());
-                return Err(Failed::Failed);
+                return Err(Failed::ForGood);
             }
         };
         let mut data = Vec::new();
@@ -1535,21 +1543,21 @@ impl Client {
                     let _ = received.flow_control().release_capacity(chunk.len());
                     if data.len() + chunk.len() > limits.body {
                         super::client::too_large();
-                        return Err(Failed::Failed);
+                        return Err(Failed::ForGood);
                     }
                     data.extend_from_slice(&chunk);
                 }
                 Run::Done(Some(Err(e))) => {
                     record_h2(&e, &peer);
-                    return Err(Failed::Failed);
+                    return Err(Failed::ForGood);
                 }
                 Run::TimedOut => {
                     super::client::timed_out();
-                    return Err(Failed::Failed);
+                    return Err(Failed::ForGood);
                 }
                 Run::Cancelled => {
                     crate::net::set_last(crate::net::CANCELLED, String::new());
-                    return Err(Failed::Failed);
+                    return Err(Failed::ForGood);
                 }
             }
         }
@@ -2707,6 +2715,31 @@ mod tests {
         with_raw_server(answer, |port| {
             let answer = connect(port).first_exchange(&ask(port, "POST", "/", b"once"));
             assert_eq!(answer.ok().unwrap().status, 200);
+        });
+    }
+
+    #[test]
+    fn what_a_goodbye_leaves_out_may_be_sent_again() {
+        // Attack round 44 (D503): a server that says goodbye names the last
+        // stream that it takes. A `POST` above it was given back as failed.
+        let goodbye = |last: u32| frame(7, 0, 0, &[last.to_be_bytes(), [0; 4]].concat());
+        let answer = move |kind: u8, _: u8, stream: u32, _: u32| match (kind, stream) {
+            (1, 1) => [goodbye(1), frame(1, 5, 1, &[0x88])].concat(),
+            _ => Vec::new(),
+        };
+        with_raw_server(answer, |port| {
+            let answer = connect(port).exchange(&ask(port, "POST", "/", b"once"));
+            assert_eq!(answer.ok().unwrap().status, 200);
+        });
+        let answer = move |kind: u8, _: u8, _: u32, _: u32| match kind {
+            1 => goodbye(0),
+            _ => Vec::new(),
+        };
+        with_raw_server(answer, |port| {
+            let client = connect(port);
+            let answer = client.exchange(&ask(port, "POST", "/", b"once"));
+            assert!(matches!(answer, Err(Failed::Refused)));
+            assert!(client.is_dead());
         });
     }
 

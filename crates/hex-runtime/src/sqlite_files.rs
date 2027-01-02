@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr};
-use std::sync::{LazyLock, Mutex, MutexGuard, Once, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 
 use rusqlite::ffi::{self, sqlite3_file, sqlite3_filename, sqlite3_io_methods, sqlite3_vfs};
 
@@ -42,6 +42,11 @@ struct Theirs {
 }
 
 static THEIRS: OnceLock<Theirs> = OnceLock::new();
+
+type Size = unsafe extern "C" fn(*mut sqlite3_file, *mut i64) -> c_int;
+
+/// The function that says how large a file is, which all of [`SYSTEMS`] have.
+static SIZE: OnceLock<Size> = OnceLock::new();
 
 /// The names that SQLite gives its ways to lock a file on Unix. All open,
 /// delete and look for files with the same functions.
@@ -91,11 +96,14 @@ pub(crate) fn watch() {
                 type Unlinks = unsafe extern "C" fn(*const c_char) -> c_int;
                 let unlink = std::mem::transmute::<Unlinks, Any>(held::unlink);
                 set(system, c"unlink".as_ptr(), Some(unlink));
+                type Looks = unsafe extern "C" fn(c_int, *mut libc::stat) -> c_int;
+                let look = std::mem::transmute::<Looks, Any>(held::fstat);
+                set(system, c"fstat".as_ptr(), Some(look));
                 #[cfg(target_vendor = "apple")]
                 {
-                    type Cuts = unsafe extern "C" fn(c_int, libc::off_t) -> c_int;
-                    let cut = std::mem::transmute::<Cuts, Any>(held::ftruncate);
-                    set(system, c"ftruncate".as_ptr(), Some(cut));
+                    type Finds = unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int;
+                    let find = std::mem::transmute::<Finds, Any>(held::stat);
+                    set(system, c"stat".as_ptr(), Some(find));
                 }
             }
             let (Some(open), Some(delete), Some(access)) =
@@ -135,60 +143,51 @@ struct Main {
     /// Whether it has the memory that connections with a log share.
     shares: bool,
     /// Where its names are in `All::beside`.
-    beside: [usize; 2],
+    beside: Vec<usize>,
 }
 
 /// Where a database is.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Place {
-    /// Its name as SQLite opened it, there as long as the file is open.
-    name: *const c_char,
+    /// Its name as SQLite opened it.
+    name: Arc<CStr>,
     /// The file that had the name then, if it is one.
-    id: Option<held::Id>,
+    file: Option<held::Mark>,
 }
-
-// SAFETY: the name is only read by the thread that has the connection, which
-// is the one that asks.
-unsafe impl Send for Place {}
 
 impl Place {
     /// Whether the file has another name now, or none.
     ///
     /// Not as SQLite says it, which looks only at the number of a file and not
     /// on which disk it is, and says no for `unix-none` and `unix-flock`.
-    ///
-    /// # Safety
-    ///
-    /// The file is open, and this thread has its connection.
-    unsafe fn has_moved(self) -> bool {
-        // SAFETY: as above.
-        let now = || held::id_at(unsafe { CStr::from_ptr(self.name) });
-        self.id.is_some_and(|id| now() != Some(id))
+    fn has_moved(&self) -> bool {
+        self.file.is_some_and(|file| !file.has(&self.name))
     }
 }
 
 struct Beside {
-    /// The database, by where SQLite has the file.
-    of: usize,
+    /// The databases, as in `All::files`: one, but for a file system of a
+    /// crate that opens a file twice by one name.
+    of: Vec<c_int>,
     /// Whether it is that of the log.
     log: bool,
-    name: *const c_char,
 }
 
-// SAFETY: a name is there until `close_main` takes it out of `All`.
-unsafe impl Send for Beside {}
+/// What the names of the journal and of the log have after that of the
+/// database.
+const ENDS: [(&[u8], bool); 2] = [(b"-journal", false), (b"-wal", true)];
 
 #[derive(Default)]
 struct All {
-    /// The open databases, by where SQLite has the file.
-    files: HashMap<usize, Main>,
+    /// The open databases, by the descriptor ([`descriptor`]).
+    files: HashMap<c_int, Main>,
     /// The names of their journals and of their logs, by where SQLite has
     /// them: it has both as long as it has the file open, and gives these very
     /// texts to the functions here.
     beside: HashMap<usize, Beside>,
-    /// What an open database gets, for each of SQLite's own by its address:
-    /// that one, but for four functions.
-    tables: HashMap<usize, &'static sqlite3_io_methods>,
+    /// SQLite's own functions for a database, each time with what that gets
+    /// here: the same, but for four of them.
+    tables: Vec<(&'static sqlite3_io_methods, &'static sqlite3_io_methods)>,
 }
 
 static ALL: LazyLock<Mutex<All>> = LazyLock::new(Mutex::default);
@@ -201,31 +200,60 @@ fn all() -> MutexGuard<'static, All> {
 /// where it was.
 const MOVED: c_int = ffi::SQLITE_READONLY_DBMOVED;
 
-/// Whether `name` is of the journal or the log of an open database whose file
-/// has another name now, or none.
-fn is_astray(name: *const c_char) -> bool {
-    is_astray_as(name, |_| true)
+/// Which file it is that SQLite has open as `file`: the number of its
+/// descriptor, which only this one has.
+///
+/// Not by its address: a file system of a crate may move what SQLite has of an
+/// open file to another place, as SQLite's own extension `appendvfs` does
+/// (D503).
+fn descriptor(file: *mut sqlite3_file) -> Option<c_int> {
+    let size = *SIZE.get()?;
+    let mut bytes = 0;
+    // SAFETY: a file that one of `SYSTEMS` opened, and its own function, which
+    // asks the system with the descriptor and writes one number.
+    held::looked_at(|| unsafe { size(file, &mut bytes) })
 }
 
-/// As [`is_astray`], if `which` takes the name: whether it is of a log.
-fn is_astray_as(name: *const c_char, which: impl Fn(bool) -> bool) -> bool {
-    let all = all();
-    let at = |beside: &Beside| Some(all.files.get(&beside.of)?.at);
-    if let Some(beside) = all.beside.get(&name.addr()) {
-        let at = at(beside).filter(|_| which(beside.log));
-        drop(all);
-        // SAFETY: open, as the names are there, and this thread has it.
-        return at.is_some_and(|at| unsafe { at.has_moved() });
-    }
-    // A file system of a crate may have names of its own for the same files.
-    // SAFETY: a name that SQLite or a crate gives, and those of databases that
-    // are open until the lock is free.
-    unsafe {
-        let text = CStr::from_ptr(name);
-        let is = |beside: &&Beside| which(beside.log) && CStr::from_ptr(beside.name) == text;
-        let mut of = all.beside.values().filter(is).filter_map(at).peekable();
-        of.peek().is_some() && of.all(|at| at.has_moved())
-    }
+/// Whether `name` is of the journal or the log of an open database whose file
+/// has another name now, or none. `changes` says whether the file is deleted
+/// or written.
+///
+/// Where SQLite has the name tells of which one. A file system of a crate may
+/// have names of its own for the same files; only if `changes` they are known
+/// by their text. SQLite reads such a name without one too: of the journals
+/// that a transaction over several databases left, when it opens one of them
+/// (D503).
+fn is_astray(name: *const c_char, changes: bool) -> bool {
+    let of = {
+        let all = all();
+        let at = |file: &c_int| Some(all.files.get(file)?.at.clone());
+        let of: Vec<Place> = match all.beside.get(&name.addr()) {
+            Some(beside) => beside.of.iter().filter_map(at).collect(),
+            None if !changes => Vec::new(),
+            None => {
+                // SAFETY: a name that SQLite or a crate gives.
+                let text = unsafe { CStr::from_ptr(name) }.to_bytes();
+                let of = ENDS.iter().find_map(|(end, _)| text.strip_suffix(*end));
+                let is = |main: &&Main| Some(main.at.name.to_bytes()) == of;
+                let of = all.files.values().filter(is);
+                of.map(|main| main.at.clone()).collect()
+            }
+        };
+        of
+    };
+    !of.is_empty() && of.iter().all(Place::has_moved)
+}
+
+/// Whether what SQLite has at `at` is the name of `database` with `end`.
+///
+/// # Safety
+///
+/// A text that ends with a NUL. Nothing is read after the first byte that is
+/// another one: a crate may have given a name without those beside it.
+unsafe fn is_beside(at: *const c_char, database: &CStr, end: &[u8]) -> bool {
+    let is = database.to_bytes().iter().chain(end).chain(&[0]);
+    // SAFETY: as above.
+    !at.is_null() && (is.enumerate()).all(|(i, byte)| unsafe { *at.cast::<u8>().add(i) } == *byte)
 }
 
 /// Whether SQLite has this name for an open database, here.
@@ -250,7 +278,8 @@ unsafe extern "C" fn open_beside(
         _ if flags & (ffi::SQLITE_OPEN_MAIN_JOURNAL | ffi::SQLITE_OPEN_WAL) != 0 => Some(What::Log),
         _ => None,
     };
-    if what == Some(What::Log) && is_astray(name) {
+    let changes = flags & ffi::SQLITE_OPEN_READONLY == 0;
+    if what == Some(What::Log) && is_astray(name, changes) {
         // SAFETY: room for a file, which SQLite then knows is not open.
         unsafe { (*file).pMethods = std::ptr::null() };
         return MOVED;
@@ -258,31 +287,48 @@ unsafe extern "C" fn open_beside(
     // What has a name that nobody takes away again is not remembered.
     let what = what.filter(|what| *what != What::Log || is_known(name));
     // SAFETY: SQLite's own arguments, for its own function.
-    let (code, id) = held::opening(what, || unsafe {
+    let (code, mark) = held::opening(what, || unsafe {
         (theirs().open)(system, name, file, flags, opened)
     });
     if code == ffi::SQLITE_OK && what == Some(What::Database) && !name.is_null() {
         // SAFETY: open now, and this is the name of a database, beside which
         // SQLite has the two others.
         unsafe {
-            if let Some(theirs) = (*file).pMethods.as_ref() {
-                let journal = ffi::sqlite3_filename_journal(name);
-                let log = ffi::sqlite3_filename_wal(name);
+            let theirs = (*file).pMethods.as_ref();
+            if let Some(size) = theirs.and_then(|theirs| theirs.xFileSize) {
+                SIZE.get_or_init(|| size);
+            }
+            if let (Some(theirs), Some(fd)) = (theirs, descriptor(file)) {
+                let beside = [
+                    ffi::sqlite3_filename_journal(name),
+                    ffi::sqlite3_filename_wal(name),
+                ];
+                let name: Arc<CStr> = CStr::from_ptr(name).into();
+                let beside = (beside.into_iter().zip(ENDS))
+                    .filter(|(at, (end, _))| is_beside(*at, &name, end))
+                    .map(|(at, (_, log))| (at.addr(), log));
+                let beside: Vec<(usize, bool)> = beside.collect();
                 // SQLite takes one that it has open already if that has the
                 // name now.
-                let id = id.or_else(|| held::id_at(CStr::from_ptr(name)));
+                let file_then = mark.or_else(|| held::Mark::of(&name));
                 let mut all = all();
+                for (at, log) in &beside {
+                    let new = || Beside {
+                        of: Vec::new(),
+                        log: *log,
+                    };
+                    all.beside.entry(*at).or_insert_with(new).of.push(fd);
+                }
                 let main = Main {
                     theirs,
-                    at: Place { name, id },
+                    at: Place {
+                        name,
+                        file: file_then,
+                    },
                     shares: false,
-                    beside: [journal.addr(), log.addr()],
+                    beside: beside.into_iter().map(|(at, _)| at).collect(),
                 };
-                all.files.insert(file.addr(), main);
-                for (name, log) in [(journal, false), (log, true)] {
-                    let of = file.addr();
-                    all.beside.insert(name.addr(), Beside { of, log, name });
-                }
+                all.files.insert(fd, main);
                 (*file).pMethods = all.table_for(theirs);
             }
         }
@@ -293,15 +339,35 @@ unsafe extern "C" fn open_beside(
 impl All {
     /// `theirs` with the functions here in the place of four; made once.
     fn table_for(&mut self, theirs: &'static sqlite3_io_methods) -> &'static sqlite3_io_methods {
-        let at = std::ptr::from_ref(theirs).addr();
-        self.tables.entry(at).or_insert_with(|| {
-            let mut ours = *theirs;
-            ours.xClose = theirs.xClose.and(Some(close_main));
-            ours.xShmMap = theirs.xShmMap.and(Some(share));
-            ours.xShmUnmap = theirs.xShmUnmap.and(Some(unshare));
-            ours.xFileControl = theirs.xFileControl.and(Some(control));
-            Box::leak(Box::new(ours))
-        })
+        let mut made = self.tables.iter();
+        if let Some((_, ours)) = made.find(|(of, _)| std::ptr::eq(*of, theirs)) {
+            return ours;
+        }
+        let mut ours = *theirs;
+        ours.xClose = theirs.xClose.and(Some(close_main));
+        ours.xShmMap = theirs.xShmMap.and(Some(share));
+        ours.xShmUnmap = theirs.xShmUnmap.and(Some(unshare));
+        ours.xFileControl = theirs.xFileControl.and(Some(control));
+        let ours = Box::leak(Box::new(ours));
+        self.tables.push((theirs, ours));
+        ours
+    }
+
+    /// Takes out the database that was opened as `fd`. Nobody has the names
+    /// any more that it gives with it.
+    fn closes(&mut self, fd: c_int) -> Option<(Main, Vec<usize>)> {
+        let main = self.files.remove(&fd)?;
+        let mut free = Vec::new();
+        for at in &main.beside {
+            if let Some(beside) = self.beside.get_mut(at) {
+                beside.of.retain(|of| *of != fd);
+                if beside.of.is_empty() {
+                    self.beside.remove(at);
+                    free.push(*at);
+                }
+            }
+        }
+        Some((main, free))
     }
 }
 
@@ -309,25 +375,35 @@ impl All {
 /// file and not by the table it has: a crate may have given it a copy of that
 /// with functions of its own.
 fn known(file: *mut sqlite3_file) -> Option<(&'static sqlite3_io_methods, Place)> {
+    let fd = descriptor(file)?;
     let all = all();
-    let main = all.files.get(&file.addr())?;
-    Some((main.theirs, main.at))
+    let main = all.files.get(&fd)?;
+    Some((main.theirs, main.at.clone()))
+}
+
+/// SQLite's own functions for a file that cannot say which one it is: a crate
+/// took the runtime's functions out of SQLite. By the table that it has.
+fn by_table(file: *mut sqlite3_file) -> Option<&'static sqlite3_io_methods> {
+    // SAFETY: an open file.
+    let has = unsafe { (*file).pMethods };
+    let all = all();
+    let is = all.tables.iter().find(|(_, ours)| std::ptr::eq(*ours, has));
+    is.or_else(|| all.tables.first()).map(|(theirs, _)| *theirs)
 }
 
 /// `xClose` for SQLite, of a database.
 unsafe extern "C" fn close_main(file: *mut sqlite3_file) -> c_int {
-    let main = {
-        let mut all = all();
-        let main = all.files.remove(&file.addr());
-        for name in main.iter().flat_map(|main| main.beside) {
-            all.beside.remove(&name);
+    let closed = descriptor(file).and_then(|fd| all().closes(fd));
+    let theirs = match closed {
+        Some((main, free)) => {
+            held::forget(&free);
+            Some(main.theirs)
         }
-        main
+        None => by_table(file),
     };
-    let Some(Main { theirs, beside, .. }) = main else {
+    let Some(theirs) = theirs else {
         return ffi::SQLITE_OK;
     };
-    held::forget(beside);
     // SAFETY: open, with SQLite's own functions.
     unsafe {
         (*file).pMethods = theirs;
@@ -356,8 +432,9 @@ unsafe extern "C" fn control(file: *mut sqlite3_file, asks: c_int, with: *mut c_
                 (*file).pMethods = theirs;
                 let code = control(file, asks, with);
                 if let Some(theirs) = (*file).pMethods.as_ref() {
+                    let fd = descriptor(file);
                     let mut all = all();
-                    if let Some(main) = all.files.get_mut(&file.addr()) {
+                    if let Some(main) = fd.and_then(|fd| all.files.get_mut(&fd)) {
                         main.theirs = theirs;
                     }
                     (*file).pMethods = all.table_for(theirs);
@@ -379,23 +456,26 @@ unsafe extern "C" fn share(
     extend: c_int,
     at: *mut *mut c_void,
 ) -> c_int {
-    let main = {
+    let main = descriptor(file).and_then(|fd| {
         let all = all();
-        let main = all.files.get(&file.addr());
-        main.and_then(|main| Some((main.theirs.xShmMap?, main.at, !main.shares)))
-    };
-    let Some((map, place, first)) = main else {
+        let main = all.files.get(&fd)?;
+        Some((
+            main.theirs.xShmMap?,
+            (!main.shares).then(|| main.at.clone()),
+        ))
+    });
+    let Some((map, first)) = main else {
         return ffi::SQLITE_IOERR;
     };
     // SAFETY: as in `control`.
     unsafe {
-        if first && place.has_moved() {
+        if first.as_ref().is_some_and(Place::has_moved) {
             // After one of `SQLITE_READONLY` SQLite takes the memory for one
             // that it may not write, also when the file is back.
             return ffi::SQLITE_CANTOPEN;
         }
         let (code, _) = held::opening(Some(What::Shared), || map(file, region, size, extend, at));
-        if first && code == ffi::SQLITE_OK {
+        if first.is_some() && code == ffi::SQLITE_OK {
             has_shared(file, true);
         }
         code
@@ -403,7 +483,8 @@ unsafe extern "C" fn share(
 }
 
 fn has_shared(file: *mut sqlite3_file, shares: bool) {
-    if let Some(main) = all().files.get_mut(&file.addr()) {
+    let Some(fd) = descriptor(file) else { return };
+    if let Some(main) = all().files.get_mut(&fd) {
         main.shares = shares;
     }
 }
@@ -424,7 +505,7 @@ unsafe extern "C" fn delete_beside(
     sync: c_int,
 ) -> c_int {
     // What it had open itself is emptied in place of it.
-    if is_astray(name) && !held::has_left(name) {
+    if is_astray(name, true) && !held::has_left(name) {
         return MOVED;
     }
     // SAFETY: SQLite's own arguments, for its own function.
@@ -441,7 +522,9 @@ unsafe extern "C" fn look_beside(
     flags: c_int,
     is_there: *mut c_int,
 ) -> c_int {
-    if is_astray_as(name, |log| !log) {
+    let is_log = |beside: &Beside| beside.log;
+    let is_log = all().beside.get(&name.addr()).is_some_and(is_log);
+    if !is_log && is_astray(name, false) {
         return MOVED;
     }
     // SAFETY: as in `delete_beside`.
@@ -471,6 +554,10 @@ mod tests {
 
         fn at(&self, inside: &str) -> PathBuf {
             self.0.join(inside)
+        }
+
+        fn bytes(&self) -> &[u8] {
+            self.0.as_os_str().as_encoded_bytes()
         }
 
         /// Gives `app` another name, and has a new one in its place whose
@@ -656,7 +743,7 @@ mod tests {
             (*file).pMethods
         };
         let is_ours = |table: &&sqlite3_io_methods| std::ptr::eq(*table, functions);
-        assert!(all().tables.values().any(is_ours));
+        assert!(all().tables.iter().any(|(_, ours)| is_ours(ours)));
         db.execute_batch("insert into t values (2, null)").unwrap();
     }
 
@@ -668,9 +755,9 @@ mod tests {
         db.execute_batch("pragma journal_mode = delete; pragma journal_mode = wal")
             .unwrap();
         let shares = |db: &Connection| {
-            let id = held::id_at(&std::ffi::CString::new(db.path().unwrap()).unwrap());
+            let file = held::Mark::of(&std::ffi::CString::new(db.path().unwrap()).unwrap());
             let all = all();
-            let main = all.files.values().find(|main| main.at.id == id);
+            let main = all.files.values().find(|main| main.at.file == file);
             main.unwrap().shares
         };
         assert!(!shares(&db));
@@ -734,8 +821,11 @@ mod tests {
         db.execute_batch("insert into t values (2, null); pragma journal_mode = delete")
             .unwrap();
         assert_eq!(rows(&db, "t"), Ok(2));
+        let fd = descriptor(file).unwrap();
+        assert!(all().files.contains_key(&fd));
+        let name = all().files[&fd].at.name.clone();
         drop(db);
-        assert!(!all().files.contains_key(&file.addr()));
+        assert!(!all().files.values().any(|main| main.at.name == name));
     }
 
     #[test]
@@ -785,16 +875,205 @@ mod tests {
             std::ffi::CString::new(path).unwrap()
         };
         let (journal, log) = (name("-journal"), name("-wal"));
-        assert!(!is_astray(journal.as_ptr()));
+        assert!(!is_astray(journal.as_ptr(), true));
         let other = folders.replaced("delete");
         // Two have this name here now, and one of them is there.
-        assert!(!is_astray(journal.as_ptr()));
+        assert!(!is_astray(journal.as_ptr(), true));
         other.execute_batch("commit").unwrap();
         drop(other);
-        assert!(is_astray(journal.as_ptr()) && is_astray(log.as_ptr()));
-        assert!(!is_astray(name("").as_ptr()));
+        assert!(is_astray(journal.as_ptr(), true) && is_astray(log.as_ptr(), true));
+        assert!(!is_astray(name("").as_ptr(), true));
+        // It may be read: see the next test.
+        assert!(!is_astray(journal.as_ptr(), false));
         drop(db);
-        assert!(!is_astray(journal.as_ptr()));
+        assert!(!is_astray(journal.as_ptr(), true));
+    }
+
+    /// A file system as a crate makes it: SQLite's own, with some functions in
+    /// the place of its. They call those with what SQLite gave them.
+    fn of_a_crate(name: &'static CStr, change: fn(&mut sqlite3_vfs)) {
+        // SAFETY: SQLite's own file system, copied; the copy stays. A second
+        // one of a name takes the place of the first.
+        unsafe {
+            let mut system = *ffi::sqlite3_vfs_find(c"unix".as_ptr());
+            system.zName = name.as_ptr();
+            system.pNext = std::ptr::null_mut();
+            change(&mut system);
+            ffi::sqlite3_vfs_register(Box::leak(Box::new(system)), 0);
+        }
+    }
+
+    /// Opens a file at one place and moves it to where SQLite wants it.
+    unsafe extern "C" fn open_moved(
+        system: *mut sqlite3_vfs,
+        name: sqlite3_filename,
+        file: *mut sqlite3_file,
+        flags: c_int,
+        opened: *mut c_int,
+    ) -> c_int {
+        // SAFETY: room for a file, which is none before it is opened; what
+        // SQLite has in it may be moved.
+        unsafe {
+            let words = (*system).szOsFile as usize / size_of::<u64>();
+            let mut first = vec![0u64; words];
+            let code = open_beside(system, name, first.as_mut_ptr().cast(), flags, opened);
+            first.as_ptr().copy_to(file.cast(), words);
+            code
+        }
+    }
+
+    #[test]
+    fn a_file_that_a_crate_moves_in_memory_is_still_known() {
+        // Attack round 44: SQLite's extension `appendvfs` does so. The file was
+        // never closed, a log could not be used, and names were read that
+        // SQLite had given back.
+        let folders = Folders::new("moved");
+        of_a_crate(c"test-moved", |system| system.xOpen = Some(open_moved));
+        for mode in ["delete", "wal"] {
+            drop(database(&folders.at("app/a.db"), mode));
+            let db = with_system(&folders.at("app/a.db"), "test-moved").unwrap();
+            db.execute_batch("insert into t values (2, null)").unwrap();
+            assert_eq!(rows(&db, "t"), Ok(2), "{mode}");
+            let other = folders.replaced(mode);
+            let code = rows(&db, "t");
+            // With a log it goes on in what it has open.
+            let goes_on = if mode == "wal" { Ok(2) } else { Err(MOVED) };
+            assert_eq!(code, goes_on, "{mode}");
+            other.execute_batch("commit").unwrap();
+            assert_eq!(rows(&other, "t"), Ok(50), "{mode}");
+            drop(other);
+            let is = |main: &&Main| main.at.name.to_bytes().starts_with(folders.bytes());
+            let fd = all()
+                .files
+                .iter()
+                .find(|(_, main)| is(main))
+                .map(|(fd, _)| *fd);
+            let meta = std::fs::metadata(folders.at("old/a.db")).unwrap();
+            assert!(is_open_as(fd.unwrap(), &meta), "{mode}");
+            drop(db);
+            assert!(!is_open_as(fd.unwrap(), &meta), "{mode}");
+            assert!(!all().files.values().any(|main| is(&main)), "{mode}");
+            let old = database_at(&folders.at("old/a.db"));
+            is_whole(&old);
+            assert_eq!(rows(&old, "t"), Ok(2), "{mode}");
+            drop(old);
+            for folder in ["app", "old"] {
+                std::fs::remove_dir_all(folders.at(folder)).unwrap();
+            }
+            std::fs::create_dir(folders.at("app")).unwrap();
+        }
+    }
+
+    /// Whether `fd` is the file that `meta` is of.
+    fn is_open_as(fd: c_int, meta: &std::fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let mut now = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: room for what the system writes, which is whole if it gives 0.
+        unsafe { libc::fstat(fd, now.as_mut_ptr()) == 0 && (*now.as_ptr()).st_ino == meta.ino() }
+    }
+
+    /// Opens a database a second time for a moment, by the same name.
+    unsafe extern "C" fn open_twice(
+        system: *mut sqlite3_vfs,
+        name: sqlite3_filename,
+        file: *mut sqlite3_file,
+        flags: c_int,
+        opened: *mut c_int,
+    ) -> c_int {
+        // SAFETY: as in `open_moved`; the second one is closed here.
+        unsafe {
+            let code = open_beside(system, name, file, flags, opened);
+            if code == ffi::SQLITE_OK && flags & ffi::SQLITE_OPEN_MAIN_DB != 0 {
+                let mut second = vec![0u64; (*system).szOsFile as usize / size_of::<u64>()];
+                let second: *mut sqlite3_file = second.as_mut_ptr().cast();
+                if open_beside(system, name, second, flags, opened) == ffi::SQLITE_OK {
+                    (*(*second).pMethods).xClose.unwrap()(second);
+                }
+            }
+            code
+        }
+    }
+
+    #[test]
+    fn a_file_that_a_crate_opens_twice_by_one_name_is_known_until_both_are_closed() {
+        // Attack round 44: the first one that was closed took the names of the
+        // other away. A database that was in its place got the error of one
+        // that had moved and had the same name.
+        let folders = Folders::new("twice");
+        of_a_crate(c"test-twice", |system| system.xOpen = Some(open_twice));
+        drop(database(&folders.at("app/a.db"), "delete"));
+        let old = with_system(&folders.at("app/a.db"), "test-twice").unwrap();
+        assert_eq!(rows(&old, "t"), Ok(1));
+        drop(folders.replaced("delete"));
+        let new = with_system(&folders.at("app/a.db"), "test-twice").unwrap();
+        new.execute_batch("insert into t values (2, null)").unwrap();
+        assert_eq!(rows(&new, "t"), Ok(2));
+        assert_eq!(rows(&old, "t"), Err(MOVED));
+        new.execute_batch("begin; insert into t values (3, null)")
+            .unwrap();
+        assert!(old.execute_batch("insert into t values (4, null)").is_err());
+        drop(old);
+        assert!(folders.at("app/a.db-journal").exists());
+        new.execute_batch("rollback").unwrap();
+        assert_eq!(rows(&new, "t"), Ok(2));
+    }
+
+    /// Copies the folder before the file is deleted that holds a transaction
+    /// over several databases together, as if the program ended there.
+    unsafe extern "C" fn delete_after_a_copy(
+        system: *mut sqlite3_vfs,
+        name: *const c_char,
+        sync: c_int,
+    ) -> c_int {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: SQLite's own arguments.
+        let text = unsafe { CStr::from_ptr(name) }.to_bytes();
+        if text.windows(3).any(|part| part == b"-mj") {
+            let from = Path::new(std::ffi::OsStr::from_bytes(text))
+                .parent()
+                .unwrap();
+            let to = from.with_file_name("crash");
+            std::fs::create_dir(&to).unwrap();
+            for file in std::fs::read_dir(from).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+        // SAFETY: as above.
+        unsafe { delete_beside(system, name, sync) }
+    }
+
+    #[test]
+    fn a_transaction_over_two_databases_is_taken_back_beside_one_that_moved() {
+        // Attack round 44: SQLite reads the journals of both by the names that
+        // it finds in a file. That of the second was taken for one of an old
+        // connection, and the first answer was an error.
+        let folders = Folders::new("super");
+        of_a_crate(c"test-copies", |system| {
+            system.xDelete = Some(delete_after_a_copy)
+        });
+        let (a, b) = (folders.at("app/a.db"), folders.at("app/b.db"));
+        drop((database(&a, "delete"), database(&b, "delete")));
+        let db = with_system(&a, "test-copies").unwrap();
+        db.execute_batch(&format!(
+            "attach '{}' as b; begin; insert into t values (2, null);
+             insert into b.t values (2, null); commit",
+            b.display()
+        ))
+        .unwrap();
+        drop(db);
+        let old = database_at(&b);
+        assert_eq!(rows(&old, "t"), Ok(2));
+        std::fs::rename(folders.at("app"), folders.at("old")).unwrap();
+        std::fs::rename(folders.at("crash"), folders.at("app")).unwrap();
+        assert!(folders.at("app/b.db-journal").exists());
+        for at in [a, b] {
+            let db = database_at(&at);
+            assert_eq!(rows(&db, "t"), Ok(1), "{}", at.display());
+            is_whole(&db);
+        }
+        assert_eq!(rows(&old, "t"), Err(MOVED));
+        assert_eq!(std::fs::read_dir(folders.at("app")).unwrap().count(), 2);
     }
 
     #[test]

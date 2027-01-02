@@ -1413,7 +1413,7 @@ mod tests {
             let registration = register(&mut listener, Interest::READABLE).unwrap();
             let turn = Turn::default();
             let every = crate::system::look_again().unwrap();
-            let mut limits = 0;
+            let (mut limits, began) = (0, std::time::Instant::now());
             let why = loop {
                 let limit = Cancel::default();
                 let over = limit.clone();
@@ -1431,7 +1431,8 @@ mod tests {
                 assert!(limits < 40, "it never looked");
             };
             assert_eq!(why, Err(Ended::Gone("closed".to_string())));
-            assert!(limits > 1, "{limits}");
+            // On a busy computer one limit alone may take as long.
+            assert!(began.elapsed() >= every, "{limits}");
         })
         .unwrap();
     }

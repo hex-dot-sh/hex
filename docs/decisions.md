@@ -15715,3 +15715,41 @@ dijawab D377 (`0.1.0-pre.1`).
   tertulis di dokumentasinya. Node mengantrekannya. Usulan: antre seperti
   Node, dikerjakan bersama bagian server web sesudah merge.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D503. Putaran serangan 44: file SQLite dikenal dari descriptor-nya
+
+- **Pertanyaan:**
+  - Sejak D502, database di disk FAT atau exFAT selalu berisi paling sedikit
+    satu byte supaya nomornya tetap. Itu tidak cukup: program lain bisa
+    mengosongkan file itu, dan macOS 15 memberi nomornya terlambat. Koneksi Hex
+    lalu mendapat "database dipindah", padahal tidak. Dengan dua koneksi dalam
+    satu program, SQLite sendiri melepas kuncinya, karena mengenali file dari
+    nomor itu juga, dan program lain bisa menulis di tengah transaksi.
+  - Runtime mengenali database yang terbuka dari alamat objek file SQLite.
+    Ekstensi `appendvfs` dari SQLite memindahkan objek itu: file-nya tidak
+    pernah ditutup, log tidak bisa dipakai, dan nama yang sudah dikembalikan
+    SQLite dibaca lagi.
+  - Pencocokan nama dari teksnya (D502 poin 2) juga mengenai jurnal yang dibaca
+    SQLite dari catatan transaksi atas beberapa database. Koneksi baru mendapat
+    satu error, padahal yang berpindah database lama.
+- **Keputusan:**
+  1. Di FAT dan exFAT, runtime membaca nomor file dari file yang sedang
+     terbuka setiap kali perlu, dan memberi SQLite satu nomor tetap untuk file
+     itu selama terbuka. Satu byte dari D502 tidak dipakai lagi.
+  2. Database yang terbuka dikenali dari nomor descriptor-nya, yang ditanyakan
+     lewat fungsi SQLite sendiri. Runtime menyimpan salinan namanya.
+  3. Nama yang hanya dikenal dari teksnya ditolak untuk ditulis dan dihapus,
+     tidak untuk dibaca.
+  4. Satu nama yang dipakai dua file terbuka dilepas sesudah keduanya ditutup,
+     dan ditolak hanya kalau keduanya sudah berpindah.
+  5. Permintaan `Http.fetch` yang tidak diambil server HTTP/2 (GOAWAY menyebut
+     stream terakhir yang diambilnya) dikirim lagi di koneksi lain, apa pun
+     metodenya, paling banyak lima kali (RFC 9113 §6.8). Dulu POST menjadi error
+     `Network`, dan GET hanya diulang sekali. Permintaan yang mungkin sudah
+     diambil tetap diulang sekali saja, dan hanya kalau metodenya boleh.
+- **Di luar jaminan:** crate `h2` mengakhiri koneksi sesudah seratus frame DATA
+  kosong. Tidak ada server umum yang diketahui mengirimnya.
+- **Ditunda ke bagian server web (sesudah merge):** `Dns` menunggu sampai batas
+  waktunya kalau name server tidak berjalan; Node langsung memberi
+  `ECONNREFUSED`.
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
