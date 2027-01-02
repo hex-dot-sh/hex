@@ -4524,7 +4524,9 @@ fn tests_that_a_crate_ends_have_not_passed() {
     // Attack round 40: a crate that calls `exit(0)` in a test, as a parser of
     // arguments does after `--help`, ended the run with status 0 and no word,
     // also when other tests had failed. In round 41 it still did by `_exit`,
-    // and the input with which a crate ended the program was lost.
+    // and the input with which a crate ended the program was lost. In round 42
+    // a crate that skips a slow end by `_exit(0)` hid that a test had failed,
+    // and a package named `note` had its program where the note goes.
     runtime();
     let root = TempDir::new("native-test-exit");
     let app = root.path();
@@ -4549,6 +4551,18 @@ pub fn quit(text: &str, status: i32) -> i64 {
 }
 
 #[hex_ffi::export]
+pub fn hurry() -> i64 {
+    extern "C" {
+        fn _exit(status: i32) -> !;
+        fn atexit(call: extern "C" fn()) -> i32;
+    }
+    extern "C" fn quick() {
+        unsafe { _exit(0) }
+    }
+    unsafe { atexit(quick) as i64 }
+}
+
+#[hex_ffi::export]
 pub fn fall(text: &str) -> i64 {
     if text.len() > 4 {
         std::process::abort()
@@ -4559,7 +4573,7 @@ pub fn fall(text: &str) -> i64 {
     );
     write_pkg(
         app,
-        "app",
+        "note",
         "\n[native]\ncrate = \"native\"\n",
         &[
             (
@@ -4571,6 +4585,7 @@ pub fn fall(text: &str) -> i64 {
                 "let testLeave = () => Test.equal(Native.leave(0i32), 1i32)\n\
                  let testQuit = () => Test.equal(Native.quit(\"longer\", 0i32), 2i64)\n\
                  let testFive = () => Test.equal(Native.leave(5i32), 1i32)\n\
+                 let testHurry = () => Test.equal(Native.hurry(), 1i64)\n\
                  let testBad = () => Test.equal(1, 2)\n\
                  let testGood = () => Test.equal(1, 1)\n\
                  let fuzzQuit = (s: string) => Test.equal(Native.quit(s, 0i32), 2i64)\n\
@@ -4588,7 +4603,7 @@ pub fn fall(text: &str) -> i64 {
     let (status, _, stderr) = hex_in(app, &["test", "-run", "Five"]);
     assert_eq!(status, Some(5), "{stderr}");
     assert!(stderr.contains("with status 5 before"), "{stderr}");
-    for (test, ended) in [("Bad", 1), ("Good", 0)] {
+    for (test, ended) in [("Bad", 1), ("Hurry", 1), ("Good", 0)] {
         let (status, _, stderr) = hex_in(app, &["test", "-run", test]);
         assert_eq!(status, Some(ended), "{test}: {stderr}");
         assert!(!stderr.contains("before"), "{test}: {stderr}");

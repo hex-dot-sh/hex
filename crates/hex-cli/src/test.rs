@@ -363,7 +363,9 @@ fn run_here(args: &[String]) -> ExitCode {
 /// of `hex`. What the program ended with is that of its tests only when they
 /// were done (D500).
 pub(crate) fn run_program(mut command: Command, temp: &Path, what: &str) -> ExitCode {
-    let note = temp.join("note");
+    // No name of a program, which has no dot: on Linux a program that runs
+    // cannot be written.
+    let note = temp.join("done.note");
     let status = match command.arg("-note").arg(&note).status() {
         Ok(status) => status,
         Err(e) => {
@@ -373,16 +375,22 @@ pub(crate) fn run_program(mut command: Command, temp: &Path, what: &str) -> Exit
     };
     let said = hex_runtime::note::read(&note);
     let _ = std::fs::remove_file(&note);
-    let is_done = said == Some(Note::Done);
+    let done = match said {
+        Some(Note::Done(status)) => Some(status),
+        _ => None,
+    };
     match status.code() {
-        Some(0) if is_done => return ExitCode::SUCCESS,
+        Some(0) if done == Some(0) => return ExitCode::SUCCESS,
+        // A crate had it end with 0 after all: the tests said what failed.
+        Some(0) if done.is_some() => {}
         Some(0) => eprintln!(
             "hex: the test program ended before its tests were done; a native crate may have called `exit`"
         ),
         // It said itself why: a test that failed, or a panic.
-        Some(_) if is_done => {}
+        Some(code) if done == Some(code) => {}
         Some(code) => {
-            eprintln!("hex: the test program ended with status {code} before its tests were done")
+            let when = if done.is_some() { "after" } else { "before" };
+            eprintln!("hex: the test program ended with status {code} {when} its tests were done")
         }
         // It said nothing itself: a fault, or somebody stopped it.
         None => eprintln!("hex: the test program did not end by itself: {status}"),
@@ -400,6 +408,7 @@ pub(crate) fn run_program(mut command: Command, temp: &Path, what: &str) -> Exit
         }
     }
     let code = status.code().filter(|code| *code != 0);
+    let code = code.or(done.filter(|_| status.code().is_some()));
     ExitCode::from(code.map_or(FAILED, |code| u8::try_from(code).unwrap_or(FAILED)))
 }
 

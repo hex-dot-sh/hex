@@ -44,6 +44,7 @@ use std::sync::Arc;
 
 use hex_ffi::{export, opaque, record, Bytes};
 
+use crate::sync::atomic::{AtomicBool, Ordering};
 use crate::sync::{Mutex, MutexGuard};
 use crate::value::{self, abi, or_failed, Any, Borrowed, Func, Opaque, Own};
 
@@ -131,7 +132,26 @@ enum Kind {
 #[derive(Default)]
 pub struct Mocks {
     answers: Mutex<HashMap<String, Finished>>,
-    calls: Mutex<Vec<Call>>,
+    calls: Mutex<Vec<Logged>>,
+}
+
+/// A [`Call`] as it comes in: a character may be in two writes.
+struct Logged {
+    program: String,
+    args: Vec<String>,
+    stdin: Vec<u8>,
+}
+
+impl Mocks {
+    fn calls(&self) -> Vec<Call> {
+        let calls = lock(&self.calls);
+        let call = |call: &Logged| Call {
+            program: call.program.clone(),
+            args: call.args.clone(),
+            stdin: String::from_utf8_lossy(&call.stdin).into_owned(),
+        };
+        calls.iter().map(call).collect()
+    }
 }
 
 /// The mocks as Hex holds them.
@@ -144,6 +164,8 @@ pub struct ProcessMock {
 struct MockChild {
     mocks: Arc<Mocks>,
     call: usize,
+    /// Whether its stdin is closed, which a write after that is told.
+    ended: AtomicBool,
     stdout: Mutex<Vec<u8>>,
     stderr: Mutex<Vec<u8>>,
     status: Option<i64>,
@@ -154,7 +176,7 @@ impl MockChild {
     fn log_stdin(&self, data: &[u8]) {
         let mut calls = lock(&self.mocks.calls);
         if let Some(call) = calls.get_mut(self.call) {
-            call.stdin.push_str(&String::from_utf8_lossy(data));
+            call.stdin.extend_from_slice(data);
         }
     }
 }
@@ -199,10 +221,10 @@ fn spawn_mock(
     };
     let call = {
         let mut calls = lock(&mocks.calls);
-        calls.push(Call {
+        calls.push(Logged {
             program: program.to_string(),
             args,
-            stdin: String::new(),
+            stdin: Vec::new(),
         });
         calls.len() - 1
     };
@@ -211,6 +233,7 @@ fn spawn_mock(
         kind: Kind::Mock(MockChild {
             mocks,
             call,
+            ended: AtomicBool::new(false),
             stdout: Mutex::new(answer.stdout.into_bytes()),
             stderr: Mutex::new(answer.stderr.into_bytes()),
             status: answer.status,
@@ -245,6 +268,7 @@ pub fn process_kill(child: &ChildProcess, signal: i64) -> i64 {
 pub fn process_write(child: &ChildProcess, data: &[u8]) -> Result<i64, Failure> {
     match &child.kind {
         Kind::Real(real) => real.write(&child.program, data),
+        Kind::Mock(mock) if mock.ended.load(Ordering::Acquire) => Err(is_closed(&child.program)),
         Kind::Mock(mock) => {
             mock.log_stdin(data);
             Ok(data.len() as i64)
@@ -256,10 +280,16 @@ pub fn process_write(child: &ChildProcess, data: &[u8]) -> Result<i64, Failure> 
 /// `subprocess.stdin.end()`. Gives 0.
 #[export]
 pub fn process_end(child: &ChildProcess) -> i64 {
-    if let Kind::Real(real) = &child.kind {
-        real.end();
+    match &child.kind {
+        Kind::Real(real) => real.end(),
+        Kind::Mock(mock) => mock.ended.store(true, Ordering::Release),
     }
     0
+}
+
+/// What a write to a child's closed stdin gives.
+fn is_closed(program: &str) -> Failure {
+    failure(OTHER, format!("{program}: its stdin is closed (EPIPE)"))
 }
 
 /// The next bytes from the child's stdout (`which` 1) or stderr (2),
@@ -315,6 +345,7 @@ pub fn process_wait(child: &ChildProcess, input: &[u8]) -> Result<Finished, Fail
         Kind::Real(real) => real.wait(&child.program, input),
         Kind::Mock(mock) => {
             mock.log_stdin(input);
+            mock.ended.store(true, Ordering::Release);
             let take = |m: &Mutex<Vec<u8>>| {
                 String::from_utf8_lossy(&std::mem::take(&mut *lock(m))).into_owned()
             };
@@ -361,7 +392,7 @@ pub fn process_mock_add(
 /// The calls made under `mock`, in order.
 #[export]
 pub fn process_mock_calls(mock: &ProcessMock) -> Vec<Call> {
-    lock(&mock.mocks.calls).clone()
+    mock.mocks.calls()
 }
 
 /// Runs `closure`, through `call`, with `mock` answering the processes it
@@ -631,20 +662,23 @@ mod tests {
             },
         );
         let git = spawn_mock("git", vec!["log".into()], mocks.clone()).unwrap();
-        process_write(&git, b"in").unwrap();
-        let done = process_wait(&git, b"put").unwrap();
+        // Attack round 42: a character in two writes became two U+FFFD.
+        process_write(&git, b"in\xc3").unwrap();
+        let done = process_wait(&git, b"\xa9put").unwrap();
+        // And a write after the end was told as done.
+        let late = process_write(&git, b"late").unwrap_err();
+        assert_eq!(late.code, OTHER);
         assert_eq!(done.stdout, "abc\n");
         assert_eq!(process_pid(&git), 0);
         assert_eq!(process_kill(&git, 0), 0);
         let missing = spawn_mock("make", Vec::new(), mocks.clone()).err().unwrap();
         assert_eq!(missing.code, NOT_FOUND);
-        let calls = lock(&mocks.calls).clone();
         assert_eq!(
-            calls,
+            mocks.calls(),
             vec![Call {
                 program: "git".into(),
                 args: vec!["log".into()],
-                stdin: "input".into(),
+                stdin: "inéput".into(),
             }]
         );
     }

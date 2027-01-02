@@ -398,7 +398,7 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 #[abi]
 pub fn hex_test_main() -> i32 {
     let status = run_tests();
-    crate::note::done();
+    crate::note::done(status);
     status
 }
 

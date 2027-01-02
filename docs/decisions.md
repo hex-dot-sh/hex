@@ -15640,3 +15640,37 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Di luar jaminan:** folder yang ditukar tepat selama satu pernyataan
   berjalan, seperti di SQLite sendiri.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D501. Putaran serangan 42: file SQLite dikenal dari apa adanya, bukan dari namanya
+
+- **Pertanyaan:** penjaga dari D500 menebak jenis file dari akhiran namanya dan
+  menitipkan pertanyaan "sudah berpindah?" ke SQLite. Putaran 42 menemukan
+  empat kasus yang lolos: database yang namanya sendiri `trade-journal`,
+  `?vfs=unix-flock` dan `unix-none`, koneksi crate yang ditutup saat thread
+  berakhir, dan disk FAT atau exFAT.
+- **Keputusan:**
+  1. Jenis file diambil dari cara SQLite membukanya (jurnal, log, memori
+     bersama, atau database), tidak dari namanya.
+  2. "Sudah berpindah" dicek runtime sendiri untuk semua cara mengunci: file
+     yang terbuka dibandingkan dengan file yang sekarang punya nama itu, juga
+     disknya. SQLite sendiri mendapat jawaban yang sama.
+  3. `unix-dotfile`, `unix-afp` dan `unix-proxy` tidak ada lagi:
+     `?vfs=unix-dotfile` menjadi error. Dua yang pertama mengunci lewat nama
+     database, jadi kunci database lain bisa terlepas. Yang ketiga crash di
+     SQLite sendiri; gantinya `pragma lock_proxy_file`.
+  4. Di disk FAT dan exFAT, macOS memberi nomor baru ke file kosong saat byte
+     pertamanya ditulis. Nomor file yang tadinya kosong dibaca ulang sebelum
+     dipakai. Dulu `Fs.readBytes` atas database baru di disk itu melepas
+     kuncinya.
+  5. Crate yang memasang fungsi sendiri di file SQLite yang terbuka tetap
+     jalan.
+  6. Catatan untuk `hex test` memuat status test-nya. Crate yang mengakhiri
+     program dengan `_exit(0)` sesudah test selesai tidak lagi menutupi test
+     yang gagal.
+  7. `Process.withMock` mencatat stdin per byte, jadi huruf yang terbagi di dua
+     `writeBytes` tetap utuh, dan `write` sesudah `end` adalah error (`EPIPE`),
+     seperti proses asli.
+- **Di luar jaminan:** salinan file system SQLite yang dibuat crate sebelum
+  program membuka database pertamanya, dan disk jaringan yang tidak punya kunci
+  sendiri, tempat SQLite mengunci lewat nama (`.lock`).
+- **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.

@@ -10,7 +10,7 @@ use hex_ffi::Bytes;
 use mio::unix::pipe::{Receiver, Sender};
 use mio::Interest;
 
-use super::{cancelled, failure, lock, Failure, Finished};
+use super::{cancelled, failure, is_closed, lock, Failure, Finished};
 use super::{NOT_FOUND, OTHER, PERMISSION_DENIED};
 use crate::net::wait_for;
 use crate::reactor::{register, Registration, Wait};
@@ -432,7 +432,7 @@ impl Real {
     /// Writes all of `data` to its stdin.
     pub fn write(&self, program: &str, data: &[u8]) -> Result<i64, Failure> {
         let mut taken = self.stdin.take("stdin", program)?;
-        let ended = || failure(OTHER, format!("{}: its stdin is closed (EPIPE)", program));
+        let ended = || is_closed(program);
         let Some(pipe) = &taken.pipe else {
             return Err(ended());
         };

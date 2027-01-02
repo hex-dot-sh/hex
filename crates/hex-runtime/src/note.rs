@@ -13,8 +13,9 @@ use std::sync::OnceLock;
 /// What the file says.
 #[derive(Debug, PartialEq)]
 pub enum Note {
-    /// The tests were done, and the status is theirs.
-    Done,
+    /// The tests were done, with this status. That of the program may be
+    /// another: a library may end it by `_exit` once it is on its way out.
+    Done(i32),
     /// It was fuzzing: the text of a corpus file, and the folder for it.
     Fuzzed { folder: PathBuf, input: String },
 }
@@ -29,8 +30,8 @@ pub(crate) fn begin(path: &str) {
 }
 
 /// The tests are done.
-pub(crate) fn done() {
-    write("done", "", "");
+pub(crate) fn done(status: i32) {
+    write("done", "", &status.to_string());
 }
 
 /// From now on the program runs on `input`, which is for `folder`.
@@ -68,7 +69,7 @@ fn parse(text: &[u8]) -> Option<Note> {
     let (end, folder) = part(1)?;
     let (_, input) = part(end)?;
     match what {
-        "done" => Some(Note::Done),
+        "done" => Some(Note::Done(input.parse().ok()?)),
         "fuzz" => Some(Note::Fuzzed {
             folder: folder.into(),
             input,
@@ -89,8 +90,14 @@ mod tests {
         };
         let text = "fuzz 6 16\na b/ühex fuzz v1\n\"x\"\nof an older one";
         assert_eq!(parse(text.as_bytes()), Some(fuzzed));
-        assert_eq!(parse(b"done 0 0\n6\na b/"), Some(Note::Done));
-        for cut in [&b""[..], b"done", b"fuzz 6 16\na b", b"other 0 0\n"] {
+        assert_eq!(parse(b"done 0 1\n16\na b/"), Some(Note::Done(1)));
+        for cut in [
+            &b""[..],
+            b"done",
+            b"done 0 0\n",
+            b"fuzz 6 16\na b",
+            b"other 0 0\n",
+        ] {
             assert_eq!(parse(cut), None);
         }
     }
