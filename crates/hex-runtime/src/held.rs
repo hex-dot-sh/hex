@@ -239,6 +239,17 @@ pub(crate) mod unix {
         LOOKED.take()
     }
 
+    /// Where SQLite has the name of the journal that it looked at just now, if
+    /// that is what it looked at last on this thread: as it does before it
+    /// reads in one which transaction that is of.
+    pub(crate) fn journal_looked_at() -> Option<usize> {
+        let fd = LOOKED.get()?;
+        let all = all();
+        let file = all.open.get(&fd)?;
+        let is_journal = matches!(file.what, Some(What::Log | What::Journal));
+        is_journal.then_some(file.beside).flatten()
+    }
+
     /// A file that SQLite has open, to ask later whether a name is still its.
     #[derive(Clone, Copy)]
     pub(crate) struct Mark {
@@ -682,6 +693,8 @@ pub(crate) mod unix {
         let name = unsafe { CStr::from_ptr(path) };
         // The folder is opened by SQLite itself after this.
         let database = BESIDE.take();
+        #[cfg(test)]
+        between();
         let (shared, left) = {
             let mut all = all();
             // It deletes the memory that connections share while it has that

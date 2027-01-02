@@ -15876,3 +15876,39 @@ dijawab D377 (`0.1.0-pre.1`).
   maupun banyak thread, berapa pun database yang terbuka. Dengan log tidak
   berubah.
 - **Status:** dibuat, menunggu tinjauan Damaera; belum di `main`.
+
+## D507. Putaran serangan 48: koneksi lama ke database yang diganti, dan hal kecil lain
+
+- **Pertanyaan:** putaran ini tidak menemukan hal yang menahan merge. Yang
+  kecil:
+  1. File yang mengikat jurnal beberapa database (D506 poin 7) dicari hanya
+     kalau database yang membuatnya masih di tempatnya. Kalau databasenya
+     diganti file baru dan sebuah koneksi lama masih terbuka, koneksi lama itu
+     yang dilihat: `commit` atas dua database ditolak
+     (`SQLITE_READONLY_DBMOVED`) sampai koneksi lama ditutup.
+  2. `Tls.Socket.getPeerCertificate` menyebut sebagian bagian nama dengan
+     nomornya (`2.5.4.15`, bukan `businessCategory`), dan salah membaca
+     `T61String` dan `UniversalString`.
+  3. `Url.searchParams` membuang tanda tanya kedua dari `??a=1`.
+  4. `Task.timeout` memberi hasil panggilan yang tidak bisa dipotong walau
+     selesai jauh sesudah batasnya; dokumen tidak menyebutnya.
+  5. Isi gzip dari blok kosong dibuka 450 kali lebih lambat daripada di Node:
+     64 MB memakai satu thread sekitar tiga menit. Waktunya sebanding dengan
+     ukurannya, dan `~timeout` pada `Http.fetch` berlaku.
+- **Keputusan:**
+  1. Yang dilihat adalah database dari jurnal yang sedang dibaca SQLite. File
+     pengikat yang dibuat program ini sendiri dicatat sampai SQLite
+     menghapusnya; kalau tidak ditemukan sebelum itu, panggilannya error.
+     Koneksi lama ke file yang sudah diganti tidak dihitung lagi.
+  2. Nama bagiannya seperti di OpenSSL, dan kedua jenis teks itu dibaca. Dari
+     dua bagian dengan nama yang sama tetap yang terakhir, yang sekarang
+     tertulis di dokumennya.
+  3. Hanya `SearchParams.fromString` yang membuang tanda tanya di depan.
+  4. Perilakunya tetap (D438: hasil yang sudah ada tidak dibuang), dan
+     kalimatnya ditambahkan.
+  5. **Terbuka:** sebabnya di crate `miniz_oxide`, yang membuat tabelnya lagi
+     untuk setiap blok. Usulan: pindah ke `zlib-rs` lewat `flate2` sesudah
+     merge. Itu dependency baru dengan banyak `unsafe`, jadi perlu persetujuan
+     Damaera.
+- **Status:** poin 1 sampai 4 dibuat, menunggu tinjauan Damaera; belum di
+  `main`.

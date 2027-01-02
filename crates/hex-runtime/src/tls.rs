@@ -1047,8 +1047,43 @@ mod x509 {
         }
     }
 
+    /// What OpenSSL, and so Node, calls the parts of a name.
+    const NAMES: [(&str, &str); 31] = [
+        ("2.5.4.3", "CN"),
+        ("2.5.4.4", "SN"),
+        ("2.5.4.5", "serialNumber"),
+        ("2.5.4.6", "C"),
+        ("2.5.4.7", "L"),
+        ("2.5.4.8", "ST"),
+        ("2.5.4.9", "street"),
+        ("2.5.4.10", "O"),
+        ("2.5.4.11", "OU"),
+        ("2.5.4.12", "title"),
+        ("2.5.4.13", "description"),
+        ("2.5.4.15", "businessCategory"),
+        ("2.5.4.16", "postalAddress"),
+        ("2.5.4.17", "postalCode"),
+        ("2.5.4.18", "postOfficeBox"),
+        ("2.5.4.20", "telephoneNumber"),
+        ("2.5.4.41", "name"),
+        ("2.5.4.42", "GN"),
+        ("2.5.4.43", "initials"),
+        ("2.5.4.44", "generationQualifier"),
+        ("2.5.4.46", "dnQualifier"),
+        ("2.5.4.65", "pseudonym"),
+        ("2.5.4.97", "organizationIdentifier"),
+        ("0.9.2342.19200300.100.1.1", "UID"),
+        ("0.9.2342.19200300.100.1.25", "DC"),
+        ("1.2.840.113549.1.9.1", "emailAddress"),
+        ("1.2.840.113549.1.9.2", "unstructuredName"),
+        ("1.2.840.113549.1.9.8", "unstructuredAddress"),
+        ("1.3.6.1.4.1.311.60.2.1.1", "jurisdictionL"),
+        ("1.3.6.1.4.1.311.60.2.1.2", "jurisdictionST"),
+        ("1.3.6.1.4.1.311.60.2.1.3", "jurisdictionC"),
+    ];
+
     /// The keys and values of a name, in order.
-    fn name(body: &[u8]) -> Vec<(String, String)> {
+    pub(super) fn name(body: &[u8]) -> Vec<(String, String)> {
         let mut pairs = Vec::new();
         for set in Elements(body) {
             for pair in Elements(set.body) {
@@ -1056,29 +1091,25 @@ mod x509 {
                 let (Some(oid), Some(value)) = (parts.next(), parts.next()) else {
                     continue;
                 };
-                let key = match oid.body {
-                    [0x55, 0x04, 0x03] => "CN".to_string(),
-                    [0x55, 0x04, 0x06] => "C".to_string(),
-                    [0x55, 0x04, 0x07] => "L".to_string(),
-                    [0x55, 0x04, 0x08] => "ST".to_string(),
-                    [0x55, 0x04, 0x0a] => "O".to_string(),
-                    [0x55, 0x04, 0x0b] => "OU".to_string(),
-                    [0x55, 0x04, 0x05] => "serialNumber".to_string(),
-                    [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x01] => {
-                        "emailAddress".to_string()
-                    }
-                    other => oid_text(other),
-                };
-                let value = if value.tag == 0x1e {
+                let oid = oid_text(oid.body);
+                let known = NAMES.iter().find(|(known, _)| *known == oid);
+                let key = known.map_or(oid, |(_, name)| name.to_string());
+                let value = match value.tag {
+                    // T61String, which OpenSSL reads as Latin-1.
+                    0x14 => value.body.iter().map(|b| char::from(*b)).collect(),
+                    // UniversalString: UTF-32BE.
+                    0x1c => (value.body.chunks(4))
+                        .map(|c| c.iter().fold(0, |n, b| n << 8 | u32::from(*b)))
+                        .map(|c| char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER))
+                        .collect(),
                     // BMPString: UTF-16BE.
-                    let units: Vec<u16> = value
-                        .body
-                        .chunks(2)
-                        .map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]))
-                        .collect();
-                    String::from_utf16_lossy(&units)
-                } else {
-                    String::from_utf8_lossy(value.body).into_owned()
+                    0x1e => {
+                        let units = value.body.chunks(2);
+                        let units =
+                            units.map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]));
+                        String::from_utf16_lossy(&units.collect::<Vec<u16>>())
+                    }
+                    _ => String::from_utf8_lossy(value.body).into_owned(),
                 };
                 pairs.push((key, value));
             }
@@ -1199,12 +1230,25 @@ mod x509 {
 
     /// A serial number as Node writes it: uppercase hex, without the sign
     /// byte.
-    fn serial_text(body: &[u8]) -> String {
-        let trimmed = match body {
-            [0, rest @ ..] if !rest.is_empty() => rest,
-            _ => body,
+    pub(super) fn serial_text(body: &[u8]) -> String {
+        let text = |bytes: &[u8]| -> String {
+            let zeros = bytes.iter().take_while(|b| **b == 0).count();
+            let from = zeros.min(bytes.len().saturating_sub(1));
+            bytes[from..].iter().map(|b| format!("{b:02X}")).collect()
         };
-        trimmed.iter().map(|b| format!("{b:02X}")).collect()
+        if body.first().is_none_or(|first| *first < 0x80) {
+            return text(body);
+        }
+        // Below zero, which the standard does not allow.
+        let mut bytes: Vec<u8> = body.iter().map(|b| !b).collect();
+        for byte in bytes.iter_mut().rev() {
+            let (sum, over) = byte.overflowing_add(1);
+            *byte = sum;
+            if !over {
+                break;
+            }
+        }
+        format!("-{}", text(&bytes))
     }
 }
 
@@ -1281,6 +1325,49 @@ mod tests {
             cert.alt_names,
             r#"DNS:a.example, DNS:"evil.example\u002c DNS:bank.example", email:"\"a\\\u00e9\u000a", URI:https://a.example/?b=c"#
         );
+    }
+
+    #[test]
+    fn parts_of_a_name_are_called_as_in_node() {
+        let part = |oid: &[u8], tag: u8, value: &[u8]| {
+            let pair = der(0x30, &[&der(6, &[oid]), &der(tag, &[value])]);
+            der(0x31, &[&pair])
+        };
+        let dc = [0x09, 0x92, 0x26, 0x89, 0x93, 0xf2, 0x2c, 0x64, 1, 25];
+        let country = [0x2b, 6, 1, 4, 1, 0x82, 0x37, 60, 2, 1, 3];
+        let name = [
+            part(&dc, 0x16, b"example"),
+            part(&[0x55, 4, 15], 12, b"Private Organization"),
+            part(&country, 0x13, b"ID"),
+            part(&[0x55, 4, 10], 0x14, b"Caf\xe9"),
+            part(&[0x55, 4, 11], 0x1c, b"\0\x01\xf6\0\0\0\0a"),
+            part(&[0x55, 4, 3], 0x1e, b"\0\xe9"),
+            part(&[0x55, 4, 99], 12, b"x"),
+        ];
+        let seen = [
+            ("DC", "example"),
+            ("businessCategory", "Private Organization"),
+            ("jurisdictionC", "ID"),
+            ("O", "Café"),
+            ("OU", "\u{1f600}a"),
+            ("CN", "é"),
+            ("2.5.4.99", "x"),
+        ];
+        assert_eq!(
+            x509::name(&name.concat()),
+            seen.map(|(k, v)| (k.into(), v.into()))
+        );
+        let serials: [(&[u8], &str); 6] = [
+            (&[0], "00"),
+            (&[0, 0x80], "80"),
+            (&[0x01, 0x02], "0102"),
+            (&[0xfb], "-05"),
+            (&[0xff, 0x00], "-0100"),
+            (&[0x80], "-80"),
+        ];
+        for (body, text) in serials {
+            assert_eq!(x509::serial_text(body), text);
+        }
     }
 
     #[test]

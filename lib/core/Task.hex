@@ -148,7 +148,9 @@ pub let map = (xs: array<'a>, f: 'a => 'b): array<'b> => scope(s => {
 `timeout(~ms, f)` runs `f` and returns `Error(Timeout)` if it has not finished after `ms` milliseconds; `f` is then cancelled.
 
 A read that `f` ends with loses nothing when the time is up just then;
-one that `f` does something with may.
+one that `f` does something with may. So it is with a call that cannot be
+cut, such as a statement of SQLite or a `blocking` export of a crate: what
+`f` ends with is given, also when it came long after the time was up.
 
 ## Examples
 

@@ -1542,10 +1542,10 @@ let formDecode = (b: bytes, from: int, until: int): string => {
 /** Name and value pairs in order, as JS's `URLSearchParams`. */
 pub opaque type searchParams = {pairs: array<(string, string)>}
 
-let paramsOf = (text: string): searchParams => {
+// The pairs in `text`, from the byte `from` on.
+let paramsOf = (text: string, ~from: int): searchParams => {
   let b = Bytes.fromString(text)
   let n = Bytes.length(b)
-  let from = if n > 0 && byteAt(b, 0) == 63 { 1 } else { 0 }
   let mut pairs = []
   let mut start = from
   for i in from to n {
@@ -1606,9 +1606,12 @@ let withSearchParams = (u: t, p: searchParams): t => {
 Url.parse("https://user:pw@example.com:8080/a/b?x=1&y=2#top")->Result.map(u => {
   Url.SearchParams.get(Url.searchParams(u), "y")
 }) == Ok(Some("2"))
+let odd = Url.parse("https://example.com/??x=1")->Result.map(Url.searchParams)
+odd->Result.map(p => Url.SearchParams.entries(p)) == Ok([("?x", "1")])
 ```
 */
-pub let searchParams = (u: t): searchParams => paramsOf(u.query->Option.getOr(""))
+pub let searchParams = (u: t): searchParams =>
+  paramsOf(u.query->Option.getOr(""), ~from=0)
 
 /**
 `setSearchParams(u, p)` replaces the query of `u` with `p`.
@@ -1664,7 +1667,8 @@ pub module SearchParams = {
   Url.SearchParams.get(bad, "k") == Some("x\u{fffd}yé")
   ```
   */
-  pub let fromString = (text: string): searchParams => paramsOf(text)
+  pub let fromString = (text: string): searchParams =>
+    paramsOf(text, ~from=if text->String.startsWith("?") { 1 } else { 0 })
 
   /**
   `fromEntries(pairs)` returns these pairs, in this order.

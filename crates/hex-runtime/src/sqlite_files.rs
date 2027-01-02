@@ -16,7 +16,7 @@
 //! This holds for each database of a connection, with those that are
 //! attached, and for the connections of native crates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock};
 
@@ -206,6 +206,9 @@ struct All {
     /// them: it has both as long as it has the file open, and gives these very
     /// texts to the functions here.
     beside: HashMap<usize, Beside>,
+    /// The names of the files of transactions over several databases that
+    /// SQLite made here and has not deleted.
+    ties: HashSet<Box<CStr>>,
     /// SQLite's own functions for a database, each time with what that gets
     /// here: the same, but for four of them.
     tables: Vec<(&'static sqlite3_io_methods, &'static sqlite3_io_methods)>,
@@ -267,10 +270,15 @@ fn whose(name: *const c_char, changes: bool) -> Option<Place> {
     of.get(1).and_then(|_| there()).or(of.first()).cloned()
 }
 
-/// The open database that had `name` beside it while a transaction over several
-/// of them ended: `app.db` for `app.db-mj0123456789`. Once that file is
-/// deleted, a journal that names it is of a transaction that was kept: SQLite
-/// must not look for it where the database is not any more (D506).
+/// The open database that SQLite asks for when it looks for `name`, if that is
+/// the file of a transaction over several of them: `app.db-mj012345978` beside
+/// `app.db`. Once that is deleted, a journal that names it is of a transaction
+/// that was kept: SQLite must not look for it where the database is not any
+/// more (D506).
+///
+/// That of the journal that it has just looked at, if that one moved, or else
+/// the one that the name is of. Not if that was replaced, as the file is then
+/// of the new one, which may not be open.
 fn whose_transaction(name: *const c_char) -> Option<Place> {
     // SAFETY: a name that SQLite gives.
     let text = unsafe { CStr::from_ptr(name) }.to_bytes();
@@ -278,9 +286,23 @@ fn whose_transaction(name: *const c_char) -> Option<Place> {
     if !end.starts_with(b"-mj") {
         return None;
     }
-    let all = all();
-    let mut of = (all.files.values()).filter(|main| main.at.name.to_bytes() == database);
-    Some(of.next()?.at.clone())
+    let journal = held::journal_looked_at();
+    let (its, named): (Vec<Place>, Vec<Place>) = {
+        let all = all();
+        let beside = journal.and_then(|at| all.beside.get(&at));
+        let its = beside.iter().flat_map(|beside| &beside.of);
+        let its = its.filter_map(|file| Some(all.files.get(file)?.at.clone()));
+        let named = (all.files.values()).filter(|main| main.at.name.to_bytes() == database);
+        (its.collect(), named.map(|main| main.at.clone()).collect())
+    };
+    let moved = its.into_iter().find(Place::has_moved);
+    let there = || named.iter().find(|at| !at.has_moved());
+    let away = || {
+        named
+            .first()
+            .filter(|at| held::Mark::of(&at.name).is_none())
+    };
+    moved.or_else(|| there().or_else(away).cloned())
 }
 
 /// Whether what SQLite has at `at` is the name of `database` with `end`.
@@ -345,6 +367,13 @@ unsafe extern "C" fn open_beside(
             (*file).pMethods = std::ptr::null();
         }
         return ffi::SQLITE_CANTOPEN;
+    }
+    if code == ffi::SQLITE_OK && flags & ffi::SQLITE_OPEN_SUPER_JOURNAL != 0 && changes {
+        // SAFETY: the name of a file that SQLite has just opened.
+        let name = unsafe { CStr::from_ptr(name) };
+        all().ties.insert(name.into());
+        #[cfg(test)]
+        held::between();
     }
     if code == ffi::SQLITE_OK && what == Some(What::Database) && !name.is_null() {
         // SAFETY: open now, and this is the name of a database, beside which
@@ -553,7 +582,14 @@ unsafe extern "C" fn delete_beside(
     let delete = || unsafe { (theirs().delete)(system, name, sync) };
     match held::only_beside(whose(name, true).and_then(|at| at.file), delete) {
         (_, true) => MOVED,
-        (code, false) => code,
+        (code, false) => {
+            let mut all = all();
+            if code == ffi::SQLITE_OK && !all.ties.is_empty() {
+                // SAFETY: as above.
+                all.ties.remove(unsafe { CStr::from_ptr(name) });
+            }
+            code
+        }
     }
 }
 
@@ -584,6 +620,15 @@ unsafe extern "C" fn look_beside(
     // Its folder may have got another name just now: then that was the journal
     // of another one, or none was there (D505).
     if has_moved() {
+        return MOVED;
+    }
+    // SAFETY: as above, and SQLite's own room for the answer.
+    let is_gone = || unsafe {
+        let ties = &all().ties;
+        *is_there == 0 && !ties.is_empty() && ties.contains(CStr::from_ptr(name))
+    };
+    // Nobody else deletes it: it is in the folder that had this name.
+    if code == ffi::SQLITE_OK && is_gone() {
         return MOVED;
     }
     code
@@ -766,6 +811,125 @@ mod tests {
     }
 
     #[test]
+    fn a_database_that_was_replaced_ends_a_transaction_with_another_one() {
+        // Attack round 48: connections that had the old file open still were
+        // taken for the one that the transaction was of.
+        for end in ["commit", "rollback"] {
+            let folders = Folders::new("replaced");
+            let path = folders.at("app/a.db");
+            drop(database(&path, "delete"));
+            let old = [(); 4].map(|()| database_at(&path));
+            for db in &old {
+                assert_eq!(rows(db, "t"), Ok(1));
+            }
+            std::fs::remove_file(&path).unwrap();
+            let db = database(&path, "delete");
+            let other = folders.at("z.db");
+            drop(database(&other, "delete"));
+            db.execute("attach ? as z", [other.to_str()]).unwrap();
+            let adds = "begin; insert into main.t values (2, null);
+                insert into z.t values (2, null)";
+            db.execute_batch(adds).unwrap();
+            db.execute_batch(end).unwrap();
+            let count = if end == "commit" { 2 } else { 1 };
+            assert_eq!(rows(&db, "main.t"), Ok(count));
+            assert_eq!(rows(&db, "z.t"), Ok(count));
+            // What a program left that was killed: the journal of the other
+            // one alone, and the file that it names was beside the new one.
+            db.execute_batch("detach z").unwrap();
+            let journal = journal_that_names(&folders, &other);
+            drop(db);
+            let left = other.with_extension("db-journal");
+            std::fs::write(&left, journal).unwrap();
+            assert_eq!(rows(&database_at(&other), "t"), Ok(count));
+            assert!(!left.exists());
+            drop(old);
+        }
+    }
+
+    #[test]
+    fn a_transaction_with_another_database_is_in_both_or_in_none() {
+        // Whatever the moment is at which the folder of one of them is
+        // swapped with that of another database, and however often.
+        let folders = Folders::new("both");
+        std::fs::create_dir(folders.at("next")).unwrap();
+        let paths = [folders.at("app/a.db"), folders.at("z.db")];
+        for path in [&paths[0], &paths[1], &folders.at("next/a.db")] {
+            drop(database(path, "delete"));
+        }
+        let (mut kept, mut last, mut turn) = (0, 0, 0);
+        loop {
+            let [app, next, between] = ["app", "next", "between"].map(|at| folders.at(at));
+            let swap = move || {
+                std::fs::rename(&app, &between).unwrap();
+                std::fs::rename(&next, &app).unwrap();
+                std::fs::rename(&between, &next).unwrap();
+            };
+            let (swap_now, mut looks) = (swap.clone(), 0);
+            let swapped = std::rc::Rc::new(std::cell::Cell::new(false));
+            let was = swapped.clone();
+            let db = database_at(&paths[0]);
+            db.execute("attach ? as z", [paths[1].to_str()]).unwrap();
+            // So that nothing is rolled back in memory alone.
+            db.execute_batch("pragma cache_size = 1; pragma cache_spill = 1")
+                .unwrap();
+            held::does_between(Some(Box::new(move || {
+                if looks == turn {
+                    swap_now();
+                    was.set(true);
+                }
+                looks += 1;
+            })));
+            let adds = "begin; update main.t set n = n + 1, more = zeroblob(20000);
+                update z.t set n = n + 1, more = zeroblob(20000); commit";
+            if db.execute_batch(adds).is_err() && !db.is_autocommit() {
+                let _ = db.execute_batch("rollback");
+            }
+            held::does_between(None);
+            drop(db);
+            if swapped.get() {
+                swap();
+            }
+            let seen = paths.each_ref().map(|path| {
+                let n = database_at(path).query_row("select n from t", [], |row| row.get(0));
+                n.unwrap()
+            });
+            let [n, in_z]: [i64; 2] = seen;
+            assert_eq!(n, in_z, "swapped at look {turn}");
+            kept += n - std::mem::replace(&mut last, n);
+            if !swapped.get() {
+                break;
+            }
+            turn += 1;
+        }
+        assert!(turn > 6 && kept > 0, "{turn} {kept}");
+    }
+
+    /// A journal of `database` that names a file beside `app/a.db` that is not
+    /// there.
+    fn journal_that_names(folders: &Folders, database: &Path) -> Vec<u8> {
+        let db = database_at(database);
+        db.execute_batch("begin; update t set more = zeroblob(9000)")
+            .unwrap();
+        let mut journal = std::fs::read(database.with_extension("db-journal")).unwrap();
+        let name = [folders.bytes(), b"/app/a.db-mj012345978"].concat();
+        let sum = name
+            .iter()
+            .fold(0u32, |sum, b| sum.wrapping_add(u32::from(*b)));
+        // As `writeSuperJournal` has it: the number of a page that no database
+        // has, the name, its length, the sum of its bytes and the mark, which
+        // is first in a journal that was written to the disk.
+        let mark = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+        journal.extend(0x4000_0000u32.to_be_bytes());
+        journal.extend(&name);
+        journal.extend((name.len() as u32).to_be_bytes());
+        journal.extend(sum.to_be_bytes());
+        journal.extend(mark);
+        journal[..8].copy_from_slice(&mark);
+        journal
+    }
+
+    #[test]
     fn a_folder_away_for_a_moment_keeps_what_takes_a_transaction_back() {
         // Attack round 47: a program was killed as it ended a transaction over
         // two databases. At the next start the folder of one was away when
@@ -807,25 +971,40 @@ mod tests {
         let names = names.map(|name| [name.as_bytes(), b"\0"].concat()).concat();
         let written = paths.each_ref().map(|path| std::fs::read(path).unwrap());
 
+        // With nothing in its place, or with the folder of another database.
+        std::fs::create_dir(folders.at("next")).unwrap();
+        drop(database(&folders.at("next/a.db"), "delete"));
+        let [app, next, away] = ["app", "next", "away"].map(|at| folders.at(at));
+        let goes = |has_next: bool| {
+            let (app, next, away) = (app.clone(), next.clone(), away.clone());
+            move || {
+                let moves = |from: &Path, to: &Path| std::fs::rename(from, to).unwrap();
+                if away.exists() {
+                    if has_next {
+                        moves(&app, &next);
+                    }
+                    moves(&away, &app);
+                } else {
+                    moves(&app, &away);
+                    if has_next {
+                        moves(&next, &app);
+                    }
+                }
+            }
+        };
         let mut moves = 0;
-        for looks in 1..3 {
+        for (has_next, looks) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
             for turn in 0.. {
-                for ((journal, kept), (path, written)) in
-                    journals.iter().zip(paths.iter().zip(&written))
-                {
-                    std::fs::copy(kept, journal).unwrap();
-                    std::fs::write(path, written).unwrap();
+                for (i, path) in paths.iter().enumerate() {
+                    std::fs::copy(&journals[i].1, &journals[i].0).unwrap();
+                    std::fs::write(path, &written[i]).unwrap();
                 }
                 std::fs::write(&of_both, &names).unwrap();
-                let (app, away) = (folders.at("app"), folders.at("away"));
-                let (from, to) = (app.clone(), away.clone());
-                let mut look = 0;
+                let (moves_now, mut look) = (goes(has_next), 0);
                 let db = database_at(&paths[0]);
                 held::does_between(Some(Box::new(move || {
-                    if look == turn {
-                        std::fs::rename(&from, &to).unwrap();
-                    } else if look == turn + looks {
-                        std::fs::rename(&to, &from).unwrap();
+                    if look == turn || look == turn + looks {
+                        moves_now();
                     }
                     look += 1;
                 })));
@@ -833,7 +1012,7 @@ mod tests {
                 held::does_between(None);
                 let was_away = away.exists();
                 if was_away {
-                    std::fs::rename(away, app).unwrap();
+                    goes(has_next)();
                 }
                 drop(db);
                 for path in &paths {

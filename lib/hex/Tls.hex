@@ -50,7 +50,12 @@ the standard's name and the protocol.
 */
 pub type cipher = {name: string, standardName: string, version: string}
 
-/** The other side's certificate, as Node's `getPeerCertificate` gives it. */
+/**
+The other side's certificate, as Node's `getPeerCertificate` gives it. A name
+keeps the last of two parts with one key, such as two `OU`, where Node has a
+list of them; `subjectAltName` has the names of the kinds `DNS`, `email`, `URI`
+and `IP Address`; `raw` has all of it.
+*/
 pub type peerCertificate = {
   subject: Map.t<string, string>,
   issuer: Map.t<string, string>,

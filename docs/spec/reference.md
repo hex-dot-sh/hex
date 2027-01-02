@@ -723,7 +723,7 @@ Task.scope(s => {
 | --- | --- |
 | `Task.both(f, g)` | Runs two functions at once and returns both results |
 | `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
-| `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms`. A file call, name lookup, SQLite call or blocking export that has begun runs to its end; one that still waits for its turn is not made (D436) |
+| `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms`. A file call, name lookup, SQLite call or blocking export that has begun runs to its end; one that still waits for its turn is not made (D436). What `f` ends with is given, also when such a call came back long after the time was up |
 | `Task.sleep(~ms)` | Pauses the current task |
 | `Task.isolate(f)` | Runs f and returns Error(panic) if it panics, so one buggy job cannot stop the others; f runs on the calling task, with the rest of its stack |
 | `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
